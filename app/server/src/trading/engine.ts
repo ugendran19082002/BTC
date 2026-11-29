@@ -387,6 +387,13 @@ export class MemoryTradeStore implements TradeStore {
 
 export type EngineDeps = {
   exchange: ExchangePort;
+  /**
+   * Where a short's stop is judged (owner, 29 Nov 2026: "SL trigger Delta side-la, namma side fallback mattum"). `exchange`:
+   * the stop order rests at Delta at the stop itself, armed by the mark, and Delta triggers it; the desk only steps in as
+   * the fallback (`exchangeStopFallback`). `desk` (absent): the desk judges the stop on the offer and a backstop rests
+   * further out, as before. Production reads `DESK_STOP_AT` (trading/service.ts).
+   */
+  stopAt?: StopAt;
   store: TradeStore;
   now: () => number;
   limits?: RiskLimits;
@@ -669,6 +676,34 @@ export const STOP_CONFIRM_MS = 3_000;
 export const BACKSTOP_LAST_BELOW = 20;
 export const backstopTriggerFor = (entry: number | null | undefined): 'mark' | 'last' =>
   (entry !== null && entry !== undefined && entry > 0 && entry < BACKSTOP_LAST_BELOW ? 'last' : 'mark');
+
+/** Where a short's stop is judged: at Delta, the desk the fallback, or by the desk on the offer (`EngineDeps.stopAt`). */
+export type StopAt = 'exchange' | 'desk';
+/** `DESK_STOP_AT`: `desk` keeps the stop on the desk's offer watch; anything else, or nothing, puts it at Delta. */
+export const stopAtFromEnv = (v: string | undefined): StopAt => (v?.trim().toLowerCase() === 'desk' ? 'desk' : 'exchange');
+/**
+ * The stop at Delta (29 Nov 2026). At 13:52 the P-59000's offer went from 68 to 339 inside forty seconds, past stops at
+ * 90-164 on four accounts; the desk saw 339 first, took Delta's backstop off so as not to buy twice, and bought back at
+ * the market at 389.9 -- where the backstop, left alone, was a limit at 180 the offer came back to at 14:01. Over 50 days
+ * a stop armed by the mark and filled as a limit 15% through earned +Rs 15.7k against the desk's stop on the offer, with
+ * 323 fewer stops (an offer alone through a thin book is not a moved market) and no fill at 600% or more.
+ *
+ * So the order at Delta is the stop itself, armed by the mark at any premium, and the desk does not close on the offer.
+ * It closes only as the fallback: the mark through the stop for `EXCHANGE_STOP_WAIT_MS` with the position still held (a
+ * limit the market ran past), or the mark at `EXCHANGE_STOP_GUARD_X` times the stop -- never past the backstop, which
+ * sits inside the close-out: the exchange closes a short out on its mark, and a limit still waiting there is a liquidation.
+ * Judged on the mark, not the offer: an offer runs in a second on an empty book, which is the fill this is here to avoid.
+ */
+export const EXCHANGE_STOP_WAIT_MS = 120_000;
+export const EXCHANGE_STOP_GUARD_X = 2;
+/** The level the stop order at Delta rests at: the stop itself with the stop at Delta, else the backstop for it. */
+export function restingStopOf(rec: TradeRecord, stopAt: StopAt = 'desk'): number | null {
+  if (stopAt === 'exchange') return rec.plan.stopPrice;
+  return backstopOf(rec);
+}
+/** What the stop order at Delta is armed by: the mark with the stop at Delta (the replay's), else `backstopTriggerFor`. */
+export const restingTriggerFor = (entry: number | null | undefined, stopAt: StopAt = 'desk'): 'mark' | 'last' =>
+  (stopAt === 'exchange' ? 'mark' : backstopTriggerFor(entry));
 /**
  * A run, not a stray quote (13 Oct 2026). At 09:02 IST the 83,400 call was offered at 145 and a minute later at
  * 274: thirteen shorts with their stops at 160-172 waited out their fifteen seconds, the exchange's backstop at
@@ -855,6 +890,10 @@ export class TradeEngine {
   private readonly entryUnpricedSince = new Map<string, number>();
   /** When each trade's offer and mark were first seen through its stop together (`STOP_CONFIRM_FAST_MS`). In memory, like `stopSince`. */
   private readonly bothSince = new Map<string, number>();
+  /** When each trade's mark was first seen through its stop, with the stop at Delta (`exchangeStopFallback`). In memory. */
+  private readonly markSince = new Map<string, number>();
+  /** Where this engine's stops are judged (`EngineDeps.stopAt`). */
+  private get stopAtMode(): StopAt { return this.d.stopAt ?? 'desk'; }
   /** Trades whose close has been given up on at the market, so that is said once. */
   private readonly gaveUpClosing = new Set<string>();
   /** When a shared contract's position first stopped adding up, per trade, and whether it has been said. */
@@ -1769,7 +1808,7 @@ export class TradeEngine {
     // A target held off the book comes back once the contract has room for it again.
     if (rec.state.position !== 0) rec = await this.releaseHeldTarget(rec);
     if (rec.state.position !== 0 && rec.state.phase !== 'exit_pending'
-      && (moved || missingProtection(rec, this.now()) || this.protectionOwed.has(rec.state.tradeId))) {
+      && (moved || missingProtection(rec, this.now(), this.stopAtMode) || this.protectionOwed.has(rec.state.tradeId))) {
       rec = await this.protect(rec);
       if (moved) await this.d.store.save(rec);
     }
@@ -1803,6 +1842,7 @@ export class TradeEngine {
       rec = await this.cancelSiblings(rec, true);
       rec = await this.commit(rec, { t: 'reconciled', position: 0, at: this.now(), note: 'closed' });
       this.stopSince.delete(rec.state.tradeId);
+      this.markSince.delete(rec.state.tradeId);
       this.targetNowhere.delete(rec.state.tradeId);
     }
 
@@ -2160,7 +2200,7 @@ export class TradeEngine {
      * options. The stop the trader set is judged here, on the offer, by
      * `stopIfReached`. See `backstopFor`.
      */
-    const slAt = backstopOf(rec);
+    const slAt = restingStopOf(rec, this.stopAtMode);
     const sl = await settle(
       'stop_loss',
       slAt,
@@ -2173,7 +2213,7 @@ export class TradeEngine {
         clientOrderId: cid, symbol: rec.plan.symbol, productId: product?.productId ?? 0,
         side: 'buy', type: 'stop_limit', size, stopPrice: price,
         limitPrice: stopFillLimit('buy', price, tick), reduceOnly: true, role: 'stop_loss',
-        triggerOn: backstopTriggerFor(rec.state.entryAvgPrice),
+        triggerOn: restingTriggerFor(rec.state.entryAvgPrice, this.stopAtMode),
       }).then(() => {}),
     );
     // A fill came in: the size and the legs here were worked for the position before it. Nothing more is placed; the
@@ -2733,7 +2773,7 @@ export class TradeEngine {
     const product = await this.exchange.getProduct(plan.symbol).catch(() => null);
     if (!product) return null;
     const tick = product.tickSize ?? 0.1;
-    const slAt = backstopOf(rec);
+    const slAt = restingStopOf(rec, this.stopAtMode);
     if (slAt === null) return null;
     const slWant = stopPriceFor('buy', slAt, tick);
     const tpWant = targetTickFor(plan.takeProfitPrice, tick, state.entryAvgPrice);
@@ -2784,6 +2824,46 @@ export class TradeEngine {
    * never comes down, the position stays on until it expires or you close it
    * -- that is what a target is.
    */
+  /**
+   * The stop order rests at Delta at this trade's stop, as recorded (`protection_placed` with `stopAt` at the stop). One
+   * not there -- never placed, refused, a level from before -- is no stop at Delta: the desk judges it as before until
+   * `protect()` has put it right.
+   */
+  private stopRestsAtExchange(rec: TradeRecord): boolean {
+    const { tradeId, protection } = rec.state;
+    return rec.plan.stopPrice !== null && ownsClientId(tradeId, protection.stopLoss ?? null)
+      && protection.stopAt !== undefined && protection.stopAt === rec.plan.stopPrice;
+  }
+
+  /**
+   * The desk's part with the stop at Delta (29 Nov 2026, `EXCHANGE_STOP_WAIT_MS`): nothing while Delta's own stop is
+   * there to do it, on the offer or the mark. The position is bought back by the desk only when Delta's stop has not
+   * done it -- the mark through the stop for the wait with the position still held, or the mark at the guard (twice the
+   * stop, never past the backstop inside the close-out). The close is the desk's usual one: Delta's legs off first so
+   * nothing buys twice, what they filled meanwhile taken as the exit, then a buy capped through the offer.
+   */
+  private async exchangeStopFallback(rec: TradeRecord, quote: Quote, ask: number, stop: number, via?: 'watch' | 'loop', quoteFrom: 'board' | 'rest' = 'rest'): Promise<TradeRecord> {
+    const id = rec.state.tradeId;
+    this.stopSince.delete(id); this.bothSince.delete(id);
+    const mark = quote.mark;
+    if (mark === null || !Number.isFinite(mark) || mark < stop - 1e-9) { this.markSince.delete(id); return rec; }
+    const since = this.markSince.get(id) ?? this.now();
+    this.markSince.set(id, since);
+    const backstop = backstopOf(rec);
+    const guard = Math.min(stop * EXCHANGE_STOP_GUARD_X, backstop ?? Number.POSITIVE_INFINITY);
+    const waited = this.now() - since;
+    const m = Math.round(mark * 100) / 100;
+    const why = mark >= guard - 1e-9
+      ? `stop fallback: the mark at ${m} is at ${Math.round(guard * 100) / 100} (${backstop !== null && guard === backstop ? 'the backstop, inside the close-out' : `${EXCHANGE_STOP_GUARD_X}x the stop ${stop}`}) and Delta's stop has not bought it back`
+      : waited >= EXCHANGE_STOP_WAIT_MS
+        ? `stop fallback: the mark has been through the stop ${stop} for ${Math.round(waited / 1000)} s and Delta's stop has not bought it back`
+        : null;
+    if (why === null) return rec;
+    this.markSince.delete(id);
+    await this.closeNowInner(id, why, undefined, ask, via, Math.max(0, this.now() - quote.ts), quoteFrom);
+    return await this.d.store.get(id) ?? rec;
+  }
+
   private async stopIfReached(rec: TradeRecord, read?: Quote | null, via?: 'watch' | 'loop', quoteFrom: 'board' | 'rest' = 'rest'): Promise<TradeRecord> {
     const stop = rec.plan.stopPrice;
     if (stop === null) return rec;
@@ -2810,6 +2890,8 @@ export class TradeEngine {
     // A missing, stale, or nonsensical offer is not a reason to do anything -- nor to forget the count.
     if (quote === null || this.now() - quote.ts > MARK_STALE_MS) return rec;
     if (ask === null || !Number.isFinite(ask) || ask <= 0) return rec;
+    // The stop resting at Delta at its own level (`EXCHANGE_STOP_WAIT_MS`): Delta triggers it; the desk is the fallback.
+    if (this.stopAtMode === 'exchange' && this.stopRestsAtExchange(rec)) return this.exchangeStopFallback(rec, quote, ask, stop, via, quoteFrom);
     if (ask < stop) { this.stopSince.delete(id); this.bothSince.delete(id); return rec; }
     const since = this.stopSince.get(id) ?? this.now();
     this.stopSince.set(id, since);
@@ -3194,7 +3276,7 @@ export class TradeEngine {
     }
     // Contracts that filled on the spot need their target and stop resized now,
     // not on the next poll.
-    if (rec.state.position !== 0 && missingProtection(rec, this.now())) rec = await this.protect(rec);
+    if (rec.state.position !== 0 && missingProtection(rec, this.now(), this.stopAtMode)) rec = await this.protect(rec);
     return { ok: true, state: rec.state };
   }
 
@@ -3656,7 +3738,7 @@ export function targetHoldOf(rec: TradeRecord): { holds: number; until: number }
   return { holds: held.length, until: !last ? 0 : last.until == null ? Number.POSITIVE_INFINITY : last.until };
 }
 
-export function missingProtection(rec: TradeRecord, now = Date.now()): boolean {
+export function missingProtection(rec: TradeRecord, now = Date.now(), stopAt: StopAt = 'desk'): boolean {
   // A bought position: nothing is put behind it (`notOurs`), so nothing is missing.
   if (rec.state.position > 0) return false;
   const wantsStop = rec.plan.stopPrice !== null;
@@ -3694,7 +3776,7 @@ export function missingProtection(rec: TradeRecord, now = Date.now()): boolean {
    * then carries it.
    */
   const wrongLevel = wantsStop && ownsClientId(tradeId, protection.stopLoss ?? null)
-    && (protection.stopAt === undefined || protection.stopAt !== backstopOf(rec));
+    && (protection.stopAt === undefined || protection.stopAt !== restingStopOf(rec, stopAt));
 
   return (
     (wantsStop && (!ownsClientId(tradeId, protection.stopLoss ?? null) || wrongSize || wrongLevel)) ||

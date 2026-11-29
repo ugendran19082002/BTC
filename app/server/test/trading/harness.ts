@@ -96,6 +96,8 @@ export function rig(opts: {
   lookupBudgetMs?: number;
   /** The board in memory's quote for a contract, as the live desk hands it over; none when not given. */
   boardQuote?: EngineDeps['boardQuote'];
+  /** Where the stops are judged (`EngineDeps.stopAt`); the desk, as before, when not given. */
+  stopAt?: EngineDeps['stopAt'];
 } = {}): Rig {
   const ex = new PaperExchange({ balanceUsd: opts.balanceUsd ?? 100_000 });
   for (const p of opts.products ?? [ceProduct()]) ex.addProduct(p);
@@ -132,6 +134,7 @@ export function rig(opts: {
     underlyingRange: opts.underlyingRange,
     lookupBudgetMs: opts.lookupBudgetMs,
     boardQuote: opts.boardQuote,
+    stopAt: opts.stopAt,
     // A confirming read waits for real in the desk; not in a test.
     wait: async () => {},
     onSwallowed: (what, _order, error) => swallowed.push({ what, message: error.message }),
