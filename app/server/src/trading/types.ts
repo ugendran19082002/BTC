@@ -351,6 +351,11 @@ export type TradeEvent =
       t: 'fill'; role: OrderRole; side: OrderSide; size: number; price: number; orderId: string; at: number;
       /** The BTC perp's last trade (fresh) the moment this fill was seen -- a signal trade's perp entry and exit. */
       perp?: number | null;
+      /**
+       * The book on the desk's board the moment an exit's fill was seen (29 Nov 2026: "close ana time ask bid market price"):
+       * bid, ask, mark and the board's own time for them. Absent on an entry, with no board, and on fills before it.
+       */
+      book?: { bid: number | null; ask: number | null; mark: number | null; at: number } | null;
     }
   | { t: 'entry_timeout'; at: number }
   /** A signal's entry taken off the book unfilled because the perp reached the signal's stop or target first (18 Oct 2026). */

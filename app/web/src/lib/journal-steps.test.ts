@@ -89,3 +89,17 @@ describe('journalSteps', () => {
     expect([tfSeconds('1m'), tfSeconds('5m'), tfSeconds('30m'), tfSeconds('1h'), tfSeconds('4h'), tfSeconds('?')]).toEqual([60, 300, 1800, 3600, 14_400, 0]);
   });
 });
+
+describe('the book at an exit\'s fill (29 Nov 2026: "close ana time ask bid market price")', () => {
+  it('says bid, ask and mark beside the perp on an exit; nothing on an entry or a fill from before', () => {
+    const steps = journalSteps(trade(), [
+      { t: 'fill', role: 'entry', side: 'sell', size: 2, price: 10, orderId: 'o1', perp: 58_600, book: { bid: 9, ask: 11, mark: 10, at: 1 }, at: 1_000 },
+      { t: 'fill', role: 'stop_loss', side: 'buy', size: 2, price: 69, orderId: 'o2', perp: 58_260, book: { bid: 37, ask: 72.9, mark: 73.9, at: 2 }, at: 2_000 },
+      { t: 'fill', role: 'take_profit', side: 'buy', size: 2, price: 2, orderId: 'o3', at: 3_000 },
+    ] as never);
+    const fills = steps.filter((s) => s.stage === 'fill' || s.stage === 'exit');
+    expect(fills[0]!.detail).toBe('BTC perp at 58,600');
+    expect(fills[1]!.detail).toBe('BTC perp at 58,260 · Book then: bid 37.00 · ask 72.90 · mark 73.90');
+    expect(fills[2]!.detail).toBeUndefined();
+  });
+});

@@ -1315,6 +1315,14 @@ export class TradeEngine {
     }
   }
 
+  /** The board's book for a contract, for an exit's fill event: nothing with no board or no quote for it. Never a call. */
+  private fillBook(symbol: string): { book: { bid: number | null; ask: number | null; mark: number | null; at: number } } | Record<string, never> {
+    let q: Quote | null = null;
+    try { q = this.d.boardQuote?.(symbol) ?? null; } catch { q = null; }
+    if (!q || (q.bid === null && q.ask === null && q.mark === null)) return {};
+    return { book: { bid: q.bid ?? null, ask: q.ask ?? null, mark: q.mark ?? null, at: q.ts } };
+  }
+
   /** Turn an exchange order snapshot into whatever fills we have not seen yet. */
   private async absorb(rec: TradeRecord, order: ExchangeOrder, role: OrderRole): Promise<TradeRecord> {
     const seen = rec.state.fills
@@ -1333,6 +1341,8 @@ export class TradeEngine {
         orderId: order.orderId, at: this.now(),
         // A trade with exits on the perp: where the perp was as the option filled, to the point.
         ...(rec.plan.underlying ? { perp: this.perpNow() } : {}),
+        // An exit's fill: the book on the board as it was seen (`fillBook`), so the timeline says what it was bought back against.
+        ...(role !== 'entry' ? this.fillBook(rec.plan.symbol) : {}),
       });
       /*
        * What the exit cost against the price that was asked for.

@@ -121,3 +121,20 @@ test('the mark back under the stop starts the wait again', async () => {
   await r.engine.checkStops(CE, ['t']);
   assert.deepEqual(exits(r), [], 'the two minutes run from when the mark came back through');
 });
+
+// ------------------------------------------------ the book at an exit's fill (29 Nov 2026: "close ana time ask bid market price")
+test('[critical] an exit\'s fill carries the board\'s book as it was seen; an entry\'s does not', async () => {
+  const board = { bid: 114, ask: 115, mark: 112 };
+  const r = rig({ stopAt: 'exchange', quotes: [quote(CE, 100.5, 101, { mark: 100.7 })], boardQuote: () => ({ ...quote(CE, board.bid, board.ask, { mark: board.mark }), ts: 1_234 }) });
+  const plan = planFor(ceProduct(), { tradeId: 't', lots: 1, stopPrice: STOP, takeProfitPrice: 50 });
+  assert.equal((await r.engine.open(plan)).ok, true);
+  for (let i = 0; i < 3; i++) { r.advance(1_250); await r.engine.poll('t'); }
+  r.advance(1_000);
+  r.ex.tick(quote(CE, 114, 115, { mark: 112, ts: r.now() }));
+  for (let i = 0; i < 3; i++) { await r.engine.poll('t'); r.advance(1_000); }
+  const fills = r.events.map((e) => e.event).filter((e) => e.t === 'fill') as { role: string; book?: unknown }[];
+  const entry = fills.find((f) => f.role === 'entry'), exit = fills.find((f) => f.role === 'stop_loss');
+  assert.ok(entry && exit, JSON.stringify(fills));
+  assert.equal(entry!.book, undefined, 'the entry has its book on entry_submitted already');
+  assert.deepEqual(exit!.book, { bid: 114, ask: 115, mark: 112, at: 1_234 });
+});

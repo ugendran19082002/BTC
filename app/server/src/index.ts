@@ -18,6 +18,7 @@ import { uiSettings } from './ui/settings.js';
 import { deskLog, hasDeskLog, setDeskLog } from './observability/desk-log.js';
 import { deskLockOk, takeDeskLock } from './db/desk-lock.js';
 import { captureOptionSnapshots, optionSnapshotsSchema } from './market/option-snapshots.js';
+import { QUOTES_10S_EVERY_MS, captureQuotes10s, quotes10sSchema } from './market/quotes-10s.js';
 import { captureBoard, chainFeaturesSchema } from './market/chain-features.js';
 import { wallWithinEm } from './http/routes/desk.routes.js';
 import { captureIndex, indexSchema } from './market/index-1m.js';
@@ -89,6 +90,7 @@ await errorLog().ready;
 // The screen's own choices, kept by the desk (ui/settings.ts).
 await uiSettings().ready;
 await optionSnapshotsSchema();
+await quotes10sSchema();
 await flowSchema();
 // These five were migrated on their first write until 30 Sep 2026, so a fresh
 // deploy reported healthy with their tables missing until a recorder ran.
@@ -277,6 +279,8 @@ const recordOptions = () => {
 };
 setInterval(recordOptions, 60_000).unref();
 setTimeout(recordOptions, 15_000).unref();
+// Every strike's book every ten seconds (29 Nov 2026, `market/quotes-10s.ts`): off the board in memory, no request.
+setInterval(() => { captureQuotes10s(Date.now()).catch(warn('quotes-10s')); }, QUOTES_10S_EVERY_MS).unref();
 // The board's own record, every five minutes, viewer or no viewer: the hour-ago reads must have no gaps.
 const recordBoardNow = () => { captureBoard(Date.now(), wallWithinEm()).catch(warn('board-record')); };
 setInterval(recordBoardNow, 5 * 60_000).unref();

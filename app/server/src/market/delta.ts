@@ -206,6 +206,22 @@ export function cachedQuote(symbol: string): { symbol: string; bid: number | nul
   };
 }
 
+/**
+ * Every option on the board in memory, as `cachedQuote` reads one, with its delta (29 Nov 2026, the ten-second book of
+ * `market/held-quotes.ts`). Nothing is fetched; empty with no board.
+ */
+export function cachedBoardQuotes(): { symbol: string; bid: number | null; ask: number | null; bidSize: number | null; askSize: number | null; mark: number | null; ts: number; delta: number | null }[] {
+  if (!tickerCache) return [];
+  const at = tickerCache.at;
+  const n = (v: string | null | undefined) => { const x = Number(v ?? Number.NaN); return Number.isFinite(x) ? x : null; };
+  return tickerCache.data
+    .filter((t) => t.contract_type === 'call_options' || t.contract_type === 'put_options')
+    .map((t) => ({
+      symbol: t.symbol, bid: n(t.quotes?.best_bid), ask: n(t.quotes?.best_ask), bidSize: n(t.quotes?.bid_size), askSize: n(t.quotes?.ask_size),
+      mark: n(t.mark_price), ts: venueAt(t.timestamp ?? null, at), delta: n(t.greeks?.delta),
+    }));
+}
+
 /** Where the board is coming from, for /api/health and the screen. */
 export function tickerFeedHealth(): FeedHealth & { batchAt: number | null } {
   const h = tickerSocket?.health() ?? { source: 'none' as const, connected: false, lastMessageAt: null, symbols: 0, reconnects: 0 };

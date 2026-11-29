@@ -57,12 +57,17 @@ function stepOf(e: JournalEvent): Step {
     case 'fill': {
       const entry = e.role === 'entry';
       const perp = n(e.perp);
+      // An exit's book as the desk saw it (29 Nov 2026): what it was bought back against -- bid, ask and the mark.
+      const b = e.book as { bid?: number | null; ask?: number | null; mark?: number | null } | null | undefined;
+      const book = !entry && b && (b.bid != null || b.ask != null || b.mark != null)
+        ? `Book then: bid ${price(b.bid ?? null)} · ask ${price(b.ask ?? null)} · mark ${price(b.mark ?? null)}` : null;
+      const lines = [perp !== null ? `BTC perp at ${Math.round(perp).toLocaleString('en-US')}` : null, book].filter(Boolean);
       return {
         at, stage: entry ? 'fill' : 'exit',
         title: entry
           ? `${e.side === 'buy' ? 'Bought' : 'Sold'} ${qty(e.size)} @ ${price(n(e.price))}`
           : `${roleOf(e.role)} filled: ${e.side === 'buy' ? 'bought back' : 'sold'} ${qty(e.size)} @ ${price(n(e.price))}`,
-        detail: perp !== null ? `BTC perp at ${Math.round(perp).toLocaleString('en-US')}` : undefined,
+        detail: lines.length ? lines.join(' · ') : undefined,
       };
     }
     case 'entry_timeout':
