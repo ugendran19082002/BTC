@@ -248,7 +248,7 @@ export type MoveExitSetting = { on: boolean; pct: number; minutes: number; nearP
 export const getMoveExit = () => json<{ setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'));
 export const saveMoveExit = (setting: MoveExitSetting) => post<{ ok: true; setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'), setting);
 /** The distance rule (30 Nov 2026, server strategy/distance-delta.ts): a smaller delta while the reference strike is near BTC or closing in. */
-export type DistanceDeltaSetting = { on: boolean; ref: number; zoneLo: number; zoneHi: number; near: number; fall: number; delta: number };
+export type DistanceDeltaSetting = { on: boolean; ref: number; zoneLo: number; zoneHi: number; near: number; fall: number; zoneDelta: number; fallDelta: number };
 export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'));
 export const saveDistanceDelta = (setting: DistanceDeltaSetting) => post<{ ok: true; setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'), setting);
 /**

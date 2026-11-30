@@ -630,7 +630,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
 
   /*
    * The distance rule of the account asked for (30 Nov 2026, strategy/distance-delta.ts): off until set. `POST` with
-   * `{ on, ref, zoneLo, zoneHi, near, fall, delta }`, checked, then kept; refused (400) with the reason.
+   * `{ on, ref, zoneLo, zoneHi, near, fall, zoneDelta, fallDelta }`, checked, then kept; refused (400) with the reason.
    */
   app.get('/api/desk/distance-delta', async () => ({ setting: tradingService().distanceDeltaSetting }));
   app.post('/api/desk/distance-delta', async (req, reply) => {

@@ -6,18 +6,20 @@ import { Chips } from '@/components/trade/MoveExitCard';
 
 /**
  * The distance rule of the account shown (owner, 30 Nov 2026: "enable", "build", after the 29 Nov strike-distance R&D):
- * every minute the reference delta's strike (0.14) is measured from BTC; while it sits in the danger zone (0.5–0.8%),
- * or is under 1.1% and an hour has brought it 0.10 closer, a new sale takes a smaller delta -- a strike further out. At
- * every other minute the strategy's own delta. Off by default; kept with Save, as the BTC-move exit is.
+ * every minute the reference delta's strike (0.14) is measured from BTC; while it sits in the danger zone (0.5–0.8%) a new
+ * sale takes the zone's delta (0.08), and while it is under 1.1% and an hour has brought it 0.10 closer, the fall's (0.10)
+ * -- a strike further out. At every other minute the strategy's own delta. Off by default; kept with Save.
  *
- * Replayed over 50 days on every live setting: +₹3,980, losses ₹18,920 fewer, 600%+ stops 326 → 159, worst day −₹9,141 → −₹3,820.
+ * Replayed over 50 days on every live setting (30 Nov 2026 grid, first of 24): +₹4,630, losses ₹23,754 fewer, stops 419
+ * fewer, 600%+ stops 326 → 124, win 92.43%, worst day −₹9,141 → −₹3,820.
  */
-const DELTAS = [0.09, 0.10, 0.11];
+const ZONE_DELTAS = [0.07, 0.08, 0.09, 0.10];
+const FALL_DELTAS = [0.09, 0.10, 0.11];
 const NEARS = [1.0, 1.1, 1.2];
 const FALLS = [0.08, 0.10, 0.12];
 const pctWords = (x: number) => `${x.toFixed(2)}%`;
 export const distanceDeltaWords = (x: DistanceDeltaSetting) =>
-  `Every minute the ${x.ref} delta strike is measured from BTC. While it is ${pctWords(x.zoneLo)}–${pctWords(x.zoneHi)} away, or under ${pctWords(x.near)} and ${x.fall.toFixed(2)} closer than an hour ago, new sales take delta ${x.delta.toFixed(2)} (a strike further out). Otherwise each strategy's own delta. Open trades are not touched.`;
+  `Every minute the ${x.ref} delta strike is measured from BTC. While it is ${pctWords(x.zoneLo)}–${pctWords(x.zoneHi)} away, new sales take delta ${x.zoneDelta.toFixed(2)}; while it is under ${pctWords(x.near)} and ${x.fall.toFixed(2)} closer than an hour ago, delta ${x.fallDelta.toFixed(2)} (a strike further out). Otherwise each strategy's own delta. Open trades are not touched.`;
 const same = (a: DistanceDeltaSetting, b: DistanceDeltaSetting) => JSON.stringify(a) === JSON.stringify(b);
 
 export function DistanceDeltaCard({ several = false }: { several?: boolean }) {
@@ -54,7 +56,8 @@ export function DistanceDeltaCard({ several = false }: { several?: boolean }) {
       />
       {draft.on && (
         <div className="grid gap-1.5">
-          <Chips label="Delta then" value={draft.delta} choices={DELTAS} word={(c) => c.toFixed(2)} onPick={(c) => set({ delta: c })} />
+          <Chips label="Zone delta" value={draft.zoneDelta} choices={ZONE_DELTAS} word={(c) => c.toFixed(2)} onPick={(c) => set({ zoneDelta: c })} />
+          <Chips label="Fall delta" value={draft.fallDelta} choices={FALL_DELTAS} word={(c) => c.toFixed(2)} onPick={(c) => set({ fallDelta: c })} />
           <Chips label="Near (with fall)" value={draft.near} choices={NEARS} word={(c) => `< ${c}%`} onPick={(c) => set({ near: c })} />
           <Chips label="Fall in 1 hour" value={draft.fall} choices={FALLS} word={(c) => c.toFixed(2)} onPick={(c) => set({ fall: c })} />
           <p className="m-0 text-[12px] text-muted-foreground">Danger zone {pctWords(draft.zoneLo)}–{pctWords(draft.zoneHi)} · reference delta {draft.ref}</p>

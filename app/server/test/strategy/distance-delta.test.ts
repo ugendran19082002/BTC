@@ -16,16 +16,20 @@ import { optionSnapshotsSchema } from '../../src/market/option-snapshots.js';
 const ON: DistanceDelta = { ...DISTANCE_DELTA_DEFAULT, on: true };
 
 test('[critical] the setting: off until set, the replay\'s numbers; refused in words; unreadable reads as off', () => {
-  assert.deepEqual(DISTANCE_DELTA_DEFAULT, { on: false, ref: 0.14, zoneLo: 0.5, zoneHi: 0.8, near: 1.1, fall: 0.1, delta: 0.1 });
+  assert.deepEqual(DISTANCE_DELTA_DEFAULT, { on: false, ref: 0.14, zoneLo: 0.5, zoneHi: 0.8, near: 1.1, fall: 0.1, zoneDelta: 0.08, fallDelta: 0.1 });
   assert.deepEqual(distanceDeltaProblems(ON), []);
   assert.match(distanceDeltaProblems({ ...ON, zoneLo: 0.9 }).join(' '), /first under the second/);
-  assert.match(distanceDeltaProblems({ ...ON, delta: 0.9 }).join(' '), /0.02 to 0.5/);
+  assert.match(distanceDeltaProblems({ ...ON, zoneDelta: 0.9 }).join(' '), /zone's delta is 0.02 to 0.5/);
+  assert.match(distanceDeltaProblems({ ...ON, fallDelta: 0 }).join(' '), /fall's delta is 0.02 to 0.5/);
   assert.match(distanceDeltaProblems({ ...ON, on: 'yes' }).join(' '), /on or off/);
   assert.match(distanceDeltaProblems(null).join(' '), /switch/);
   assert.deepEqual(parseDistanceDelta(JSON.stringify(ON)), ON);
   assert.deepEqual(parseDistanceDelta('{nope'), DISTANCE_DELTA_DEFAULT);
   assert.deepEqual(parseDistanceDelta(JSON.stringify({ ...ON, near: 99 })), DISTANCE_DELTA_DEFAULT);
   assert.deepEqual(parseDistanceDelta(null), DISTANCE_DELTA_DEFAULT);
+  // Kept before 30 Nov 2026 with one delta for both: read as each's own.
+  const { zoneDelta: _z, fallDelta: _f, ...old } = ON;
+  assert.deepEqual(parseDistanceDelta(JSON.stringify({ ...old, delta: 0.1 })), { ...ON, zoneDelta: 0.1, fallDelta: 0.1 });
 });
 
 test('[critical] the reference delta\'s distance: between the two strikes around it, the call and the put averaged', () => {
@@ -47,6 +51,10 @@ test('[critical] when the rule is on: 29 Nov, minute by minute (0.14 delta, half
     ['11:30', 0.85, 0.97, true], ['12:00', 0.80, 0.92, true], ['12:30', 0.77, 0.85, true], ['13:00', 0.69, 0.80, true],
   ];
   for (const [t, now, hourAgo, on] of day) assert.equal(distanceRuleOn(ON, now, hourAgo).on, on, t);
+  // Each its own delta: the fall 0.10 (11:30), the zone 0.08 (12:30) -- the zone first where both hold.
+  assert.deepEqual([distanceRuleOn(ON, 0.85, 0.97).by, distanceRuleOn(ON, 0.85, 0.97).delta], ['fall', 0.1]);
+  assert.deepEqual([distanceRuleOn(ON, 0.77, 0.90).by, distanceRuleOn(ON, 0.77, 0.90).delta], ['zone', 0.08]);
+  assert.equal(distanceRuleOn(ON, 1.3, 1.5).delta, null);
   assert.match(distanceRuleOn(ON, 0.85, 0.97).why, /0.12 closer than an hour ago/);
   assert.match(distanceRuleOn(ON, 0.77, null).why, /inside 0.50%–0.80%/);
   assert.equal(distanceRuleOn(ON, 0.45, 0.46).on, false, 'under the zone and not falling: the strategy\'s own');
@@ -54,14 +62,14 @@ test('[critical] when the rule is on: 29 Nov, minute by minute (0.14 delta, half
   assert.equal(distanceRuleOn(ON, null, 1.0).on, false, 'no reading: the strategy\'s own');
 });
 
-test('[critical] the rule\'s delta sells the strike further out', () => {
+test('[critical] the rule\'s deltas sell strikes further out: the fall\'s one step, the zone\'s further', () => {
   const leg = (strike: number, delta: number, sellPrice: number): Candidate => ({ cp: 'P', strike, sellPrice, pOtm: 0.9, moneyness: 'OTM', delta } as Candidate);
-  const board = [leg(59_200, -0.16, 60), leg(59_000, -0.13, 45), leg(58_800, -0.10, 32), leg(58_600, -0.07, 21)];
+  const board = [leg(59_200, -0.16, 60), leg(59_000, -0.13, 45), leg(58_800, -0.10, 32), leg(58_600, -0.08, 24), leg(58_400, -0.06, 17)];
   const st = { id: 's', name: 's', enabled: true, accountId: 1, config: { ...DEFAULT_CONFIG, trigger: 'signal', strikeRule: 'delta', delta: { max: 0.13 }, legs: 'PE' } } as unknown as Strategy;
-  const own = selectLegs(st, board, { spot: 59_500 }).legs[0]!;
-  const rule = selectLegs({ ...st, config: { ...st.config, delta: { max: ON.delta } } }, board, { spot: 59_500 }).legs[0]!;
-  assert.equal(own.strike, 59_000);
-  assert.equal(rule.strike, 58_800);
+  const at = (max: number) => selectLegs({ ...st, config: { ...st.config, delta: { max } } }, board, { spot: 59_500 }).legs[0]!.strike;
+  assert.equal(at(0.13), 59_000, 'the strategy\'s own');
+  assert.equal(at(ON.fallDelta), 58_800, 'the fall');
+  assert.equal(at(ON.zoneDelta), 58_600, 'the zone');
 });
 
 // 29 Nov 2026 20:30 IST: the 291126 expiry has settled, the 301126 is the nearest to come.
@@ -103,7 +111,7 @@ test('the desk keeps the setting per account, refused in words when it will not 
   const { SettingsCache } = await import('../../src/db/settings.js');
   const svc = new TradingService({ settings: await new SettingsCache().load(), store: new MemoryTradeStore() as never, notifier: null });
   assert.deepEqual(svc.distanceDeltaSetting, DISTANCE_DELTA_DEFAULT);
-  assert.match((await svc.setDistanceDelta({ ...ON, delta: 2 }) as { reason: string }).reason, /0.02 to 0.5/);
+  assert.match((await svc.setDistanceDelta({ ...ON, zoneDelta: 2 }) as { reason: string }).reason, /0.02 to 0.5/);
   assert.deepEqual(await svc.setDistanceDelta(ON), { ok: true, distanceDelta: ON });
   assert.deepEqual(svc.distanceDeltaSetting, ON);
   await svc.setDistanceDelta(DISTANCE_DELTA_DEFAULT);

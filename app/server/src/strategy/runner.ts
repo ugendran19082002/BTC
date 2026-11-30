@@ -907,7 +907,7 @@ export class StrategyRunner {
     if (dist.on && pickNow.strikeRule === 'delta') {
       const rd = await distanceReadings(now, dist.ref);
       const r = distanceRuleOn(dist, rd.now, rd.hourAgo);
-      if (r.on) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: dist.delta } }; distWords = ` · distance rule: ${r.why} → delta ${dist.delta}`; }
+      if (r.on && r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords = ` · distance rule (${r.by}): ${r.why} → delta ${r.delta}`; }
     }
     const block = (at.block > 0 ? ` · block ${at.block + 1}, from ${time12(at.from)}` : '') + vol.words + distWords;
     /*

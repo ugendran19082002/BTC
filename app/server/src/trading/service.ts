@@ -501,7 +501,7 @@ export class TradingService {
     const bad = distanceDeltaProblems(x);
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     const v = x as DistanceDelta;
-    const kept: DistanceDelta = { on: v.on, ref: v.ref, zoneLo: v.zoneLo, zoneHi: v.zoneHi, near: v.near, fall: v.fall, delta: v.delta };
+    const kept: DistanceDelta = { on: v.on, ref: v.ref, zoneLo: v.zoneLo, zoneHi: v.zoneHi, near: v.near, fall: v.fall, zoneDelta: v.zoneDelta, fallDelta: v.fallDelta };
     await this.settings.set(accountKey(DISTANCE_DELTA_KEY, this.currentAccountId), JSON.stringify(kept));
     return { ok: true, distanceDelta: this.distanceDeltaSetting };
   }

@@ -12,16 +12,17 @@ import { expiryTsOf } from '../market/chain.js';
  *      600% or more fell), or
  *   B. under `near` (1.1%) and `fall` (0.10 points of a per cent) or more lower than an hour before (the minutes before
  *      29 Nov's crash).
- * Replayed over 50 days (10 Oct – 29 Nov 2026, every live setting): +₹3,980, losses ₹18,920 fewer, 600%+ stops 326 → 159,
- * the worst day −₹9,141 → −₹3,820 (docs/research/2026-11-29-delta-distance-halfhour.xlsx).
+ * Each has its own delta (30 Nov 2026, the 24-variant grid's first: the zone 0.08, the fall 0.10). Replayed over 50 days
+ * (10 Oct – 29 Nov 2026, every live setting): +₹4,630, losses ₹23,754 fewer, stops 419 fewer, 600%+ stops 326 → 124, win
+ * 92.21% → 92.43%, the worst day −₹9,141 → −₹3,820 (docs/research/2026-11-29-delta-distance-halfhour.xlsx).
  *
  * Read from the desk's own minute record (`option_snapshots_1m`), as the replay read it. Kept per account
  * (`DISTANCE_DELTA_KEY`); off until it is switched on.
  */
-export type DistanceDelta = { on: boolean; ref: number; zoneLo: number; zoneHi: number; near: number; fall: number; delta: number };
+export type DistanceDelta = { on: boolean; ref: number; zoneLo: number; zoneHi: number; near: number; fall: number; zoneDelta: number; fallDelta: number };
 export const DISTANCE_DELTA_KEY = 'signal_distance_delta';
 /** The numbers the replay chose, offered when it is switched on. */
-export const DISTANCE_DELTA_DEFAULT: DistanceDelta = { on: false, ref: 0.14, zoneLo: 0.5, zoneHi: 0.8, near: 1.1, fall: 0.1, delta: 0.1 };
+export const DISTANCE_DELTA_DEFAULT: DistanceDelta = { on: false, ref: 0.14, zoneLo: 0.5, zoneHi: 0.8, near: 1.1, fall: 0.1, zoneDelta: 0.08, fallDelta: 0.1 };
 
 const num = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
 /** What is wrong with a setting, in words; empty when it can be kept. */
@@ -34,16 +35,19 @@ export function distanceDeltaProblems(x: unknown): string[] {
   if (!num(v.zoneLo, 0, 5) || !num(v.zoneHi, 0, 5) || !(v.zoneLo! < v.zoneHi!)) bad.push('The zone is two distances, 0% to 5%, the first under the second.');
   if (!num(v.near, 0.1, 5)) bad.push('Near is 0.1% to 5%.');
   if (!num(v.fall, 0.01, 2)) bad.push('The fall is 0.01 to 2 points of a per cent over the hour.');
-  if (!num(v.delta, 0.02, 0.5)) bad.push('The delta sold is 0.02 to 0.5.');
+  if (!num(v.zoneDelta, 0.02, 0.5)) bad.push('The zone\'s delta is 0.02 to 0.5.');
+  if (!num(v.fallDelta, 0.02, 0.5)) bad.push('The fall\'s delta is 0.02 to 0.5.');
   return bad;
 }
 /** A kept setting, read: anything that will not read is off, with the replay's numbers. */
 export function parseDistanceDelta(raw: string | null | undefined): DistanceDelta {
   if (!raw) return DISTANCE_DELTA_DEFAULT;
   try {
-    const v = JSON.parse(raw) as DistanceDelta;
+    // One delta for both, as kept before 30 Nov 2026 (`delta`): read as each's own.
+    const raw0 = JSON.parse(raw) as DistanceDelta & { delta?: number };
+    const v = raw0.zoneDelta === undefined && raw0.fallDelta === undefined && typeof raw0.delta === 'number' ? { ...raw0, zoneDelta: raw0.delta, fallDelta: raw0.delta } : raw0;
     return distanceDeltaProblems(v).length ? DISTANCE_DELTA_DEFAULT
-      : { on: v.on, ref: v.ref, zoneLo: v.zoneLo, zoneHi: v.zoneHi, near: v.near, fall: v.fall, delta: v.delta };
+      : { on: v.on, ref: v.ref, zoneLo: v.zoneLo, zoneHi: v.zoneHi, near: v.near, fall: v.fall, zoneDelta: v.zoneDelta, fallDelta: v.fallDelta };
   } catch {
     return DISTANCE_DELTA_DEFAULT;
   }
@@ -69,15 +73,18 @@ export function readingDistance(xs: readonly { cp: 'C' | 'P'; strike: number; de
   return ds.length ? ds.reduce((a, d) => a + d, 0) / ds.length : null;
 }
 
-/** Whether the rule is on, and why in words, for a distance now and an hour before (null: not known). */
-export function distanceRuleOn(s: DistanceDelta, now: number | null, hourAgo: number | null): { on: boolean; why: string } {
-  if (!s.on || now === null) return { on: false, why: now === null ? 'no reading' : 'off' };
+/**
+ * Whether the rule is on, which of its two, the delta it sells then, and why in words, for a distance now and an hour
+ * before (null: not known). The zone first: a strike already close is moved furthest.
+ */
+export function distanceRuleOn(s: DistanceDelta, now: number | null, hourAgo: number | null): { on: boolean; by: 'zone' | 'fall' | null; delta: number | null; why: string } {
+  if (!s.on || now === null) return { on: false, by: null, delta: null, why: now === null ? 'no reading' : 'off' };
   const f = (x: number) => `${x.toFixed(2)}%`;
-  if (now >= s.zoneLo && now < s.zoneHi) return { on: true, why: `${s.ref} delta ${f(now)} from BTC, inside ${f(s.zoneLo)}–${f(s.zoneHi)}` };
+  if (now >= s.zoneLo && now < s.zoneHi) return { on: true, by: 'zone', delta: s.zoneDelta, why: `${s.ref} delta ${f(now)} from BTC, inside ${f(s.zoneLo)}–${f(s.zoneHi)}` };
   if (now < s.near && hourAgo !== null && hourAgo - now >= s.fall - 1e-9) {
-    return { on: true, why: `${s.ref} delta ${f(now)} from BTC, under ${f(s.near)} and ${(hourAgo - now).toFixed(2)} closer than an hour ago (${f(hourAgo)})` };
+    return { on: true, by: 'fall', delta: s.fallDelta, why: `${s.ref} delta ${f(now)} from BTC, under ${f(s.near)} and ${(hourAgo - now).toFixed(2)} closer than an hour ago (${f(hourAgo)})` };
   }
-  return { on: false, why: `${s.ref} delta ${f(now)} from BTC${hourAgo !== null ? ` (${f(hourAgo)} an hour ago)` : ''}` };
+  return { on: false, by: null, delta: null, why: `${s.ref} delta ${f(now)} from BTC${hourAgo !== null ? ` (${f(hourAgo)} an hour ago)` : ''}` };
 }
 
 /** How old the minute record may be for a reading to count. */
