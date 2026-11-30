@@ -8,7 +8,7 @@ import { entryDue, istDate, istMinutes, nextEntryAt } from '../../strategy/sched
 import { inSignalWindow, perpRiseNow } from '../../strategy/runner.js';
 import { atmIvNow } from '../../market/atm-iv.js';
 import { SKIP_DAYS_KEY, autoAsked, autoPick, methodRecord, runAutoMethodsAlone, skipDaysOf, skipDaysProblem, type AutoAsk, type AutoDeps } from '../../strategy/auto-methods.js';
-import { DEFAULT_CONFIG, tfLabel, GLOBAL_MAX_OPEN_KEY, SIDE_MAX_KEYS, STRIKE_MAX_KEY, strikeMaxOf, strikeMaxProblem, STRIKE_FIXED_KEY, strikeFixedOf, strikeFixedProblem, STRIKE_FULL_KEY, strikeFullOf, strikeFullProblem, ZONE_FRESH_KEY, zoneFreshOf, zoneFreshProblem, MOMENTUM_GUARD_KEY, momentumGuardOf, momentumGuardMerged, momentumGuardProblem, CAP_SWAP_KEY, capSwapOf, capSwapProblem, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapProblem, REENTRY_KEY, reentryKeepingEntries, reentryOf, reentryProblem, SIGNAL_TFS, globalMaxOpenOf, globalMaxOpenProblem, noEntryWindowAt, noEntryWords, groupNameProblem, sideMaxOf, sideMaxProblem, signalEntriesAllowed, time12, validateConfig, volSourceOf, type AutoExclude, type AutoMethods, type DeltaByVol, type DeltaRule, type SlByVol, type DistanceRule, type ExitStep, type NoEntry, type NoEntryWindow, type SignalRule, type SignalTf, type Strategy, type StrategyConfig, type StrategyGroup, type StrikeBlock } from '../../strategy/types.js';
+import { DEFAULT_CONFIG, tfLabel, GLOBAL_MAX_OPEN_KEY, SIDE_MAX_KEYS, STRIKE_MAX_KEY, strikeMaxOf, strikeMaxProblem, STRIKE_FIXED_KEY, strikeFixedOf, strikeFixedProblem, STRIKE_FULL_KEY, strikeFullOf, strikeFullProblem, ZONE_FRESH_KEY, zoneFreshOf, zoneFreshProblem, MOMENTUM_GUARD_KEY, momentumGuardOf, momentumGuardMerged, momentumGuardProblem, CAP_SWAP_KEY, capSwapOf, capSwapProblem, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapProblem, type SwapSession, REENTRY_KEY, reentryKeepingEntries, reentryOf, reentryProblem, SIGNAL_TFS, globalMaxOpenOf, globalMaxOpenProblem, noEntryWindowAt, noEntryWords, groupNameProblem, sideMaxOf, sideMaxProblem, signalEntriesAllowed, time12, validateConfig, volSourceOf, type AutoExclude, type AutoMethods, type DeltaByVol, type DeltaRule, type SlByVol, type DistanceRule, type ExitStep, type NoEntry, type NoEntryWindow, type SignalRule, type SignalTf, type Strategy, type StrategyConfig, type StrategyGroup, type StrikeBlock } from '../../strategy/types.js';
 import { journal as tradeJournal, tradingService, tradingServiceFor } from '../../trading/service.js';
 import { accountOf } from '../account-query.js';
 import { accountKey, accountSetting, groupKey } from '../../db/settings.js';
@@ -1280,8 +1280,13 @@ export function registerStrategyRoutes(app: FastifyInstance) {
     const problem = signalSwapProblem(want);
     if (problem) return refuse(reply, 422, { error: problem, problems: [problem] });
     const was = signalSwapOf(accountSetting(svc.settings, SIGNAL_SWAP_KEY, account));
-    const { on, pct, perMin } = (want ?? {}) as { on?: boolean; pct?: number; perMin?: number };
-    await svc.settings.set(scope.key(SIGNAL_SWAP_KEY), want === null ? '' : JSON.stringify({ on, pct: pct ?? was.pct, perMin: perMin ?? was.perMin }));
+    const { on, pct, perMin, sessions } = (want ?? {}) as { on?: boolean; pct?: number; perMin?: number; sessions?: SwapSession[] };
+    // The time rows (30 Nov 2026) are kept only when sent: a screen from before them sends one % and means it all day.
+    // With rows, `pct` is the first row's unless sent -- what a reader that knows no rows falls back on.
+    const rows = sessions?.map(({ from, to, pct: p }) => ({ from, to, pct: p })).sort((a, b) => a.from.localeCompare(b.from));
+    await svc.settings.set(scope.key(SIGNAL_SWAP_KEY), want === null ? '' : JSON.stringify({
+      on, pct: pct ?? rows?.[0]?.pct ?? was.pct, perMin: perMin ?? was.perMin, ...(rows ? { sessions: rows } : {}),
+    }));
     return { ok: true, signalSwap: signalSwapOf(accountSetting(svc.settings, SIGNAL_SWAP_KEY, account)) };
   });
 

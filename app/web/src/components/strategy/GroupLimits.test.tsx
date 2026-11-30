@@ -114,9 +114,9 @@ describe('GroupLimits', () => {
     expect(screen.getByRole('button', { name: /Swap on every signal/ })).toHaveTextContent('on · 80% kept · max 100/min');
     expect(screen.getByLabelText("Swap on every signal: the account's")).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Swap on every signal/ }));
-    fireEvent.click(screen.getByRole('button', { name: '85%' }));
+    fireEvent.change(screen.getByLabelText('Row 1 kept, per cent'), { target: { value: '85' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(setSignalSwap).toHaveBeenCalledWith({ on: true, pct: 85, perMin: 100 }));
+    await waitFor(() => expect(setSignalSwap).toHaveBeenCalledWith({ on: true, pct: 85, perMin: 100, sessions: [{ from: '07:00', to: '17:29', pct: 85 }] }));
     expect(setSignalSwap.mock.calls[0]).toHaveLength(1);
   });
 });

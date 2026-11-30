@@ -22,6 +22,7 @@ import { strategyStore } from './strategy.routes.js';
 import { exitByOf } from '../../strategy/store.js';
 import { rows } from '../../db/pool.js';
 import { perpAtMinutes } from '../../market/perp-minute.js';
+import { withEntryDeltas } from '../../trading/entry-delta.js';
 import { telegramLog } from '../../notify/telegram-log.js';
 import { brokerAccounts } from '../../delta/accounts.js';
 
@@ -133,10 +134,13 @@ export async function withPerpEntries(recs: TradeRecord[]): Promise<TradeRecord[
   });
 }
 
-/** Everything the screens add to a trade on the way out: the strategy's current name, the perp entry where it was not kept. */
+/**
+ * Everything the screens add to a trade on the way out: the strategy's current name, the perp entry where it was not kept,
+ * and the entry delta where it was not kept (30 Nov 2026, `trading/entry-delta.ts`).
+ */
 export async function forScreens(recs: TradeRecord[]): Promise<TradeRecord[]> {
   const names = await strategyNames();
-  return withPerpEntries(recs.map((r) => withStrategyName(r, names)));
+  return withEntryDeltas(await withPerpEntries(recs.map((r) => withStrategyName(r, names))));
 }
 
 /**
@@ -1030,7 +1034,8 @@ export function registerTradeRoutes(app: FastifyInstance) {
         fills: r.state.fills.map((f) => ({ role: f.role, side: f.side, ts: f.ts })),
         plan: {
           origin: v.plan.origin, action: v.plan.action, strategyId: v.plan.strategyId, strategyName: v.plan.strategyName,
-          signal: sig ? { n: sig.n, name: sig.name, mode: sig.mode, tf: sig.tf } : null,
+          // The delta it was sold at (30 Nov 2026): kept, or read off the minute record (`deltaApprox`); null with neither.
+          signal: sig ? { n: sig.n, name: sig.name, mode: sig.mode, tf: sig.tf, delta: sig.delta ?? null, ...(sig.deltaApprox ? { deltaApprox: true } : {}) } : null,
         },
         account: id === null ? null : { id, name: named.get(id) ?? `Account ${id}` },
       };

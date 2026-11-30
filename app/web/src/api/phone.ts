@@ -97,7 +97,7 @@ export function methodNames(): Promise<Map<string, EntryMethodInfo>> {
  */
 export type ClosedTrade = Pick<OrderRecord, 'tradeId' | 'symbol' | 'optionSide' | 'position' | 'exitSize' | 'entryAvgPrice' | 'exitAvgPrice' | 'realisedPnl' | 'netRealisedUsd' | 'exitBy' | 'updatedAt'> & {
   fills: { role: string; side: 'buy' | 'sell'; ts: number }[];
-  plan: { origin: TradeOrigin; action?: 'buy' | 'sell'; strategyId: string | null; strategyName: string | null; signal: { n: number; name: string; mode: 'single' | 'mtf'; tf: string } | null };
+  plan: { origin: TradeOrigin; action?: 'buy' | 'sell'; strategyId: string | null; strategyName: string | null; signal: { n: number; name: string; mode: 'single' | 'mtf'; tf: string; delta?: number | null; deltaApprox?: boolean } | null };
   account: { id: number; name: string } | null;
 };
 /**

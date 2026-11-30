@@ -9,7 +9,7 @@ import { MomentumGuard } from '@/components/strategy/MomentumGuard';
 import { Reentry } from '@/components/strategy/Reentry';
 import { CapSwap, SignalSwap } from '@/components/strategy/CapSwap';
 import { groupOwnWords } from '@/lib/strategy-groups';
-import { REENTRY_DEFAULT, guardsOff, type CapSwap as Swap, type GroupOwn, type MomentumGuard as Guard, type Reentry as ReentrySetting, type SignalTf, type StrategyGroup } from '@/types/strategy';
+import { REENTRY_DEFAULT, guardsOff, type CapSwap as Swap, type SignalSwap as SignalSwapSetting, type GroupOwn, type MomentumGuard as Guard, type Reentry as ReentrySetting, type SignalTf, type StrategyGroup } from '@/types/strategy';
 import { cn } from '@/lib/utils';
 
 /** The account's seven, as the Signal Strategies row has them: what a group takes where it sets nothing of its own. */
@@ -23,7 +23,7 @@ export type AccountLimits = {
   /** Swap at full cap (16 Nov 2026): the account's only -- it works on the account's cap -- so a group shows it, never sets its own. */
   capSwap?: Swap;
   /** Swap on every signal (20 Nov 2026): the account's only too -- it buys back the account's sales, any group's -- shown, saved as the account's. */
-  signalSwap?: Swap;
+  signalSwap?: SignalSwapSetting;
 };
 
 /**

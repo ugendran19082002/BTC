@@ -620,7 +620,8 @@ export function registerDeskRoutes(app: FastifyInstance) {
 
   /*
    * The BTC-move exit of the account asked for (22 Nov 2026, trading/move-exit.ts): off until set. `POST` with
-   * `{ on, pct, minutes, nearPct }`, checked, then kept; refused (400) with the reason.
+   * `{ on, pct, minutes, nearPct, from?, to?, sessions? }` -- `sessions` (30 Nov 2026) its rows by time, each
+   * `{ from, to, pct, minutes, nearPct }` -- checked, then kept; refused (400) with the reason.
    */
   app.get('/api/desk/move-exit', async () => ({ setting: tradingService().moveExitSetting }));
   app.post('/api/desk/move-exit', async (req, reply) => {

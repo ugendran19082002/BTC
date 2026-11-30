@@ -208,4 +208,13 @@ describe('PositionsScreen', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Option side' })).getByRole('button', { name: /^Both sides/ }));
     expect(chip(/^All/)).toHaveAccessibleName('All 8');
   });
+
+  it('[critical] the delta each was sold at sits beside SELL × size, a running card and a waiting one alike (30 Nov 2026)', () => {
+    const sig = (delta: number) => ({ method: 'm', n: 59, name: 'Footprint', mode: 'single' as const, tf: '2h', dir: 1 as const, triggerTime: 0, delta });
+    const run = trade('t1', 1.1);
+    const wait = waitingOrder('q2');
+    show([{ ...run, plan: { ...run.plan!, signal: sig(0.128) } }, { ...wait, plan: { ...wait.plan!, signal: sig(0.091) } }]);
+    expect(screen.getByLabelText('Delta 0.13 when sold')).toHaveTextContent('Δ0.13');
+    expect(screen.getByLabelText('Delta 0.09 when sold')).toHaveTextContent('Δ0.09');
+  });
 });

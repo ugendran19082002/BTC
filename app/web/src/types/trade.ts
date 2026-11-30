@@ -393,6 +393,10 @@ export type OrderHistory = {
 /** The signal a signal strategy traded (server: trading/engine.ts `TradeSignal`). */
 export type TradeSignal = {
   method: string; n: number; name: string; mode: 'mtf' | 'single'; tf: string; dir: 1 | -1; triggerTime: number;
+  /** The strike's delta when it was sold, as a size (30 Nov 2026; server `TradeSignal.delta`). Absent before it was kept. */
+  delta?: number | null;
+  /** The delta was read off the option's minute record at the entry: a trade from before it was kept. */
+  deltaApprox?: boolean;
 };
 
 /** Status `room`: the room left to sell on one account (server: trade.routes.ts `roomOf`). Selling only. */

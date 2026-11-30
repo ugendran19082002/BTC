@@ -132,6 +132,16 @@ export type TradeSignal = {
    * Absent on the signal's own.
    */
   reentry?: { of: string; n: number; after?: 'stop' | 'target'; chain?: number; entry?: number; entries?: number };
+  /**
+   * The strike's delta when it was picked, as a size (0.128 for a 0.13-delta call or put; owner, 30 Nov 2026: "entry
+   * edukum pothu ena delta note pani, SELL × 2 pakkathula delta tag"). Absent on trades from before it was kept.
+   */
+  delta?: number;
+  /**
+   * Set by the screens' read (`trading/entry-delta.ts` `withEntryDeltas`), never stored: `delta` was read off the option's
+   * minute record at the entry, for a trade from before the delta was kept.
+   */
+  deltaApprox?: boolean;
 };
 
 export type TradePlan = {

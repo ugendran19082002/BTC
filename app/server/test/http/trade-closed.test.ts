@@ -117,7 +117,7 @@ test('[critical] each trade\'s money is the order row\'s own: the net after char
   }
   assert.deepEqual(Object.keys(lean[0]).sort(), ['account', 'entryAvgPrice', 'exitAvgPrice', 'exitBy', 'exitSize', 'fills', 'netRealisedUsd', 'optionSide', 'plan', 'position', 'realisedPnl', 'symbol', 'tradeId', 'updatedAt']);
   assert.deepEqual(Object.keys(lean[0].fills[0]).sort(), ['role', 'side', 'ts']);
-  assert.deepEqual(lean[0].plan, { origin: 'strategy', action: 'sell', strategyId: '5m time', strategyName: '5m time', signal: { n: 1, name: 'Breakout', mode: 'single', tf: '15m' } });
+  assert.deepEqual(lean[0].plan, { origin: 'strategy', action: 'sell', strategyId: '5m time', strategyName: '5m time', signal: { n: 1, name: 'Breakout', mode: 'single', tf: '15m', delta: null } }, 'no delta kept and none in the record: null (30 Nov 2026)');
 });
 
 test('a range of days: a trade closed three days ago is in a range that reaches it, and out of today\'s', async () => {

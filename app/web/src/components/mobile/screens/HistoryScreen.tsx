@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { DeltaTag } from '@/components/trade/DeltaTag';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { usePersisted } from '@/hooks/usePersisted';
 import { rangeMs, timeQuickPicks, timeRangeProblem, timeRangeWords, type DateTimeRange } from '@/lib/date-time-range';
@@ -50,6 +51,14 @@ type Opt = 'all' | 'CE' | 'PE';
 type Act = 'all' | 'sell' | 'buy';
 
 const netOf = (o: ClosedTrade) => o.netRealisedUsd ?? o.realisedPnl;
+/** The delta it was sold at, to two places, as the tag and the filter say it ("0.13"); null where it is not known. */
+export const deltaKeyOf = (o: Pick<ClosedTrade, 'plan'>): string | null => {
+  const d = o.plan?.signal?.delta;
+  return typeof d === 'number' && Number.isFinite(d) ? d.toFixed(2) : null;
+};
+const NO_DELTA = 'none';
+/** A delta chip's words: "Δ0.13", or "No Δ" for the trades whose delta is not known. */
+const deltaWord = (k: string) => (k === NO_DELTA ? 'No Δ' : `Δ${k}`);
 const closedAt = (o: ClosedTrade) => Math.max(o.updatedAt, ...o.fills.filter((f) => f.role !== 'entry').map((f) => f.ts));
 const heldOf = (o: ClosedTrade) => closedAt(o) - entryAt(o);
 
@@ -124,6 +133,8 @@ export function HistoryScreen() {
   const [picking, setPicking] = useState(false);
   const [filtering, setFiltering] = useState(false);
   const [tfs, setTfs] = usePersisted<string[]>('m-history-tfs', []);
+  // The deltas chosen (30 Nov 2026, owner: "filter delta 0.14, 0.13, 0.12 -- what the history holds"): none is every one.
+  const [deltas, setDeltas] = usePersisted<string[]>('m-history-deltas', []);
   const [kept, setKept] = usePersisted<Filters>('m-history-filters', NO_FILTERS);
   const f: Filters = { ...NO_FILTERS, ...kept };
   const set = (patch: Partial<Filters>) => setKept({ ...f, ...patch });
@@ -154,11 +165,20 @@ export function HistoryScreen() {
     return [...m].sort((a, b) => TF_ORDER.indexOf(a[0]) - TF_ORDER.indexOf(b[0]));
   }, [inRange]);
   const tfPicked = tfs.filter((k) => tfCounts.some(([x]) => x === k));
+  // The deltas the trades in range were sold at, each with how many, the highest first; "none" for those not known.
+  const deltaCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const o of inRange) { const k = deltaKeyOf(o) ?? NO_DELTA; m.set(k, (m.get(k) ?? 0) + 1); }
+    return [...m].sort((a, b) => (a[0] === NO_DELTA ? 1 : b[0] === NO_DELTA ? -1 : Number(b[0]) - Number(a[0])));
+  }, [inRange]);
+  const deltaPicked = deltas.filter((k) => deltaCounts.some(([x]) => x === k));
+  const deltaOk = (o: ClosedTrade) => deltaPicked.length === 0 || deltaPicked.includes(deltaKeyOf(o) ?? NO_DELTA);
   // A strategy remembered that has no trade in this range is no choice at all.
   const strategy = f.strategy !== 'all' && strategies.includes(f.strategy) ? f.strategy : 'all';
   // Every filter but Won / Lost: what the Won and Lost card splits, so each side keeps its count while the other is shown.
   const unsplit = inRange.filter((o) =>
     (tfPicked.length === 0 || tfPicked.includes(tfOf(o) ?? ''))
+    && deltaOk(o)
     && (f.opt === 'all' || o.optionSide === f.opt)
     && (f.act === 'all' || (f.act === 'buy') === isLongTrade(o))
     && (strategy === 'all' || placedBy(o.plan).label === strategy)
@@ -168,6 +188,7 @@ export function HistoryScreen() {
   // counted over every other filter, so a chip says what tapping it would show.
   const byExit = inRange.filter((o) =>
     (tfPicked.length === 0 || tfPicked.includes(tfOf(o) ?? ''))
+    && deltaOk(o)
     && (f.opt === 'all' || o.optionSide === f.opt)
     && (f.act === 'all' || (f.act === 'buy') === isLongTrade(o))
     && (strategy === 'all' || placedBy(o.plan).label === strategy)
@@ -176,12 +197,13 @@ export function HistoryScreen() {
   const total = shown.reduce((n, o) => n + netOf(o), 0);
   // Forty rows at a time (10 Oct 2026): thirty days is a thousand-odd trades, drawn at once on a phone. The count and the total above are of all.
   const [limit, setLimit] = useState(PAGE);
-  useEffect(() => { setLimit(PAGE); }, [from, to, win?.from, win?.to, by, tfPicked.join(','), f.result, f.opt, f.act, strategy, f.exit, sortKey, p.accountParam]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setLimit(PAGE); }, [from, to, win?.from, win?.to, by, tfPicked.join(','), deltaPicked.join(','), f.result, f.opt, f.act, strategy, f.exit, sortKey, p.accountParam]); // eslint-disable-line react-hooks/exhaustive-deps
   const wins = shown.filter((o) => netOf(o) > 0).length;
 
   // The choices in force, each a chip to take it off -- said over the list, so a short list is never a mystery.
   const chosen: { key: string; label: string; off: () => void }[] = [
     ...tfPicked.map((k) => ({ key: `tf-${k}`, label: tfName(k), off: () => setTfs(tfPicked.filter((x) => x !== k)) })),
+    ...deltaPicked.map((k) => ({ key: `delta-${k}`, label: deltaWord(k), off: () => setDeltas(deltaPicked.filter((x) => x !== k)) })),
     ...(f.result !== 'all' ? [{ key: 'result', label: f.result === 'win' ? 'Won' : 'Lost', off: () => set({ result: 'all' }) }] : []),
     ...(f.opt !== 'all' ? [{ key: 'opt', label: f.opt, off: () => set({ opt: 'all' }) }] : []),
     ...(f.act !== 'all' ? [{ key: 'act', label: f.act === 'sell' ? 'Sold' : 'Bought', off: () => set({ act: 'all' }) }] : []),
@@ -189,8 +211,8 @@ export function HistoryScreen() {
     ...(strategy !== 'all' ? [{ key: 'strategy', label: strategy, off: () => set({ strategy: 'all' }) }] : []),
   ];
   // The pills over the list leave out how it closed while the chip row shows it: one line, not two saying the same.
-  const pills = exitChips.length > 1 ? chosen.filter((c) => c.key !== 'exit') : chosen;
-  const clearAll = () => { setTfs([]); setKept(NO_FILTERS); };
+  const pills = (exitChips.length > 1 ? chosen.filter((c) => c.key !== 'exit') : chosen).filter((c) => !(deltaCounts.length > 1 && c.key.startsWith('delta-')));
+  const clearAll = () => { setTfs([]); setDeltas([]); setKept(NO_FILTERS); };
 
   // By day when the list is in time order: each day once, with how many it holds and what they made.
   const page = shown.slice(0, limit);
@@ -252,6 +274,25 @@ export function HistoryScreen() {
           })}
         </div>
       )}
+      {/* The deltas sold at, a chip each, several at once (30 Nov 2026): what the range holds, each with its count. */}
+      {deltaCounts.length > 1 && (
+        <div role="group" aria-label="Delta when sold" className="-mx-4 -mt-1 flex items-center gap-1.5 overflow-x-auto px-4 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {[['all', 0] as [string, number], ...deltaCounts].map(([k, c]) => {
+            const on = k === 'all' ? deltaPicked.length === 0 : deltaPicked.includes(k);
+            return (
+              <button
+                key={k} type="button" aria-pressed={on}
+                onClick={() => setDeltas(k === 'all' ? [] : on ? deltaPicked.filter((x) => x !== k) : [...deltaPicked, k])}
+                className={cn('inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-solid px-2.5 font-[inherit] text-[12.5px] font-medium tabular-nums',
+                  on ? 'border-[var(--chosen-line)] bg-[var(--chosen-soft)] text-[var(--chosen-text)]' : 'border-border bg-muted text-foreground')}
+              >
+                <span>{k === 'all' ? 'All Δ' : deltaWord(k)}</span>
+                {k !== 'all' && <span className="opacity-70">{c}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {pills.length > 0 && (
         <div role="group" aria-label="Filters on" className="-mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-1">
           {pills.map((c) => (
@@ -267,7 +308,7 @@ export function HistoryScreen() {
       )}
       {filtering && (
         <FilterSheet
-          trades={inRange} tfCounts={tfCounts} tfPicked={tfPicked} onTfs={setTfs} f={{ ...f, strategy }} strategies={strategies} onSet={set}
+          trades={inRange} tfCounts={tfCounts} tfPicked={tfPicked} onTfs={setTfs} deltaCounts={deltaCounts} deltaPicked={deltaPicked} onDeltas={setDeltas} f={{ ...f, strategy }} strategies={strategies} onSet={set}
           onClear={clearAll} shown={shown.length} onClose={() => setFiltering(false)}
         />
       )}
@@ -386,8 +427,9 @@ function Choices({ label, children }: { label: string; children: ReactNode }) {
  * Every filter in one sheet from the bottom of the screen, each choice with how many of the range's trades it holds;
  * a choice takes effect at once, the list behind it, and the button says how many are left to see.
  */
-function FilterSheet({ trades, tfCounts, tfPicked, onTfs, f, strategies, onSet, onClear, shown, onClose }: {
+function FilterSheet({ trades, tfCounts, tfPicked, onTfs, deltaCounts, deltaPicked, onDeltas, f, strategies, onSet, onClear, shown, onClose }: {
   trades: readonly ClosedTrade[]; tfCounts: [string, number][]; tfPicked: string[]; onTfs: (v: string[]) => void;
+  deltaCounts: [string, number][]; deltaPicked: string[]; onDeltas: (v: string[]) => void;
   f: Filters; strategies: string[]; onSet: (p: Partial<Filters>) => void; onClear: () => void; shown: number; onClose: () => void;
 }) {
   useEffect(() => {
@@ -445,6 +487,17 @@ function FilterSheet({ trades, tfCounts, tfPicked, onTfs, f, strategies, onSet, 
               ))}
             </Choices>
           )}
+          {/* The delta each was sold at: one or several, each with its count; none chosen is every one. */}
+          {deltaCounts.length > 1 && (
+            <Choices label="Delta when sold">
+              <Chip on={deltaPicked.length === 0} onClick={() => onDeltas([])}>All Δ</Chip>
+              {deltaCounts.map(([k, c]) => (
+                <Chip key={k} on={deltaPicked.includes(k)} onClick={() => onDeltas(deltaPicked.includes(k) ? deltaPicked.filter((x) => x !== k) : [...deltaPicked, k])}>
+                  {deltaWord(k)} {n(c)}
+                </Chip>
+              ))}
+            </Choices>
+          )}
           {strategies.length > 1 && (
             <Choices label="Strategy">
               <Chip on={f.strategy === 'all'} onClick={() => onSet({ strategy: 'all' })}>All</Chip>
@@ -496,6 +549,7 @@ const ClosedRow = memo(function ClosedRow({ o, today, openTrade, showAccount }: 
         <span className="flex min-w-0 items-center gap-1.5">
           <span className={cn('shrink-0 text-[12px] font-bold', long ? 'text-[var(--buy)]' : 'text-[var(--down)]')}>{long ? 'BUY' : 'SELL'}</span>
           <span className="truncate text-[14.5px] font-semibold">{contractLabel(o.symbol)}</span>
+          <DeltaTag delta={o.plan?.signal?.delta} approx={o.plan?.signal?.deltaApprox} />
         </span>
         <span className={cn('shrink-0 text-[15px] font-semibold tabular-nums', net > 0 ? 'text-[var(--up)]' : net < 0 ? 'text-[var(--down)]' : '')}>{signedInr(usdToInr(net))}</span>
       </span>

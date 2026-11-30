@@ -25,7 +25,7 @@ import type { MtmSample } from './pnl-history.js';
 import { cachedAsks, cachedQuote, candles } from '../market/delta.js';
 import { lastPerp, onPerpPrint, perpRange } from '../market/flow.js';
 import { perpAtMinutes } from '../market/perp-minute.js';
-import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, moveExitProblems, parseMoveExit, type MoveExit, type MovePick } from './move-exit.js';
+import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, keptMoveExit, moveExitProblems, parseMoveExit, type MoveExit, type MovePick } from './move-exit.js';
 import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type DistanceDelta } from '../strategy/distance-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
@@ -484,9 +484,9 @@ export class TradingService {
   async setMoveExit(x: unknown): Promise<{ ok: true; moveExit: MoveExit } | { ok: false; reason: string }> {
     const bad = moveExitProblems(x);
     if (bad.length) return { ok: false, reason: bad.join(' ') };
-    const v = x as MoveExit;
-    // The hours it watches (22 Nov 2026): kept as given, null for all day / to the expiry.
-    const kept: MoveExit = { on: v.on, pct: v.pct, minutes: v.minutes, nearPct: v.nearPct, from: v.from ?? null, to: v.to ?? null };
+    // The hours it watches (22 Nov 2026): kept as given, null for all day / to the expiry; its rows by time (30 Nov 2026)
+    // in the day's order, none kept without rows.
+    const kept: MoveExit = keptMoveExit(x as MoveExit);
     await this.settings.set(accountKey(MOVE_EXIT_KEY, this.currentAccountId), JSON.stringify(kept));
     return { ok: true, moveExit: this.moveExitSetting };
   }

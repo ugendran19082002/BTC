@@ -10,7 +10,7 @@ import { entryDue, entrySlotDate, entryWindowEnd, exitMomentFor, graceOf, istMin
 import { describeSelection, elseWords, ruleWords, selectLegs, type Candidate } from './select.js';
 import { accountSetting, groupSetting } from '../db/settings.js';
 import { groupBlock, groupLimitsOf, groupOwnOf } from './group-limits.js';
-import { CAP_SWAP_KEY, capSwapOf, pickCapSwap, SIGNAL_SWAP_KEY, signalSwapOf, type CapSwap, type SwapCandidate, DEFAULT_CONFIG, GLOBAL_MAX_OPEN_KEY, MOMENTUM_GUARD_KEY, marketGuardWhy, bidGuardWhy, momentumGuardOf, REENTRY_KEY, reentryOf, reentryOpenAt, SIDE_MAX_KEYS, STRIKE_FIXED_KEY, STRIKE_FULL_KEY, STRIKE_MAX_KEY, ZONE_FRESH_KEY, zoneFreshOf, actionOf, strikeFixedOf, strikeFullOf, strikeMaxOf, strikeMostOf, strikeRuleWords, sideCaps, sideMaxOf, entersOn, exitAsk, exitRules, exitValueAt, globalMaxOpenOf, legOfSignal, maxSlPtsFor, maxTgtPtsFor, minScoreFor, minSlPtsFor, minTgtPtsFor, minutesForward, minutesOf, noEntryWindowAt, noEntryWords, signalMatches, strikePickAt, time12, volSourceOf, type Strategy } from './types.js';
+import { CAP_SWAP_KEY, capSwapOf, pickCapSwap, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapPctAt, type CapSwap, type SwapCandidate, DEFAULT_CONFIG, GLOBAL_MAX_OPEN_KEY, MOMENTUM_GUARD_KEY, marketGuardWhy, bidGuardWhy, momentumGuardOf, REENTRY_KEY, reentryOf, reentryOpenAt, SIDE_MAX_KEYS, STRIKE_FIXED_KEY, STRIKE_FULL_KEY, STRIKE_MAX_KEY, ZONE_FRESH_KEY, zoneFreshOf, actionOf, strikeFixedOf, strikeFullOf, strikeMaxOf, strikeMostOf, strikeRuleWords, sideCaps, sideMaxOf, entersOn, exitAsk, exitRules, exitValueAt, globalMaxOpenOf, legOfSignal, maxSlPtsFor, maxTgtPtsFor, minScoreFor, minSlPtsFor, minTgtPtsFor, minutesForward, minutesOf, noEntryWindowAt, noEntryWords, signalMatches, strikePickAt, time12, volSourceOf, type Strategy } from './types.js';
 import { TF_SEC, type MethodRead, type Tf } from '../entry/types.js';
 import type { SetupFill } from '../entry/paper.js';
 import type { OptionExit } from '../trading/option-exit.js';
@@ -988,6 +988,10 @@ export class StrategyRunner {
     }
 
     const target = re ? null : (rule.target === 'tp3' ? plan.tp3 : rule.target === 'tp2' ? plan.tp2 : null) ?? plan.tp1;
+    // The strike's delta as it was picked (30 Nov 2026, the delta tag): the delta rule's own, else the board's, as a size.
+    const boardDelta = board.find((c) => c.cp === chosen!.cp && c.strike === chosen!.strike)?.delta;
+    const deltaNow = chosen.delta ?? (typeof boardDelta === 'number' && Number.isFinite(boardDelta) ? Math.abs(boardDelta) : null);
+    const pickedDelta = deltaNow === null ? null : Math.round(deltaNow * 1000) / 1000;
     const args = {
       // Its SL by volatility rides in here: the exits it enters with are the level's (`exitsNow`).
       ...placeArgs(vol.s, {
@@ -998,7 +1002,7 @@ export class StrategyRunner {
       // The signal's own levels, on the perp: the trade's real exits. The premium stop stays at Delta as the backstop.
       // A level the strategy skips (18 Oct 2026) goes as none: the engine and the fast watch then judge only the other.
       underlying: { dir, stop: re || rule.skipPerpSl ? null : plan.stop, target: re || rule.skipPerpTgt ? null : target, source: 'BTC perp', entry: fill?.fillPrice ?? this.perp() },
-      signal: { method: r.id, n: r.n, name: r.name, mode: r.mode, tf: r.tf, dir, triggerTime: r.triggerTime!, ...(re ? { reentry: re } : {}) },
+      signal: { method: r.id, n: r.n, name: r.name, mode: r.mode, tf: r.tf, dir, triggerTime: r.triggerTime!, ...(re ? { reentry: re } : {}), ...(pickedDelta !== null ? { delta: pickedDelta } : {}) },
     };
     const perpIn = args.underlying.entry;
     // The perp's levels as the order carries them: one skipped is said so, not shown as if it were watched.
@@ -1033,7 +1037,7 @@ export class StrategyRunner {
       const room = await this.makeRoom(openNow, full.side, swap);
       if (!room.ok) { await finish('skipped', `${full.why} -- ${room.why}${block}`); return; }
       placed = `${what} · made room: ${room.words}`;
-    } else if (everySwap.on && !re) {
+    } else if (everySwap.on && !re && signalSwapPctAt(everySwap, istMinutes(now)) !== null) {
       /*
        * Under the cap with "swap on every signal" on: the sale that has kept the most -- `everySwap.pct` or more -- is
        * looked for on the prices the desk already holds (nothing asked of Delta); found, the gates are asked first, as at
@@ -1044,7 +1048,8 @@ export class StrategyRunner {
        * all accounts combined, the top TGT% exits"): the sale that has kept the most anywhere on the desk is bought back on
        * its own account, and the signal is sold here, on this one. The cap swap above stays this account's own.
        */
-      const pick = await this.swapPickDesk(everySwap);
+      // The share kept that is in force now: the time row this minute is in (30 Nov 2026; one row over the day by default).
+      const pick = await this.swapPickDesk({ ...everySwap, pct: signalSwapPctAt(everySwap, istMinutes(now))! });
       if (!pick.ok && pick.why === 'quota') placed = `${what} · not swapped: Delta's quota for this account is at ${pick.usedPct}%`;
       if (pick.ok) {
         const p = await svc.wouldPlace(args);

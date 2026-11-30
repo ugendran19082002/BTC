@@ -244,7 +244,15 @@ export const saveSessionLoss = (setting: SessionLossSetting) => post<SessionLoss
 
 /** The BTC-move exit (22 Nov 2026, server trading/move-exit.ts): a sale near the market bought back when BTC runs against it. */
 /** `from` / `to`: the hours watched, "HH:MM" IST in the desk's 17:30-17:30 day; null: all day / to the expiry. */
-export type MoveExitSetting = { on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null };
+export type MoveExitSetting = {
+  on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null;
+  /**
+   * Its numbers by time (30 Nov 2026): each row from `from` to `to` (null: the 17:30 expiry), its own move, window and
+   * nearness; with rows they decide and a moment no row covers is not watched. Absent: the numbers above, as before.
+   */
+  sessions?: MoveSession[];
+};
+export type MoveSession = { from: string; to: string | null; pct: number; minutes: number; nearPct: number };
 export const getMoveExit = () => json<{ setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'));
 export const saveMoveExit = (setting: MoveExitSetting) => post<{ ok: true; setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'), setting);
 /** The distance rule (30 Nov 2026, server strategy/distance-delta.ts): a smaller delta while the reference strike is near BTC or closing in. */

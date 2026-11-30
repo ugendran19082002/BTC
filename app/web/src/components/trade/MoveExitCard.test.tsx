@@ -134,4 +134,53 @@ describe('BTC-move exit, a custom figure (owner, 27 Nov 2026: "add custom, 0.7%"
     expect(within(await screen.findByRole('group', { name: 'BTC move' })).getByRole('button', { name: 'Custom · 0.7%' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(screen.getByRole('group', { name: 'Strikes near' })).getByRole('button', { name: 'Custom · 1.2%' })).toHaveAttribute('aria-pressed', 'true');
   });
+
+  it('[critical] the live setting kept before the rows shows its one set of numbers; no rows unless asked', async () => {
+    getMoveExit.mockResolvedValue({ setting: { on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null } });
+    render(<MoveExitCard />);
+    expect(await screen.findByRole('checkbox', { name: 'Different numbers by time' })).not.toBeChecked();
+    expect(screen.getByRole('group', { name: 'Strikes near' })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'BTC-move exit by time' })).toBeNull();
+  });
+
+  it('[critical] by time: 07:00-12:00 near 1.3%, 12:00 to the expiry 1.5% -- saved as rows', async () => {
+    getMoveExit.mockResolvedValue({ setting: { on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null } });
+    render(<MoveExitCard />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Different numbers by time' }));
+    expect(screen.queryByRole('group', { name: 'Strikes near' })).toBeNull();
+    expect(screen.getByLabelText('Row 1 from')).toHaveValue('07:00');
+    expect(screen.getByLabelText('Row 1 until')).toHaveValue('12:00');
+    expect(screen.getByLabelText('Row 2 from')).toHaveValue('12:00');
+    expect(screen.getByLabelText('Row 2 until')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Row 1 strikes near, per cent'), { target: { value: '1.3' } });
+    expect(screen.getByText(/By time: 07:00–12:00 0.7% \/ 10 min \/ 1.3% · 12:00–17:30 0.7% \/ 10 min \/ 1.5%/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveMoveExit).toHaveBeenCalledWith({
+      on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null,
+      sessions: [{ from: '07:00', to: '12:00', pct: 0.7, minutes: 10, nearPct: 1.3 }, { from: '12:00', to: null, pct: 0.7, minutes: 10, nearPct: 1.5 }],
+    }));
+  });
+
+  it('[critical] rows that overlap, or a number out of range, cannot be saved; a row added splits the last', async () => {
+    getMoveExit.mockResolvedValue({ setting: { on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null, sessions: [{ from: '07:00', to: null, pct: 0.7, minutes: 10, nearPct: 1.5 }] } });
+    render(<MoveExitCard />);
+    expect(await screen.findByRole('checkbox', { name: 'Different numbers by time' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add row' }));
+    expect(screen.getByLabelText('Row 1 until')).toHaveValue('12:30');
+    expect(screen.getByLabelText('Row 2 from')).toHaveValue('12:30');
+    fireEvent.change(screen.getByLabelText('Row 2 from'), { target: { value: '11:00' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('07:00 – 12:30 and 11:00 – 17:30 overlap.');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Row 2 from'), { target: { value: '12:30' } });
+    fireEvent.change(screen.getByLabelText('Row 2 strikes near, per cent'), { target: { value: '11' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Row 2: strikes near');
+  });
+
+  it('switching by time off goes back to one set of numbers, saved without rows', async () => {
+    getMoveExit.mockResolvedValue({ setting: { on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null, sessions: [{ from: '07:00', to: '12:00', pct: 0.7, minutes: 10, nearPct: 1.3 }, { from: '12:00', to: null, pct: 0.7, minutes: 10, nearPct: 1.5 }] } });
+    render(<MoveExitCard />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Different numbers by time' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveMoveExit).toHaveBeenCalledWith({ on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null, sessions: undefined }));
+  });
 });

@@ -1238,29 +1238,69 @@ export function pickCapSwap(cands: readonly SwapCandidate[], side: 'CE' | 'PE' |
  * At most `perMin` such buy-backs a minute. Not studied before it was built (the owner's call): off unless set.
  */
 export const SIGNAL_SWAP_KEY = 'signal_every_swap';
-export type SignalSwap = CapSwap;
-export const SIGNAL_SWAP_DEFAULT: Readonly<SignalSwap> = { on: false, pct: 90, perMin: 20 };
+/**
+ * The share kept by time of day (owner, 30 Nov 2026: "session based from to then % row add pandra mari venum, already
+ * iruntha 7 to 5.29 % set paniru"): from each row's `from` to its `to` (IST "HH:MM", both minutes in), a sale must have
+ * kept `pct` per cent to be swapped. Where two rows meet (09:00 ends one and starts the next) the later row is in force.
+ * A minute no row covers: no swap on every signal then -- the signal is sold as ever.
+ */
+export type SwapSession = { from: string; to: string; pct: number };
+export type SignalSwap = CapSwap & { sessions: SwapSession[] };
+/** The signal strategies' day: a setting saved before the rows reads as one row over it, at its one share. */
+export const SIGNAL_SWAP_DAY = { from: '07:00', to: '17:29' } as const;
+export const SIGNAL_SWAP_MAX_SESSIONS = 8;
+export const SIGNAL_SWAP_DEFAULT: Readonly<SignalSwap> = { on: false, pct: 90, perMin: 20, sessions: [{ ...SIGNAL_SWAP_DAY, pct: 90 }] };
 export const SIGNAL_SWAP_MIN_PCT = 50;
 export const SIGNAL_SWAP_MAX_PCT = 99;
 const signalPctOk = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= SIGNAL_SWAP_MIN_PCT && n <= SIGNAL_SWAP_MAX_PCT;
-/** The setting as stored: the default for whatever is unset or unreadable. */
+const hhmmOk = (s: unknown): s is string => typeof s === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+const sessionOk = (x: unknown): x is SwapSession => {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
+  const { from, to, pct } = x as Record<string, unknown>;
+  return hhmmOk(from) && hhmmOk(to) && minutesOf(from) < minutesOf(to) && signalPctOk(pct);
+};
+/** The setting as stored: the default for whatever is unset or unreadable; no rows saved, one row over the day at `pct`. */
 export function signalSwapOf(raw: string | null | undefined): SignalSwap {
   let v: Record<string, unknown> = {};
   try { const x = raw ? JSON.parse(raw) : {}; if (x && typeof x === 'object' && !Array.isArray(x)) v = x; } catch { /* the default */ }
+  const pct = signalPctOk(v.pct) ? v.pct : SIGNAL_SWAP_DEFAULT.pct;
+  const rows = Array.isArray(v.sessions)
+    ? v.sessions.filter(sessionOk).map(({ from, to, pct: p }) => ({ from, to, pct: p })).sort((a, b) => minutesOf(a.from) - minutesOf(b.from)).slice(0, SIGNAL_SWAP_MAX_SESSIONS)
+    : [];
   return {
     on: v.on === true,
-    pct: signalPctOk(v.pct) ? v.pct : SIGNAL_SWAP_DEFAULT.pct,
+    pct,
     perMin: swapPerMinOk(v.perMin) ? v.perMin : SIGNAL_SWAP_DEFAULT.perMin,
+    sessions: rows.length ? rows : [{ ...SIGNAL_SWAP_DAY, pct }],
   };
+}
+/** The share a sale must have kept at this IST minute of the day; null where no row covers it (no swap then). */
+export function signalSwapPctAt(s: Pick<SignalSwap, 'sessions'>, minute: number): number | null {
+  let hit: SwapSession | null = null;
+  for (const r of s.sessions) {
+    if (minutesOf(r.from) <= minute && minute <= minutesOf(r.to) && (hit === null || minutesOf(r.from) >= minutesOf(hit.from))) hit = r;
+  }
+  return hit === null ? null : hit.pct;
 }
 /** Why it cannot be saved, in words; null when it can. `null` itself is "back to the default" (off), and can. */
 export function signalSwapProblem(v: unknown): string | null {
   if (v === null) return null;
   if (!v || typeof v !== 'object' || Array.isArray(v)) return 'Swap on every signal is {"on": true, "pct": 90, "perMin": 20}.';
-  const { on, pct, perMin } = v as Record<string, unknown>;
+  const { on, pct, perMin, sessions } = v as Record<string, unknown>;
   if (typeof on !== 'boolean') return 'Say whether swap on every signal is on: true or false.';
   if (pct !== undefined && !signalPctOk(pct)) return `The share of its premium a sale must have kept must be a whole per cent from ${SIGNAL_SWAP_MIN_PCT} to ${SIGNAL_SWAP_MAX_PCT}.`;
   if (perMin !== undefined && !swapPerMinOk(perMin)) return `At most this many buy-backs a minute: a whole number from 1 to ${CAP_SWAP_MAX_PER_MIN}.`;
+  if (sessions !== undefined) {
+    if (!Array.isArray(sessions) || sessions.length === 0) return 'Keep at least one time row: from, to and the % kept.';
+    if (sessions.length > SIGNAL_SWAP_MAX_SESSIONS) return `At most ${SIGNAL_SWAP_MAX_SESSIONS} time rows.`;
+    for (const r of sessions) {
+      if (!sessionOk(r)) return `Each time row is a from and a to (HH:MM, the to after the from) and a whole % from ${SIGNAL_SWAP_MIN_PCT} to ${SIGNAL_SWAP_MAX_PCT}.`;
+    }
+    const sorted = [...(sessions as SwapSession[])].sort((a, b) => minutesOf(a.from) - minutesOf(b.from));
+    for (let i = 1; i < sorted.length; i++) {
+      if (minutesOf(sorted[i]!.from) < minutesOf(sorted[i - 1]!.to)) return `The time rows ${sorted[i - 1]!.from}–${sorted[i - 1]!.to} and ${sorted[i]!.from}–${sorted[i]!.to} overlap.`;
+    }
+  }
   return null;
 }
 

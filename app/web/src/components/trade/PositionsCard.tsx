@@ -1,4 +1,5 @@
 import { entryWaitWords } from '@/lib/entry-wait';
+import { DeltaTag } from '@/components/trade/DeltaTag';
 import { useMemo, useState } from 'react';
 import { Clock, Loader2, Pencil, Plus, Search, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { cancelAdd, cancelTrade, closeTrade, reconcileTrade } from '@/api/trade';
@@ -323,6 +324,8 @@ function ContractName({ trade }: { trade: Trade }) {
       <AccountTag account={trade.account} />
       {/* What was done with the option: sold or bought. */}
       <ActionTag action={trade.plan?.action} />
+      {/* The delta it was sold at (30 Nov 2026). */}
+      <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />
       {/* Three things place orders here; which one did is the first question. */}
       <OriginTag origin={trade.plan?.origin} strategyName={trade.plan?.strategyName ?? null} strategyId={trade.plan?.strategyId ?? null} />
       {/* The group the strategy is in, beside its name. */}

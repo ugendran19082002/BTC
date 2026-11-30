@@ -849,6 +849,43 @@ test('[critical] by delta and by distance: saved as sent, refused in words when 
   await api('POST', '/api/strategies/sig-greeks/enabled', { enabled: false });
 });
 
+// ------------------------------------------------------------ the delta tag
+
+test('[critical] a real sale keeps the delta its strike was picked at, and the screens read it (30 Nov 2026, the delta tag)', async () => {
+  await freshAccount();
+  const FAR = 83_600;
+  for (const [strike, pid, bid] of [[PUT, 7101, 18], [FAR, 7103, 9]] as const) {
+    const symbol = `P-BTC-${strike}-${EXPIRY}`;
+    paper().addProduct({ symbol, productId: pid, underlying: 'BTC', optionSide: 'PE', strike, expiryTs: EXPIRY_TS, tickSize: 0.1, lotSize: 1, contractValue: 0.001, state: 'live' });
+    paper().setQuote({ symbol, bid, ask: bid + 0.5, bidSize: 5_000, askSize: 5_000, mark: bid + 0.2, ts: Date.now() });
+  }
+  const tagged = { ...config, signal: { ...config.signal, maxOpen: 10 }, strikeRule: 'delta', delta: { max: 0.1 }, liveOrders: true };
+  assert.equal((await api('POST', '/api/strategies', { name: 'Sig tag', config: tagged })).status, 200);
+  const withDeltas: SignalBoard = {
+    ...board,
+    candidates: [
+      { cp: 'P', strike: PUT, sellPrice: 18, pOtm: 0.8, moneyness: 'OTM', ask: 18.5, delta: -0.2 },
+      { cp: 'P', strike: FAR, sellPrice: 9, pOtm: 0.9, moneyness: 'OTM', ask: 9.5, delta: -0.0912 },
+    ],
+  };
+  const r = new StrategyRunner(strategyStore(), () => clock, async () => withDeltas);
+  try {
+    await api('POST', '/api/strategies/sig-tag/enabled', { enabled: true });
+    await tradingService().settings.set('scheduler_enabled', '1');
+    clock = TEN;
+    await r.onSignal(signal());
+    const run = (await runsOf('sig-tag')).at(-1)!;
+    assert.equal(run.status, 'placed', run.detail);
+    const kept = await one<{ delta: string | null }>("SELECT plan->'signal'->>'delta' AS delta FROM trades WHERE trade_id = $1", [run.trade_id]);
+    assert.equal(Number(kept!.delta), 0.091, 'the picked strike\'s delta, as a size, three places');
+    const shown = (await api('GET', `/api/trade/${run.trade_id}`)).body.trade;
+    assert.equal(shown.plan.signal.delta, 0.091);
+    assert.equal(shown.plan.signal.deltaApprox, undefined, 'kept, not read off the record');
+  } finally {
+    await api('POST', '/api/strategies/sig-tag/enabled', { enabled: false });
+  }
+});
+
 // ------------------------------------------------------------ a stop held inside the close-out
 
 test('[critical] a 300% stop on a rich strike is held inside the close-out instead of refusing the signal, and its line says so', async () => {
@@ -1972,11 +2009,11 @@ test('[critical] swap on every signal: under the cap, a sale that has kept 90% i
     clock = TEN;
     assert.equal((await api('POST', '/api/strategies/max-open', { max: 10 })).status, 200);
     // Off unless set.
-    assert.deepEqual((await api('GET', '/api/strategies')).body.signalSwap, { on: false, pct: 90, perMin: 20 });
+    assert.deepEqual((await api('GET', '/api/strategies')).body.signalSwap, { on: false, pct: 90, perMin: 20, sessions: [{ from: '07:00', to: '17:29', pct: 90 }] });
     assert.equal((await api('POST', '/api/strategies/signal-swap', { swap: { on: true, pct: 100 } })).status, 422);
     const saved = await api('POST', '/api/strategies/signal-swap', { swap: { on: true, pct: 90, perMin: 20 } });
-    assert.deepEqual([saved.status, saved.body.signalSwap], [200, { on: true, pct: 90, perMin: 20 }]);
-    assert.deepEqual((await api('GET', '/api/strategies')).body.signalSwap, { on: true, pct: 90, perMin: 20 });
+    assert.deepEqual([saved.status, saved.body.signalSwap], [200, { on: true, pct: 90, perMin: 20, sessions: [{ from: '07:00', to: '17:29', pct: 90 }] }]);
+    assert.deepEqual((await api('GET', '/api/strategies')).body.signalSwap, { on: true, pct: 90, perMin: 20, sessions: [{ from: '07:00', to: '17:29', pct: 90 }] });
 
     // The first sale: nothing open to swap, sold as ever.
     quoteBoard();
@@ -2013,7 +2050,7 @@ test('[critical] swap on every signal: under the cap, a sale that has kept 90% i
     assert.equal((await one<{ position: number }>('SELECT position FROM trades WHERE trade_id = $1', [second.trade_id]))!.position, -1, 'the 85% one stays');
 
     // Switched off: a sale far past 90% stays, and the signal is sold as ever.
-    assert.deepEqual((await api('POST', '/api/strategies/signal-swap', { swap: null })).body.signalSwap, { on: false, pct: 90, perMin: 20 });
+    assert.deepEqual((await api('POST', '/api/strategies/signal-swap', { swap: null })).body.signalSwap, { on: false, pct: 90, perMin: 20, sessions: [{ from: '07:00', to: '17:29', pct: 90 }] });
     quoteBoard();
     paper().setQuote({ symbol: sold!.symbol, bid: 0.1, ask: 0.2, bidSize: 5_000, askSize: 5_000, mark: 0.15, ts: Date.now() });
     await runner.onSignal(signal());
@@ -2026,6 +2063,58 @@ test('[critical] swap on every signal: under the cap, a sale that has kept 90% i
     await api('POST', '/api/strategies/signal-swap', { swap: null });
     await api('POST', '/api/strategies/max-open', { max: null });
     await api('POST', '/api/strategies/sig-every/enabled', { enabled: false });
+  }
+});
+
+test('[critical] swap on every signal by time rows: the row this minute is in sets the share; no row, no swap (30 Nov 2026)', async () => {
+  await freshDesk();
+  const restoreStrikes = extraStrikes(4);
+  try {
+    const each = { ...config, signal: { ...config.signal, maxOpen: 10 }, liveOrders: true };
+    assert.equal((await api('POST', '/api/strategies', { name: 'Sig rows', config: each })).status, 200);
+    await api('POST', '/api/strategies/sig-rows/enabled', { enabled: true });
+    await tradingService().settings.set('scheduler_enabled', '1');
+    clock = TEN; // 10:00 IST
+    assert.equal((await api('POST', '/api/strategies/max-open', { max: 10 })).status, 200);
+    // Overlapping rows are refused; rows that leave 10:00 uncovered are saved, kept in time order, `pct` the first row's.
+    const bad = await api('POST', '/api/strategies/signal-swap', { swap: { on: true, sessions: [{ from: '07:00', to: '10:00', pct: 80 }, { from: '09:30', to: '11:00', pct: 79 }] } });
+    assert.equal(bad.status, 422);
+    assert.match(bad.body.error, /overlap/);
+    const gap = await api('POST', '/api/strategies/signal-swap', { swap: { on: true, perMin: 20, sessions: [{ from: '12:00', to: '17:29', pct: 80 }, { from: '07:00', to: '09:30', pct: 80 }] } });
+    assert.deepEqual([gap.status, gap.body.signalSwap], [200, { on: true, pct: 80, perMin: 20, sessions: [{ from: '07:00', to: '09:30', pct: 80 }, { from: '12:00', to: '17:29', pct: 80 }] }]);
+
+    quoteBoard();
+    await runner.onSignal(signal());
+    const first = (await runsOf('sig-rows')).at(-1)!;
+    assert.equal(first.status, 'placed', first.detail);
+    const sold = await until(
+      () => one<{ position: number; symbol: string; state: any }>('SELECT position, symbol, state FROM trades WHERE trade_id = $1', [first.trade_id]),
+      (t) => t?.position === -1, 'the first sale filled');
+    const soldAt = sold!.state.entryAvgPrice as number;
+
+    // Kept 85%, past 80 -- but no row covers 10:00: sold as ever, the first left alone.
+    quoteBoard();
+    paper().setQuote({ symbol: sold!.symbol, bid: soldAt * 0.14, ask: soldAt * 0.15, bidSize: 5_000, askSize: 5_000, mark: soldAt * 0.145, ts: Date.now() });
+    await runner.onSignal(signal());
+    const second = (await runsOf('sig-rows')).at(-1)!;
+    assert.equal(second.status, 'placed', second.detail);
+    assert.doesNotMatch(second.detail, /swapped/, 'no row at 10:00: no swap');
+    assert.equal((await one<{ position: number }>('SELECT position FROM trades WHERE trade_id = $1', [first.trade_id]))!.position, -1, 'not bought back');
+    await until(() => one<{ position: number }>('SELECT position FROM trades WHERE trade_id = $1', [second.trade_id]), (t) => t?.position === -1, 'the second sale filled');
+
+    // A row over 10:00 at 80%: the 85% sale is bought back first, then the signal sold.
+    assert.equal((await api('POST', '/api/strategies/signal-swap', { swap: { on: true, perMin: 20, sessions: [{ from: '07:00', to: '09:30', pct: 95 }, { from: '09:30', to: '17:29', pct: 80 }] } })).status, 200);
+    quoteBoard();
+    paper().setQuote({ symbol: sold!.symbol, bid: soldAt * 0.14, ask: soldAt * 0.15, bidSize: 5_000, askSize: 5_000, mark: soldAt * 0.145, ts: Date.now() });
+    await runner.onSignal(signal());
+    const third = (await runsOf('sig-rows')).at(-1)!;
+    assert.equal(third.status, 'placed', third.detail);
+    assert.match(third.detail, /swapped: bought back .* \(85% kept\)/, 'the 09:30-17:29 row (80%) is the one in force at 10:00');
+  } finally {
+    restoreStrikes();
+    await api('POST', '/api/strategies/signal-swap', { swap: null });
+    await api('POST', '/api/strategies/max-open', { max: null });
+    await api('POST', '/api/strategies/sig-rows/enabled', { enabled: false });
   }
 });
 

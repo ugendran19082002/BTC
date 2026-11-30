@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MOVE_EXIT_DEFAULT, MoveExitWatch, inMoveHours, moveExitProblems, moveExitWhy, movePicks, parseMoveExit, type MoveExit, type MovePick,
+  MOVE_EXIT_DEFAULT, MoveExitWatch, inMoveHours, keptMoveExit, moveExitProblems, moveExitWhy, movePicks, moveSettingAt, parseMoveExit, type MoveExit, type MovePick,
 } from '../../src/trading/move-exit.js';
 
 /**
@@ -211,4 +211,81 @@ test('hours checked: a time, or none; from before until in the 17:30 day', () =>
   assert.match(moveExitProblems({ ...ON, from: '12' }).join(' '), /From is a time/);
   assert.match(moveExitProblems({ ...ON, to: '25:00' }).join(' '), /Until is a time/);
   assert.match(moveExitProblems({ ...ON, from: '16:30', to: '12:00' }).join(' '), /From must come before until/);
+});
+
+/**
+ * Its numbers by time (owner, 30 Nov 2026: "1.3 morning until 12 pm, after 1.5 afternoon"): rows of from / until / move /
+ * window / near; the row a moment is in decides, a moment no row covers is not watched; without rows, as before.
+ */
+const LIVE: MoveExit = { on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null };
+const ROWS: MoveExit = { ...LIVE, sessions: [{ from: '12:00', to: null, pct: 0.7, minutes: 10, nearPct: 1.5 }, { from: '07:00', to: '12:00', pct: 0.7, minutes: 10, nearPct: 1.3 }] };
+
+test('[critical] the live setting, kept before the rows, reads and works exactly as before -- no rows kept', () => {
+  const kept = parseMoveExit(JSON.stringify(LIVE));
+  assert.deepEqual(kept, LIVE);
+  assert.equal('sessions' in kept, false);
+  assert.deepEqual(moveSettingAt(kept, istAt('07:30')), LIVE);
+  assert.deepEqual(moveSettingAt(kept, istAt('18:00', '2026-11-21')), LIVE, 'all day');
+  assert.deepEqual(keptMoveExit({ ...LIVE, sessions: [] }), LIVE, 'empty rows: none kept');
+});
+
+test('[critical] rows: kept in the day\'s order; 07:00-12:00 at 1.3%, 12:00 to the expiry at 1.5%; before 07:00 not watched', () => {
+  const kept = parseMoveExit(JSON.stringify(ROWS));
+  assert.deepEqual(kept.sessions!.map((r) => r.from), ['07:00', '12:00']);
+  assert.equal(moveSettingAt(kept, istAt('06:59')), null, 'no row: not watched');
+  assert.equal(moveSettingAt(kept, istAt('07:00'))!.nearPct, 1.3);
+  assert.equal(moveSettingAt(kept, istAt('11:59'))!.nearPct, 1.3);
+  assert.equal(moveSettingAt(kept, istAt('12:00'))!.nearPct, 1.5, 'until is not included: 12:00 is the afternoon row');
+  assert.equal(moveSettingAt(kept, istAt('17:29'))!.nearPct, 1.5);
+  assert.equal(moveSettingAt({ ...kept, on: false }, istAt('09:00'))!.on, false);
+  assert.equal(keptMoveExit({ ...LIVE, sessions: [{ from: '12:00', to: '17:30', pct: 0.7, minutes: 10, nearPct: 1.5 }] }).sessions![0]!.to, null, '17:30 is the expiry');
+});
+
+test('[critical] with rows the strike 1.4% away is bought back in the afternoon, not in the morning', () => {
+  // BTC 59,726 → 60,150 (+0.71%); the 61,000 CE is 1.41% away: inside 1.5%, outside 1.3%.
+  const s = parseMoveExit(JSON.stringify(ROWS));
+  const mk = (at: number) => ({ state: { tradeId: 'c', position: -2, closing: null, fills: [{ role: 'entry', side: 'sell', size: 2, price: 20, ts: at - 60 * MIN, orderId: 'x' }] }, plan: { tradeId: 'c', origin: 'strategy', optionSide: 'CE', expect: { underlying: 'BTC', optionSide: 'CE', strike: 61_000, expiryTs: 0 } } });
+  const px = () => 59_726;
+  assert.deepEqual(movePicks([mk(istAt('10:00')) as any], s, istAt('10:00'), 60_150, px), [], 'morning: 1.3%');
+  assert.equal(movePicks([mk(istAt('13:00')) as any], s, istAt('13:00'), 60_150, px).length, 1, 'afternoon: 1.5%');
+  assert.equal(movePicks([mk(istAt('06:00')) as any], s, istAt('06:00'), 60_150, px).length, 0, 'no row: not watched');
+});
+
+test('[critical] the watch closes with the row in force: its window in the reason, its numbers in the message', async () => {
+  let now = istAt('13:00');
+  const closed: string[] = []; let said: MoveExit | null = null;
+  const sale13 = { state: { tradeId: 'c', position: -2, closing: null, fills: [{ role: 'entry', side: 'sell', size: 2, price: 20, ts: now - 60 * MIN, orderId: 'x' }] }, plan: { tradeId: 'c', origin: 'strategy', optionSide: 'CE', expect: { underlying: 'BTC', optionSide: 'CE', strike: 60_400, expiryTs: 0 } } };
+  const rows: MoveExit = { ...ROWS, sessions: [{ from: '07:00', to: '12:00', pct: 0.7, minutes: 10, nearPct: 1.3 }, { from: '12:00', to: null, pct: 0.7, minutes: 5, nearPct: 1.5 }] };
+  let px = 59_726;
+  const w = new MoveExitWatch({
+    setting: () => rows, openTrades: async () => [sale13 as any], perpNow: () => ({ price: px, at: now }),
+    close: async (picks, why) => { for (const p of picks) closed.push(why(p)); return { closed: picks.map((p) => p.tradeId), failed: [] }; },
+    said: (r) => { said = r.s; }, now: () => now,
+  });
+  await w.tick();
+  now += 6 * MIN; px = 60_200; // +0.79% since 13:01 (the 5-minute window)
+  await w.tick();
+  await w.closesDone();
+  assert.equal(closed.length, 1);
+  assert.match(closed[0]!, /in 5 min/, 'the afternoon row\'s window');
+  assert.equal(said!.minutes, 5);
+  assert.equal(said!.nearPct, 1.5);
+});
+
+test('rows checked: times, numbers in range, from before until, no overlap, at most six', () => {
+  const r = (x: Partial<{ from: string; to: string | null; pct: number; minutes: number; nearPct: number }>) => ({ from: '07:00', to: '12:00', pct: 0.7, minutes: 10, nearPct: 1.3, ...x });
+  const p = (sessions: unknown) => moveExitProblems({ ...LIVE, sessions } as MoveExit).join(' ');
+  assert.equal(p(ROWS.sessions), '');
+  assert.equal(p(null), '');
+  assert.equal(p([]), '');
+  assert.match(p('x'), /a list/);
+  assert.match(p([r({ from: '7:00' })]), /Row 1: from is a time/);
+  assert.match(p([r({ to: '25:00' })]), /Row 1: until is a time/);
+  assert.match(p([r({ from: '12:00', to: '07:00' })]), /Row 1: from must come before until/);
+  assert.match(p([r({ pct: 9 })]), /Row 1: the BTC move/);
+  assert.match(p([r({ minutes: 2.5 })]), /Row 1: the window/);
+  assert.match(p([r({ nearPct: 0 })]), /Row 1: how near/);
+  assert.match(p([r({}), r({ from: '11:00', to: null })]), /07:00 – 12:00 and 11:00 – 17:30 overlap/);
+  assert.match(p([r({ from: '09:00', to: null }), r({ from: '13:00', to: null })]), /overlap/, 'two rows to the expiry overlap');
+  assert.match(p(Array.from({ length: 7 }, (_, i) => r({ from: `0${i}:00`, to: `0${i}:30` }))), /At most 6/);
 });

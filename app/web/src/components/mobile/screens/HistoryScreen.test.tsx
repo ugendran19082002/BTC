@@ -289,4 +289,28 @@ describe('HistoryScreen', () => {
     expect(screen.queryByLabelText('Custom range')).not.toBeInTheDocument();
     expect(rows()).toHaveLength(4);
   });
+
+  it('[critical] the delta each was sold at: a tag beside the strike; a chip row of the deltas the range holds, several at once, and in the Filters sheet', async () => {
+    const withDelta = (o: OrderRecord, delta: number | null, approx = false) => ({ ...o, plan: { ...o.plan, signal: { ...o.plan!.signal!, delta, ...(approx ? { deltaApprox: true } : {}) } } });
+    getClosed.mockResolvedValue({ from: '', to: '', truncated: false, trades: [
+      withDelta(TRADES[0]!, 0.138), withDelta(TRADES[1]!, 0.131, true), withDelta(TRADES[2]!, 0.128), withDelta(TRADES[3]!, null),
+    ] });
+    show();
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    expect(screen.getByLabelText('Delta 0.14 when sold')).toHaveTextContent('Δ0.14');
+    expect(screen.getByLabelText('Delta 0.13 when sold (from the minute record at the entry)')).toBeInTheDocument();
+    const row = screen.getByRole('group', { name: 'Delta when sold' });
+    const chip = (name: RegExp) => within(row).getByRole('button', { name });
+    expect(within(row).getAllByRole('button').map((b) => b.textContent)).toEqual(['All Δ', 'Δ0.141', 'Δ0.132', 'No Δ1']);
+    fireEvent.click(chip(/^Δ0\.13/));
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(chip(/^Δ0\.13/)).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(chip(/^Δ0\.14/));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    openFilters();
+    const inSheet = within(within(filters()).getByRole('group', { name: 'Delta when sold' }));
+    expect(inSheet.getByRole('button', { name: /^Δ0\.14/ })).toHaveTextContent('Δ0.14 1');
+    fireEvent.click(inSheet.getByRole('button', { name: /^All Δ/ }));
+    await waitFor(() => expect(rows()).toHaveLength(4));
+  });
 });

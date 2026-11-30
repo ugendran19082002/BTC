@@ -324,10 +324,24 @@ export const CAP_SWAP_MAX_PER_MIN = 120;
  * the open sale that has kept the most of its premium -- this % or more -- then is sold; none that far, sold as ever. Off
  * unless set. At the cap, "Swap at full cap" is the rule.
  */
-export type SignalSwap = CapSwap;
-export const SIGNAL_SWAP_DEFAULT: Readonly<SignalSwap> = { on: false, pct: 90, perMin: 20 };
+export type SignalSwap = CapSwap & {
+  /**
+   * The share kept by time of day (owner, 30 Nov 2026: "session based from to then % row"): from each row's `from` to its
+   * `to` (IST "HH:MM", both minutes in) a sale must have kept `pct`% to be swapped; the later row where two meet; a minute
+   * no row covers, no swap then. A setting saved before the rows reads as one row, 07:00 to 17:29, at its one %. An older
+   * server sends none: read as that one row.
+   */
+  sessions?: SwapSession[];
+};
+export type SwapSession = { from: string; to: string; pct: number };
+/** The signal strategies' day: the one row a setting without rows reads as. */
+export const SIGNAL_SWAP_DAY = { from: '07:00', to: '17:29' } as const;
+export const SIGNAL_SWAP_MAX_SESSIONS = 8;
+export const SIGNAL_SWAP_DEFAULT: Readonly<SignalSwap> = { on: false, pct: 90, perMin: 20, sessions: [{ ...SIGNAL_SWAP_DAY, pct: 90 }] };
 export const SIGNAL_SWAP_MIN_PCT = 50;
 export const SIGNAL_SWAP_MAX_PCT = 99;
+/** The rows in force: as sent, or the one row over the day at `pct` (an older server, a setting from before the rows). */
+export const swapSessionsOf = (s: SignalSwap): SwapSession[] => (s.sessions && s.sessions.length ? s.sessions : [{ ...SIGNAL_SWAP_DAY, pct: s.pct }]);
 /**
  * Re-entry after an option exit, one account's (server `REENTRY_KEY`, 1 Nov 2026): after an SL the other side, after a
  * target the same side -- each in its own IST time range, at the strategy's own lots. `entries` trades at once from the

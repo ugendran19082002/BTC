@@ -28,7 +28,18 @@ import type { TradeRecord } from './engine.js';
  * desk's day, which runs 17:30 to the 17:30 expiry; null or absent: from the day's start / to the expiry. A setting kept
  * before the hours existed has neither, and watches all day as it did.
  */
-export type MoveExit = { on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null };
+export type MoveExit = {
+  on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null;
+  /**
+   * Its numbers by time of day (owner, 30 Nov 2026: "1.3 morning until 12 pm, after 1.5 afternoon -- btc move exit %, ui
+   * backend db"): each row from `from` (inclusive) to `to` (exclusive; null, the 17:30 expiry), in the desk's 17:30 day,
+   * with its own move, window and nearness; no two rows overlap. With rows, they decide -- the numbers and hours above are
+   * not read -- and a moment no row covers is not watched. Absent or empty: the numbers above, as before.
+   */
+  sessions?: MoveSession[];
+};
+export type MoveSession = { from: string; to: string | null; pct: number; minutes: number; nearPct: number };
+export const MOVE_MAX_SESSIONS = 6;
 export const MOVE_EXIT_KEY = 'signal_move_exit';
 /**
  * What the study chose, offered when it is switched on: 0.8% in 10 minutes, strikes within 1.5%, from 09:00 -- the
@@ -51,6 +62,22 @@ export function inMoveHours(s: Pick<MoveExit, 'from' | 'to'>, ms: number): boole
   if (s.to && at >= sinceOpen(minutesOf(s.to))) return false;
   return true;
 }
+/**
+ * The numbers in force at a moment: the row it falls in where there are rows (none: not watched then, null), else the
+ * setting's own while in its hours (out of them, null).
+ */
+export function moveSettingAt(s: MoveExit, ms: number): MoveExit | null {
+  if (s.sessions && s.sessions.length) {
+    const r = s.sessions.find((x) => inMoveHours(x, ms));
+    return r ? { on: s.on, pct: r.pct, minutes: r.minutes, nearPct: r.nearPct, from: r.from, to: r.to } : null;
+  }
+  return inMoveHours(s, ms) ? s : null;
+}
+/** The rows in the day's order (17:30 first). */
+const byDay = (rows: readonly MoveSession[]) => [...rows].sort((a, b) => sinceOpen(minutesOf(a.from)) - sinceOpen(minutesOf(b.from)));
+/** Where a row ends in the 17:30 day: its `to`, or the expiry (1440). */
+const endOf = (r: Pick<MoveSession, 'to'>) => (r.to ? sinceOpen(minutesOf(r.to)) || 1440 : 1440);
+
 /** The ranges a setting may take: typo guards. */
 export const MOVE_PCT_MIN = 0.2, MOVE_PCT_MAX = 5;
 export const MOVE_MINUTES_MIN = 1, MOVE_MINUTES_MAX = 60;
@@ -79,7 +106,39 @@ export function moveExitProblems(x: unknown): string[] {
     && sinceOpen(minutesOf(v.from)) >= sinceOpen(minutesOf(v.to))) {
     bad.push(`From must come before until in the desk's day (17:30 to 17:30): ${v.from} – ${v.to}.`);
   }
+  if (v.sessions !== undefined && v.sessions !== null) {
+    if (!Array.isArray(v.sessions)) bad.push('The rows by time are a list.');
+    else if (v.sessions.length > MOVE_MAX_SESSIONS) bad.push(`At most ${MOVE_MAX_SESSIONS} rows by time.`);
+    else {
+      let rowsOk = true;
+      for (const [i, r] of v.sessions.entries()) {
+        const x = (r ?? {}) as Partial<MoveSession>;
+        const at = `Row ${i + 1}`;
+        if (typeof x.from !== 'string' || !HHMM.test(x.from)) { bad.push(`${at}: from is a time, HH:MM (IST).`); rowsOk = false; continue; }
+        if (!(x.to === null || x.to === undefined || (typeof x.to === 'string' && HHMM.test(x.to)))) { bad.push(`${at}: until is a time, HH:MM (IST), or the expiry.`); rowsOk = false; continue; }
+        if (typeof x.to === 'string' && sinceOpen(minutesOf(x.from)) >= endOf(x as MoveSession)) { bad.push(`${at}: from must come before until (${x.from} – ${x.to}).`); rowsOk = false; }
+        if (!num(x.pct, MOVE_PCT_MIN, MOVE_PCT_MAX)) { bad.push(`${at}: the BTC move is ${MOVE_PCT_MIN}% to ${MOVE_PCT_MAX}%.`); rowsOk = false; }
+        if (!num(x.minutes, MOVE_MINUTES_MIN, MOVE_MINUTES_MAX) || !Number.isInteger(x.minutes)) { bad.push(`${at}: the window is ${MOVE_MINUTES_MIN} to ${MOVE_MINUTES_MAX} whole minutes.`); rowsOk = false; }
+        if (!num(x.nearPct, MOVE_NEAR_MIN, MOVE_NEAR_MAX)) { bad.push(`${at}: how near a strike must be is ${MOVE_NEAR_MIN}% to ${MOVE_NEAR_MAX}% of BTC.`); rowsOk = false; }
+      }
+      if (rowsOk) {
+        const s = byDay(v.sessions as MoveSession[]);
+        for (let i = 1; i < s.length; i++) {
+          if (sinceOpen(minutesOf(s[i]!.from)) < endOf(s[i - 1]!)) bad.push(`The rows ${s[i - 1]!.from} – ${s[i - 1]!.to ?? '17:30'} and ${s[i]!.from} – ${s[i]!.to ?? '17:30'} overlap.`);
+        }
+      }
+    }
+  }
   return bad;
+}
+
+/** A setting as kept: its hours null for none, its rows in the day's order -- and no `sessions` at all without rows. */
+export function keptMoveExit(v: MoveExit): MoveExit {
+  const rows = v.sessions && v.sessions.length
+    // An until of 17:30 is the expiry itself: kept as null, the way the hours say it.
+    ? byDay(v.sessions).map((r) => ({ from: r.from, to: r.to && r.to !== '17:30' ? r.to : null, pct: r.pct, minutes: r.minutes, nearPct: r.nearPct }))
+    : null;
+  return { on: v.on, pct: v.pct, minutes: v.minutes, nearPct: v.nearPct, from: v.from ?? null, to: v.to ?? null, ...(rows ? { sessions: rows } : {}) };
 }
 
 /** A kept setting, read: anything that will not read is off, with the study's numbers. */
@@ -87,8 +146,7 @@ export function parseMoveExit(raw: string | null | undefined): MoveExit {
   if (!raw) return MOVE_EXIT_DEFAULT;
   try {
     const v = JSON.parse(raw) as MoveExit;
-    return moveExitProblems(v).length ? MOVE_EXIT_DEFAULT
-      : { on: v.on, pct: v.pct, minutes: v.minutes, nearPct: v.nearPct, from: v.from ?? null, to: v.to ?? null };
+    return moveExitProblems(v).length ? MOVE_EXIT_DEFAULT : keptMoveExit(v);
   } catch {
     return MOVE_EXIT_DEFAULT;
   }
@@ -109,7 +167,10 @@ export function movePicks(
   nowPx: number,
   pxAt: (ms: number) => number | null,
 ): MovePick[] {
-  if (!s.on || !(nowPx > 0) || !inMoveHours(s, now)) return [];
+  // The numbers in force now: the row this moment is in, or the setting's own in its hours (30 Nov 2026).
+  const at = s.on ? moveSettingAt(s, now) : null;
+  if (!at || !(nowPx > 0)) return [];
+  s = at;
   const out: MovePick[] = [];
   for (const t of trades) {
     const { state, plan } = t;
@@ -214,12 +275,14 @@ export class MoveExitWatch {
         picks = movePicks(trades, s, now, fresh.price, pxAt);
       }
       if (!picks.length) return [];
+      // The numbers the picks were judged on: the row in force (30 Nov 2026), for the reason and the message.
+      const used = moveSettingAt(s, now) ?? s;
       for (const x of picks) this.closing.add(x.tradeId);
       // Not waited on: the closes can take a minute or two, and the perp is sampled on meanwhile.
       const run = (async () => {
         try {
-          const done = await this.d.close(picks, (x) => moveExitWhy(x, s.minutes));
-          try { this.d.said?.({ picks, closed: done.closed.length, failed: done.failed.length, s, at: now }); } catch { /* a message never stops a close */ }
+          const done = await this.d.close(picks, (x) => moveExitWhy(x, used.minutes));
+          try { this.d.said?.({ picks, closed: done.closed.length, failed: done.failed.length, s: used, at: now }); } catch { /* a message never stops a close */ }
         } catch { /* the trades stay open, with their own stops; the next look may name them again */ } finally {
           for (const x of picks) this.closing.delete(x.tradeId);
         }

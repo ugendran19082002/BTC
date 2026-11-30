@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { DeltaTag } from '@/components/trade/DeltaTag';
 import { CollapsibleCard } from '@/components/ui/collapsible-card';
 import { usePersisted } from '@/hooks/usePersisted';
 import { ChevronRight, Download, Search, X } from 'lucide-react';
@@ -272,6 +273,8 @@ export function OrdersPanel() {
         (r.plan?.strategyId && r.plan.strategyId.toLowerCase().includes(q)) ||
         (r.plan?.signal?.name && r.plan.signal.name.toLowerCase().includes(q)) ||
         (r.plan?.signal?.method && r.plan.signal.method.toLowerCase().includes(q)) ||
+        // The delta it was sold at (30 Nov 2026): "0.13" or "Δ0.13" finds the trades sold at that delta.
+        (typeof r.plan?.signal?.delta === 'number' && `δ${r.plan.signal.delta.toFixed(2)}`.includes(q.replace(/^Δ/i, 'δ'))) ||
         (r.outcome && r.outcome.toLowerCase().includes(q)) ||
         (r.exitReason && r.exitReason.toLowerCase().includes(q)) ||
         whyEnded.includes(q) ||
@@ -619,6 +622,8 @@ function OrderRow({ order, account }: { order: OrderRecord; account?: { id: numb
         <span className="min-w-0">
           <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
             <span className="text-[13.5px] font-semibold text-foreground">{contractLabel(order.symbol)}</span>
+            {/* The delta it was sold at (30 Nov 2026). */}
+            <DeltaTag delta={order.plan?.signal?.delta} approx={order.plan?.signal?.deltaApprox} className="self-center" />
             {/* A wait that ran out unfilled is filed under Cancelled and named Expired: not an order taken off by hand. */}
             <span className={cn('text-[11px] font-medium uppercase tracking-[0.5px]', order.expired ? 'text-[var(--warn)]' : STATUS_TONE[order.status])}>
               {order.expired ? 'Expired' : STATUS_LABEL[order.status]}
