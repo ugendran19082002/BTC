@@ -15,6 +15,7 @@ import { SideMax } from '@/components/strategy/SideMax';
 import { StrikeMax } from '@/components/strategy/StrikeMax';
 import { ZoneFresh } from '@/components/strategy/ZoneFresh';
 import { MomentumGuard } from '@/components/strategy/MomentumGuard';
+import { DistanceRuleChip } from '@/components/strategy/DistanceRuleChip';
 import { CapSwap, SignalSwap } from '@/components/strategy/CapSwap';
 import { Reentry } from '@/components/strategy/Reentry';
 import type { AccountLimits } from '@/components/strategy/GroupLimits';
@@ -778,6 +779,8 @@ export function SignalStrategiesCard() {
           {data?.signalSwap && accountScope() !== null && (
             <SignalSwap swap={data.signalSwap} busy={busy === 'signal-swap'} onSave={(w) => act('signal-swap', () => setSignalSwap(w))} />
           )}
+          {/* The distance rule, this account's (30 Nov 2026): the 0.14 strike's distance now and what the rule does with it. */}
+          {data && accountScope() !== null && <DistanceRuleChip />}
           {data && (
             <span className="desk-badge-pill"
                   style={data.schedulerOn

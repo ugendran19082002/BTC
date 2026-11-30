@@ -1,6 +1,7 @@
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { json } from '@/api/client';
 import { getOrders, getStats } from '@/api/phone';
+import { getDistanceDelta } from '@/api/desk';
 import type { MtmReport } from '@/types/report';
 import { usePoll } from '@/hooks/usePoll';
 import { usePersisted } from '@/hooks/usePersisted';
@@ -44,6 +45,9 @@ export function HomeScreen() {
   const running = (s?.open ?? []).filter(isRunning).length;
   const marginShare = s?.marginUsedUsd != null && s.walletUsd ? s.marginUsedUsd / s.walletUsd : null;
   const samples = mtm.data?.samples ?? [];
+  // The 0.14 delta strike's distance from BTC and what the distance rule does with it (owner, 30 Nov 2026: "margin used,
+  // available, delta distance of 0.14 now, user-friendly"). The distance is the market's; the rule is each account's own.
+  const distance = usePoll(getDistanceDelta, 60_000, { deps: [p.accountParam] });
   // Four cards over today's P&L -- the two option tapes, the big-move read, BTC itself -- asked half as often as
   // their own screens ask. The window is the Pressure screen's: picked on either, it holds on both.
   const [pressureWindow, setPressureWindow] = usePressureWindow();
@@ -135,6 +139,7 @@ export function HomeScreen() {
           <span className="block text-[12px] text-muted-foreground">Available</span>
           {s?.balanceUsd != null ? <Rupees usd={s.balanceUsd} size="md" /> : <span className="block text-[18px] font-semibold">—</span>}
         </button>
+        {distance.data?.reading && <DistanceTile d={distance.data} oneAccount={p.accountParam !== null} />}
       </div>
 
       <Panel title={s ? `Positions · ${running} running${waitingN ? ` · ${waitingN} waiting` : ''}` : 'Positions'} right={s && s.open.length > 0 ? <button type="button" onClick={() => p.go({ tab: 'positions' })} className="-my-[13px] inline-flex min-h-[44px] min-w-[44px] items-center justify-end border-0 bg-transparent p-0 font-[inherit] text-[12.5px] text-[var(--accent)]">Risk →</button> : undefined}>
@@ -242,5 +247,33 @@ function Tile({ label, value, tone }: { label: string; value: string; tone?: 'up
       <span className="block truncate text-[11px] text-muted-foreground">{label}</span>
       <span className={cn('block truncate text-[14px] font-semibold tabular-nums', tone === 'up' && 'text-[var(--up)]', tone === 'warn' && 'text-[var(--warn)]', tone === 'dim' && 'text-muted-foreground')}>{value}</span>
     </span>
+  );
+}
+
+/**
+ * The 0.14 delta strike's distance from BTC now, under Margin used and Available (owner, 30 Nov 2026): the per cent, the
+ * points, an hour before, and the state -- green "Safe" while strikes are sold as usual, amber "Zone" / "Fall" while the
+ * distance rule (on the account's own tab) moves them further out.
+ */
+export function DistanceTile({ d, oneAccount }: { d: { setting: import('@/api/desk').DistanceDeltaSetting; reading?: import('@/api/desk').DistanceReading }; oneAccount: boolean }) {
+  const r = d.reading!;
+  const s = d.setting;
+  const danger = r.by !== null;
+  const state = r.now === null ? 'No reading' : r.by === 'zone' ? `Zone → Δ ${r.delta!.toFixed(2)}` : r.by === 'fall' ? `Fall → Δ ${r.delta!.toFixed(2)}` : 'Safe';
+  const tone = r.now === null ? 'var(--muted)' : danger ? 'var(--warn)' : 'var(--up)';
+  const rule = !oneAccount ? 'rule: each account\'s own' : s.on ? (danger ? 'rule on · strikes moved out' : 'rule on · own delta') : `rule off${danger ? ' · would move out' : ''}`;
+  return (
+    <div className="col-span-2 rounded-lg border bg-background px-3.5 py-3" style={{ borderColor: `color-mix(in srgb, ${tone} 40%, transparent)` }} aria-label="0.14 delta distance from BTC">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[12px] text-muted-foreground">{s.ref} Δ strike distance from BTC</span>
+        <span className="rounded-full px-2 py-0.5 text-[12px] font-semibold" style={{ color: tone, background: `color-mix(in srgb, ${tone} 14%, transparent)` }}>{state}</span>
+      </div>
+      <div className="mt-0.5 flex items-baseline gap-2">
+        <span className="text-[18px] font-semibold tabular-nums" style={{ color: tone }}>{r.now === null ? '—' : `${r.now.toFixed(2)}%`}</span>
+        {r.pts !== null && <span className="text-[13px] tabular-nums text-foreground">{r.pts.toLocaleString('en-IN')} pts</span>}
+        {r.hourAgo !== null && <span className="text-[12px] tabular-nums text-muted-foreground">1h ago {r.hourAgo.toFixed(2)}%</span>}
+      </div>
+      <span className="block text-[11.5px] text-muted-foreground">Danger zone {s.zoneLo.toFixed(2)}–{s.zoneHi.toFixed(2)}% · {rule}</span>
+    </div>
   );
 }

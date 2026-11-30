@@ -249,7 +249,9 @@ export const getMoveExit = () => json<{ setting: MoveExitSetting }>(withAccount(
 export const saveMoveExit = (setting: MoveExitSetting) => post<{ ok: true; setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'), setting);
 /** The distance rule (30 Nov 2026, server strategy/distance-delta.ts): a smaller delta while the reference strike is near BTC or closing in. */
 export type DistanceDeltaSetting = { on: boolean; ref: number; zoneLo: number; zoneHi: number; near: number; fall: number; zoneDelta: number; fallDelta: number };
-export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'));
+/** The reference strike's distance now (per cent), an hour before, in points of BTC, and which of the rule's two holds (null: neither). */
+export type DistanceReading = { at: number; now: number | null; hourAgo: number | null; pts: number | null; by: 'zone' | 'fall' | null; delta: number | null };
+export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting; reading?: DistanceReading }>(withAccount('/api/desk/distance-delta'));
 export const saveDistanceDelta = (setting: DistanceDeltaSetting) => post<{ ok: true; setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'), setting);
 /**
  * The session's limit worked out again, by hand (20 Nov 2026): with lots changed after the session began, the limit is

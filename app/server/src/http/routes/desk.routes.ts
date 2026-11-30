@@ -15,7 +15,8 @@ import { loadDays, reloadDays } from '../../backtest/backtest.js';
 import { tradingService, tradingServices, LOSS_LIMIT_KEY, LOSS_LIMIT_ON_KEY, SHORT_CAP_KEY } from '../../trading/service.js';
 import { appliedMigrations } from '../../db/migrate.js';
 import { lastOptionSnapshot } from '../../market/option-snapshots.js';
-import { flowFeedHealth, flowSummary, liveBook, livePerp, oiPulse, optionFlowSummary, perpOiChange } from '../../market/flow.js';
+import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, optionFlowSummary, perpOiChange } from '../../market/flow.js';
+import { distanceReadings, distanceRuleOn } from '../../strategy/distance-delta.js';
 import { errorLog } from '../../observability/errors.js';
 import { config, STARTED_AT } from '../../config.js';
 import { judge, type GlanceReadings } from '../../observability/glance.js';
@@ -632,7 +633,16 @@ export function registerDeskRoutes(app: FastifyInstance) {
    * The distance rule of the account asked for (30 Nov 2026, strategy/distance-delta.ts): off until set. `POST` with
    * `{ on, ref, zoneLo, zoneHi, near, fall, zoneDelta, fallDelta }`, checked, then kept; refused (400) with the reason.
    */
-  app.get('/api/desk/distance-delta', async () => ({ setting: tradingService().distanceDeltaSetting }));
+  // With the reading now (30 Nov 2026, the strategy screen's chip): the reference strike's distance, an hour before, in points
+  // of BTC, and which of the rule's two would hold -- said whether the rule is on or not, so the screen can show it either way.
+  app.get('/api/desk/distance-delta', async () => {
+    const setting = tradingService().distanceDeltaSetting;
+    const at = Date.now();
+    const rd = await distanceReadings(at, setting.ref).catch(() => ({ now: null, hourAgo: null }));
+    const r = distanceRuleOn({ ...setting, on: true }, rd.now, rd.hourAgo);
+    const spot = lastPerp()?.price ?? null;
+    return { setting, reading: { at, now: rd.now, hourAgo: rd.hourAgo, pts: rd.now !== null && spot ? Math.round((rd.now / 100) * spot) : null, by: r.by, delta: r.delta } };
+  });
   app.post('/api/desk/distance-delta', async (req, reply) => {
     const res = await tradingService().setDistanceDelta(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
