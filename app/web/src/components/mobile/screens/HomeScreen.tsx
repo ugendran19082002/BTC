@@ -128,14 +128,14 @@ export function HomeScreen() {
         {/* Switched off, it says nothing here (owner, 22 Nov 2026: "remove the daily loss limit Off line"); the P&L screen still says Off. */}
       </Panel>
 
-      {/* Under Today's P&L: Margin used and Available, then the positions (owner, 20 Nov 2026). */}
-      <div className="grid grid-cols-2 gap-3">
-        <button type="button" onClick={() => p.go({ tab: 'more', sub: 'account' })} className="rounded-lg border border-border bg-background px-3.5 py-3 text-left font-[inherit] text-foreground">
+      {/* Under Today's P&L: Margin used, Available and the 0.14 distance, one row of three (owner, 20 / 30 Nov 2026), then the positions. */}
+      <div className="grid grid-cols-3 gap-2">
+        <button type="button" onClick={() => p.go({ tab: 'more', sub: 'account' })} className="min-w-0 rounded-lg border border-border bg-background px-3 py-3 text-left font-[inherit] text-foreground">
           <span className="block text-[12px] text-muted-foreground">Margin used</span>
           <span className="block text-[18px] font-semibold tabular-nums">{marginShare !== null ? pct(marginShare, 0) : '—'}</span>
           {marginShare !== null && <span className="mt-1.5 block"><Bar value={marginShare} tone={marginShare >= 0.9 ? 'down' : marginShare >= 0.7 ? 'warn' : 'up'} label="Margin used" /></span>}
         </button>
-        <button type="button" onClick={() => p.go({ tab: 'more', sub: 'account' })} className="rounded-lg border border-border bg-background px-3.5 py-3 text-left font-[inherit] text-foreground">
+        <button type="button" onClick={() => p.go({ tab: 'more', sub: 'account' })} className="min-w-0 rounded-lg border border-border bg-background px-3 py-3 text-left font-[inherit] text-foreground">
           <span className="block text-[12px] text-muted-foreground">Available</span>
           {s?.balanceUsd != null ? <Rupees usd={s.balanceUsd} size="md" /> : <span className="block text-[18px] font-semibold">—</span>}
         </button>
@@ -251,29 +251,23 @@ function Tile({ label, value, tone }: { label: string; value: string; tone?: 'up
 }
 
 /**
- * The 0.14 delta strike's distance from BTC now, under Margin used and Available (owner, 30 Nov 2026): the per cent, the
- * points, an hour before, and the state -- green "Safe" while strikes are sold as usual, amber "Zone" / "Fall" while the
- * distance rule (on the account's own tab) moves them further out.
+ * The 0.14 delta strike's distance from BTC now, beside Margin used and Available (owner, 30 Nov 2026: "one row, three
+ * columns, distance simple"): the per cent, green "Safe" while strikes are sold as usual, amber "Zone" / "Fall" while the
+ * distance rule moves them further out. The points, the hour before and the rule are in its title.
  */
 export function DistanceTile({ d, oneAccount }: { d: { setting: import('@/api/desk').DistanceDeltaSetting; reading?: import('@/api/desk').DistanceReading }; oneAccount: boolean }) {
   const r = d.reading!;
   const s = d.setting;
   const danger = r.by !== null;
-  const state = r.now === null ? 'No reading' : r.by === 'zone' ? `Zone → Δ ${r.delta!.toFixed(2)}` : r.by === 'fall' ? `Fall → Δ ${r.delta!.toFixed(2)}` : 'Safe';
+  const state = r.now === null ? '—' : r.by === 'zone' ? `Zone · Δ${r.delta!.toFixed(2)}` : r.by === 'fall' ? `Fall · Δ${r.delta!.toFixed(2)}` : 'Safe';
   const tone = r.now === null ? 'var(--muted)' : danger ? 'var(--warn)' : 'var(--up)';
-  const rule = !oneAccount ? 'rule: each account\'s own' : s.on ? (danger ? 'rule on · strikes moved out' : 'rule on · own delta') : `rule off${danger ? ' · would move out' : ''}`;
+  const rule = !oneAccount ? 'the rule is each account\'s own' : s.on ? 'rule on' : 'rule off';
+  const title = `0.14 delta strike ${r.now === null ? 'no reading' : `${r.now.toFixed(2)}% from BTC`}${r.pts !== null ? `, ${r.pts.toLocaleString('en-IN')} pts` : ''}${r.hourAgo !== null ? `, ${r.hourAgo.toFixed(2)}% an hour ago` : ''}. Danger zone ${s.zoneLo.toFixed(2)}–${s.zoneHi.toFixed(2)}%; ${rule}.`;
   return (
-    <div className="col-span-2 rounded-lg border bg-background px-3.5 py-3" style={{ borderColor: `color-mix(in srgb, ${tone} 40%, transparent)` }} aria-label="0.14 delta distance from BTC">
-      <div className="flex items-baseline justify-between gap-3">
-        <span className="text-[12px] text-muted-foreground">{s.ref} Δ strike distance from BTC</span>
-        <span className="rounded-full px-2 py-0.5 text-[12px] font-semibold" style={{ color: tone, background: `color-mix(in srgb, ${tone} 14%, transparent)` }}>{state}</span>
-      </div>
-      <div className="mt-0.5 flex items-baseline gap-2">
-        <span className="text-[18px] font-semibold tabular-nums" style={{ color: tone }}>{r.now === null ? '—' : `${r.now.toFixed(2)}%`}</span>
-        {r.pts !== null && <span className="text-[13px] tabular-nums text-foreground">{r.pts.toLocaleString('en-IN')} pts</span>}
-        {r.hourAgo !== null && <span className="text-[12px] tabular-nums text-muted-foreground">1h ago {r.hourAgo.toFixed(2)}%</span>}
-      </div>
-      <span className="block text-[11.5px] text-muted-foreground">Danger zone {s.zoneLo.toFixed(2)}–{s.zoneHi.toFixed(2)}% · {rule}</span>
+    <div className="min-w-0 rounded-lg border bg-background px-3 py-3" style={{ borderColor: `color-mix(in srgb, ${tone} 40%, transparent)` }} title={title} aria-label={`0.14 delta distance: ${title}`}>
+      <span className="block text-[12px] text-muted-foreground">0.14 Δ distance</span>
+      <span className="block text-[18px] font-semibold tabular-nums" style={{ color: tone }}>{r.now === null ? '—' : `${r.now.toFixed(2)}%`}</span>
+      <span className="mt-0.5 block truncate text-[12px] font-semibold" style={{ color: tone }}>{state}</span>
     </div>
   );
 }
