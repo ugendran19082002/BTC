@@ -1086,6 +1086,40 @@ describe('by delta too (18 Oct 2026): "keep it at least this far out of the mone
   });
 });
 
+describe('a delta rule\'s premium cap (30 Nov 2026): "delta 0.14 and below, premium 45 and below", on and off', () => {
+  const day = (over: Partial<Strategy['config']> = {}) => signalStrategy({}, {
+    entryTime: '17:35', exitTime: '17:29', lots: 3, strikeRule: 'delta', delta: { max: 0.14 }, ...over,
+  });
+  const open = (s: Strategy = day()) => { show(s); tab('Strike & lots'); };
+  const capSwitch = () => screen.getAllByRole('switch', { name: /Premium at most/ })[0]!;
+  const block = (n: number) => within(screen.getByRole('list', { name: 'strike blocks' })).getByRole('listitem', { name: `block ${n}` });
+
+  it('[critical] off to begin with; on, $45 -- saved on the delta rule beside the delta; off again, no key', async () => {
+    open();
+    expect(capSwitch()).not.toBeChecked();
+    expect(screen.getByText('Off — whatever the delta\'s strike pays.')).toBeInTheDocument();
+    fireEvent.click(capSwitch());
+    expect(screen.getByLabelText('premium cap usd')).toHaveValue('45');
+    expect(screen.getByText(/sold only when it pays \$45 or less\. Over it — the first strike further out paying \$45 or less/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('premium cap usd'), { target: { value: '40' } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(saveStrategy).toHaveBeenCalled());
+    expect(saved().config.delta).toEqual({ max: 0.14, premiumMax: 40 });
+  });
+
+  it('[critical] a block by delta has its own cap, beside its "at least" part', async () => {
+    open(day({ strikeBlocks: [{ at: '11:00', strikeRule: 'delta', strikeStep: 0, premium: { mode: 'atMost', usd: 50 }, delta: { max: 0.14, minOtm: 6, elseOtm: 6 } }] }));
+    const b2 = block(2);
+    const sw = within(b2).getByRole('switch', { name: /Premium at most/ });
+    expect(sw).not.toBeChecked();
+    fireEvent.click(sw);
+    expect(within(b2).getByLabelText('block 2 premium cap usd')).toHaveValue('45');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(saveStrategy).toHaveBeenCalled());
+    expect(saved().config.strikeBlocks![0]!.delta).toEqual({ max: 0.14, minOtm: 6, elseOtm: 6, premiumMax: 45 });
+  });
+});
+
 describe('the minimum score: one number from 0 to 100 for each timeframe picked (10 Nov 2026)', () => {
   const single = (over: Partial<SignalRule> = {}) => signalStrategy({ mode: 'single', tf: '5m', tfs: ['5m', '15m'], ...over });
   const group = () => screen.getByRole('group', { name: 'Minimum score by timeframe' });

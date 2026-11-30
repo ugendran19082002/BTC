@@ -64,6 +64,12 @@ export type Chosen = {
   premiumPick?: { strike: number; price: number } | null;
   /** Set when a delta rule chose it: the strike's delta, as a size. */
   delta?: number;
+  /**
+   * Set when a delta rule's premium cap (30 Nov 2026) moved the sale further out: the cap, and the strike it passed
+   * over -- the one the delta (or the else) named, paying more than the cap.
+   */
+  premiumMax?: number;
+  capFrom?: { strike: number; price: number };
   /** Set when a distance rule chose it: how far the strike sits from BTC, and how far the rule asked for, in percent. */
   distancePct?: number;
   distanceNeedPct?: number;
@@ -148,7 +154,7 @@ function pickStrikeHow(
   cp: 'C' | 'P',
   cfg: StrategyConfig,
   opts: SelectOptions,
-): { pick: Candidate | null; viaElse: boolean; premiumPick: Candidate | null } {
+): { pick: Candidate | null; viaElse: boolean; premiumPick: Candidate | null; capFrom?: Candidate } {
   const own = (pick: Candidate | null) => ({ pick, viaElse: false, premiumPick: pick });
   const priced = candidates.filter((l) => l.cp === cp && (l.sellPrice ?? 0) > 0);
   if (cfg.strikeRule === 'strict') return own(pickByPosition(priced, cp, cfg.strikeStep ?? 0));
@@ -162,11 +168,23 @@ function pickStrikeHow(
    * all sells the else strike. By distance: one question, with no else.
    */
   if (cfg.strikeRule === 'delta') {
+    /*
+     * The premium cap (30 Nov 2026), when on: the strike named -- the delta's, or the else -- that pays more than the
+     * cap gives way to the first one further out that pays the cap or less. Off: every strike as named, as before.
+     */
+    const cap = cfg.delta?.premiumMax;
+    const capped = (c: Candidate | null): { pick: Candidate | null; capFrom?: Candidate } => {
+      if (!c || cap === null || cap === undefined || c.sellPrice! <= cap) return { pick: c };
+      return { pick: capOutward(otm, cp, c, cap), capFrom: c };
+    };
     const byDelta = pickByDelta(otm, cp, cfg.delta);
+    const first = capped(byDelta);
     const min = cfg.delta?.minOtm;
-    if (min === null || min === undefined) return own(byDelta);
-    if (byDelta && otmStepOf(priced, cp, byDelta) >= min) return own(byDelta);
-    return { pick: pickByPosition(priced, cp, elseOtmOf(cfg.delta!)!), viaElse: true, premiumPick: byDelta };
+    if (min === null || min === undefined || (first.pick && otmStepOf(priced, cp, first.pick) >= min)) {
+      return { ...first, viaElse: false, premiumPick: first.pick };
+    }
+    const orElse = capped(pickByPosition(priced, cp, elseOtmOf(cfg.delta!)!));
+    return { ...orElse, viaElse: true, premiumPick: first.pick };
   }
   if (cfg.strikeRule === 'distance') return own(pickByDistance(otm, cp, cfg.distance, opts));
 
@@ -261,6 +279,16 @@ export function pickByPremium(
 const outwardOf = (legs: readonly Candidate[], cp: 'C' | 'P'): Candidate[] =>
   [...legs].sort((a, b) => (cp === 'C' ? a.strike - b.strike : b.strike - a.strike));
 
+/**
+ * A delta rule's premium cap (30 Nov 2026): from `from` outward -- itself first -- the first strike paying `cap` or
+ * less. Premium falls as a strike moves out, so this is the richest at or beyond `from` that keeps under the cap. Null
+ * when none out there does.
+ */
+export function capOutward(otm: readonly Candidate[], cp: 'C' | 'P', from: Candidate, cap: number): Candidate | null {
+  const beyond = (l: Candidate) => (cp === 'C' ? l.strike >= from.strike : l.strike <= from.strike);
+  return outwardOf(otm.filter(beyond), cp).find((l) => (l.sellPrice ?? Infinity) <= cap) ?? null;
+}
+
 /** How far a strike sits from BTC, as a percentage of BTC. */
 export const distancePctOf = (strike: number, spot: number): number => (Math.abs(strike - spot) / spot) * 100;
 
@@ -342,11 +370,20 @@ export function selectLegs(
   const refusals: string[] = [];
   const picked = new Map<'CE' | 'PE', Candidate>();
   const viaElse = new Map<'CE' | 'PE', Candidate | null>();
+  const capFrom = new Map<'CE' | 'PE', Candidate>();
+  const cap = cfg.strikeRule === 'delta' ? cfg.delta?.premiumMax ?? null : null;
 
   for (const leg of wanted) {
     const how = pickStrikeHow(candidates, SIDE[leg], cfg, opts);
     const chosen = how.pick;
     if (how.viaElse) viaElse.set(leg, how.premiumPick);
+    if (how.capFrom) capFrom.set(leg, how.capFrom);
+    if (!chosen && how.capFrom) {
+      // The premium cap found nothing further out: what it passed over, and that nothing beyond paid under it.
+      const from = how.capFrom;
+      refusals.push(`${leg}: ${how.viaElse ? `the else strike ${strikeLabel(elseOtmOf(cfg.delta!)!)}` : `the delta's strike`} ${from.strike} @ ${from.sellPrice} is over the $${cap} premium cap, and no strike further out pays $${cap} or less`);
+      continue;
+    }
     if (!chosen && how.viaElse) {
       // The rule failed and its else could not be sold either: both halves said, so the row explains itself.
       const near = how.premiumPick;
@@ -392,6 +429,9 @@ export function selectLegs(
         } : {}),
         // What the rule read at the strike it chose, for the run's line.
         ...(cfg.strikeRule === 'delta' && c.delta != null ? { delta: Math.abs(c.delta) } : {}),
+        ...(capFrom.has(leg) && cap !== null
+          ? { premiumMax: cap, capFrom: { strike: capFrom.get(leg)!.strike, price: capFrom.get(leg)!.sellPrice! } }
+          : {}),
         ...(cfg.strikeRule === 'distance' && cfg.distance && Number(opts.spot) > 0 ? {
           distancePct: distancePctOf(c.strike, opts.spot!),
           distanceNeedPct: distanceNeeded(cfg.distance, opts.hoursToExpiry) ?? undefined,
@@ -425,8 +465,13 @@ export function elseWords(l: Pick<Chosen, 'minOtm' | 'elseOtm' | 'premiumPick' |
  * " (1.92% from BTC, rule 1.85%)". Nothing for any other leg. Written into the
  * run's line beside the strike, as the else's words are.
  */
-export function ruleWords(l: Pick<Chosen, 'delta' | 'distancePct' | 'distanceNeedPct'>): string {
-  if (l.delta !== undefined) return ` (delta ${l.delta.toFixed(2)})`;
+export function ruleWords(l: Pick<Chosen, 'delta' | 'distancePct' | 'distanceNeedPct' | 'premiumMax' | 'capFrom'>): string {
+  // The premium cap's move (30 Nov 2026): " (delta 0.09 · 61200 @ 52 over the $45 cap — went further out)".
+  const moved = l.capFrom && l.premiumMax !== undefined
+    ? ` · ${l.capFrom.strike} @ ${l.capFrom.price} over the $${l.premiumMax} cap — went further out`
+    : '';
+  if (l.delta !== undefined) return ` (delta ${l.delta.toFixed(2)}${moved})`;
+  if (moved) return ` (${moved.slice(3)})`;
   if (l.distancePct !== undefined) {
     return ` (${l.distancePct.toFixed(2)}% from BTC${l.distanceNeedPct !== undefined ? `, rule ${l.distanceNeedPct.toFixed(2)}%` : ''})`;
   }

@@ -3,7 +3,7 @@ import { ChevronDown, Loader2 } from 'lucide-react';
 import { SheetFooter } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import {
-  DAY_NAMES, DEFAULT_DELTA, DEFAULT_MAX_SPREAD_PCT, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, DEFAULT_MIN_OTM, DELTA_PRESETS, MAX_NO_ENTRY_WINDOWS, MAX_STRIKE_STEP, PREMIUM_MODE_LABEL,
+  DAY_NAMES, DEFAULT_DELTA, DEFAULT_DELTA_PREMIUM_CAP, DEFAULT_MAX_SPREAD_PCT, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, DEFAULT_MIN_OTM, DELTA_PRESETS, MAX_NO_ENTRY_WINDOWS, MAX_STRIKE_STEP, PREMIUM_MODE_LABEL,
   distanceNeeded, strikeLabel, type DeltaRule, type DistanceRule, type NoEntry, type NoEntryWindow, type StrategyConfig,
 } from '@/types/strategy';
 import { nextWindow, noEntryWords, pickerBounds, suggestedWindow } from '@/lib/strategy-no-entry';
@@ -460,6 +460,7 @@ export function StrikeFields({ c, set, err, allowOiWall = true, minPremium = tru
           <DeltaFields rule={c.delta ?? DEFAULT_DELTA} onChange={(d) => set('delta', d)} error={err('delta')} />
           {/* The premium rule's own "at least this far out", by delta too (18 Oct 2026). */}
           <MinOtmFields premium={c.delta ?? DEFAULT_DELTA} whose="delta" onChange={(d) => set('delta', d)} />
+          <PremiumCapFields rule={c.delta ?? DEFAULT_DELTA} onChange={(d) => set('delta', d)} />
         </>
       )}
       {c.strikeRule === 'distance' && (
@@ -634,6 +635,42 @@ export function MinOtmFields<R extends { minOtm?: number | null; elseOtm?: numbe
                            onChange={(v) => onChange({ ...premium, minOtm: min, elseOtm: v })} />
           </Stack>
         </div>
+      )}
+      <FieldError text={error ?? null} />
+    </div>
+  );
+}
+
+/**
+ * A delta rule's premium cap (owner, 30 Nov 2026: "delta 0.14 and below, premium 45 and below -- not below 45, take
+ * the strike that is"), switched on and off like the "at least this far out" part beside it. On, the strike the delta
+ * -- or the else -- names that pays more than the cap gives way to the first one further out paying the cap or less.
+ */
+export function PremiumCapFields({ rule, onChange, scope = '', error }: {
+  rule: DeltaRule;
+  onChange: (d: DeltaRule) => void;
+  /** "block 2": told apart from the rule's own by a screen reader, and by a test. */
+  scope?: string;
+  error?: string | null;
+}) {
+  const on = rule.premiumMax != null;
+  const cap = rule.premiumMax ?? DEFAULT_DELTA_PREMIUM_CAP;
+  const said = Number.isFinite(cap) ? `$${cap}` : 'the cap';
+  return (
+    <div className="mt-2">
+      <Switch
+        label="Premium at most"
+        description={on
+          ? `The delta's strike is sold only when it pays ${said} or less. Over it — the first strike further out paying ${said} or less. None out there — no sale.`
+          : 'Off — whatever the delta\'s strike pays.'}
+        checked={on}
+        onCheckedChange={(v) => onChange({ ...rule, premiumMax: v ? DEFAULT_DELTA_PREMIUM_CAP : null })}
+      />
+      {on && (
+        <Stack label="Premium — at or under" className="mt-1 w-44" hint="the bid when the signal arrives">
+          <NumberField label={scope ? `${scope} premium cap usd` : 'premium cap usd'} unitBefore="$" value={cap}
+                       invalid={Boolean(error)} onChange={(n) => onChange({ ...rule, premiumMax: n })} />
+        </Stack>
       )}
       <FieldError text={error ?? null} />
     </div>

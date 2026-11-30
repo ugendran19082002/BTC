@@ -9,7 +9,7 @@ import {
   type StrategyConfig, type StrikeBlock,
 } from '@/types/strategy';
 import {
-  FieldError, MinOtmFields, QuickFix, StrikeFields, StrikeStepper, num, type ErrOf, type SetField,
+  FieldError, MinOtmFields, PremiumCapFields, QuickFix, StrikeFields, StrikeStepper, num, type ErrOf, type SetField,
 } from '@/components/strategy/form-parts';
 import {
   appliedWords, applyToAllBlocks, blockHoursOf, blockRanges, hoursLabel, ownPick, splitBlocks, strikeBlockProblems, type BlockRange,
@@ -399,7 +399,11 @@ function RuleFields({ n, rule, onChange, start, range, spot }: {
       )}
       {/* The distance rule and its else strike, per block: the same part the one-rule section has -- by delta too. */}
       {rule.strikeRule === 'delta' && (
-        <MinOtmFields premium={delta} whose="delta" onChange={(next) => onChange({ delta: next })} scope={`block ${n}`} start={start} />
+        <>
+          <MinOtmFields premium={delta} whose="delta" onChange={(next) => onChange({ delta: next })} scope={`block ${n}`} start={start} />
+          {/* The premium cap (30 Nov 2026), per block as the "at least" part is. */}
+          <PremiumCapFields rule={delta} onChange={(next) => onChange({ delta: next })} scope={`block ${n}`} />
+        </>
       )}
       {rule.strikeRule === 'premium' && (
         <MinOtmFields premium={p} onChange={(next) => onChange({ premium: next })} scope={`block ${n}`} start={start} />

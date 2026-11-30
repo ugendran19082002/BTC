@@ -197,11 +197,17 @@ function cleanDeltaDistance(o: { delta?: unknown; distance?: unknown }): { delta
   const d = o.delta as Partial<DeltaRule> | null | undefined;
   const far = o.distance as Partial<DistanceRule> | null | undefined;
   return {
-    ...(d && typeof d === 'object' ? { delta: { max: Number(d.max), ...cleanMinOtm(d) } } : {}),
+    ...(d && typeof d === 'object' ? { delta: { max: Number(d.max), ...cleanMinOtm(d), ...cleanPremiumMax(d) } } : {}),
     ...(far && typeof far === 'object'
       ? { distance: { pct: Number(far.pct), scale: far.scale as unknown as DistanceRule['scale'] } }
       : {}),
   };
+}
+
+/** A delta rule's premium cap (30 Nov 2026), kept only when on: off is no key, so a rule without it is stored as before. */
+function cleanPremiumMax(d: { premiumMax?: unknown }): { premiumMax?: number } {
+  const v = d.premiumMax;
+  return v === null || v === undefined || v === '' ? {} : { premiumMax: Number(v) };
 }
 
 /**

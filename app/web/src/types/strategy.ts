@@ -51,7 +51,17 @@ export type StrikeRule =
  * A delta rule, and -- as a premium rule's (18 Oct 2026) -- the nearest strike it may sell: `minOtm`, with the strike
  * sold instead when its pick sits nearer the money or there is none, `elseOtm` (absent: `minOtm`). Off: no condition.
  */
-export type DeltaRule = { max: number; minOtm?: number | null; elseOtm?: number | null };
+export type DeltaRule = {
+  max: number; minOtm?: number | null; elseOtm?: number | null;
+  /**
+   * Premium at most this, in dollars (30 Nov 2026, server: DeltaRule.premiumMax): the strike the delta -- or the else --
+   * names that pays more is passed over for the first one further out paying this or less. Absent or null: off.
+   */
+  premiumMax?: number | null;
+};
+/** What the premium cap starts at when switched on (the owner's figure), and the most it takes (the server's). */
+export const DEFAULT_DELTA_PREMIUM_CAP = 45;
+export const MAX_DELTA_PREMIUM_CAP = 10_000;
 export const MIN_DELTA = 0.01;
 export const MAX_DELTA = 0.5;
 export const DEFAULT_DELTA: DeltaRule = { max: 0.1 };
@@ -85,6 +95,10 @@ export function deltaProblem(d: DeltaRule | null | undefined): string | null {
   if (d?.minOtm !== null && d?.minOtm !== undefined) {
     if (!otm(d.minOtm)) return `The nearest strike a delta rule may sell must be OTM 1 to OTM ${MAX_STRIKE_STEP}, or switched off.`;
     if (d.elseOtm !== null && d.elseOtm !== undefined && !otm(d.elseOtm)) return `The else strike must be OTM 1 to OTM ${MAX_STRIKE_STEP}.`;
+  }
+  const cap = d?.premiumMax;
+  if (cap !== null && cap !== undefined && !(typeof cap === 'number' && cap > 0 && cap <= MAX_DELTA_PREMIUM_CAP)) {
+    return `The premium cap must be above $0 and at most $${MAX_DELTA_PREMIUM_CAP.toLocaleString('en-US')}, or switched off.`;
   }
   return null;
 }

@@ -115,7 +115,8 @@ export function pickWords(p: StrikePick): string {
   if (p.strikeRule === 'delta') {
     if (!p.delta) return 'delta not set';
     const m = p.delta.minOtm;
-    return `delta ≤ ${p.delta.max.toFixed(2)}${m != null ? `, only at ${strikeLabel(m)} or further — else ${strikeLabel(elseOtmOf(p.delta)!)}` : ''}`;
+    const cap = p.delta.premiumMax;
+    return `delta ≤ ${p.delta.max.toFixed(2)}${cap != null ? `, premium ≤ $${cap}` : ''}${m != null ? `, only at ${strikeLabel(m)} or further — else ${strikeLabel(elseOtmOf(p.delta)!)}` : ''}`;
   }
   if (p.strikeRule === 'distance') {
     if (!p.distance) return 'distance not set';

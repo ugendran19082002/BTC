@@ -81,7 +81,17 @@ export const MAX_STRIKE_STEP = 20;
  * this far out of the money -- by delta too"), as a premium rule's: a pick at OTM `minOtm` or further out stands, one
  * nearer the money -- or none -- sells the else strike, `elseOtm` (absent: `minOtm`). Absent: no condition.
  */
-export type DeltaRule = { max: number; minOtm?: number | null; elseOtm?: number | null };
+export type DeltaRule = {
+  max: number; minOtm?: number | null; elseOtm?: number | null;
+  /**
+   * At most this premium, in dollars (owner, 30 Nov 2026: "delta 0.14 and below, premium 45 and below -- not below 45,
+   * take the strike that is"). The strike the delta picks -- or the else strike -- that pays more than this is passed
+   * over for the first one further out that pays this or less. Absent or null: off, the rule exactly as before.
+   */
+  premiumMax?: number | null;
+};
+/** The highest premium cap a delta rule takes: far over anything a daily option pays. */
+export const MAX_DELTA_PREMIUM_CAP = 10_000;
 /** A delta under one in a hundred is a strike that pays nothing; over a half is in the money. */
 export const MIN_DELTA = 0.01;
 export const MAX_DELTA = 0.5;
@@ -119,7 +129,12 @@ export function deltaProblem(d: unknown): string | null {
   if (!(typeof max === 'number' && max >= MIN_DELTA && max <= MAX_DELTA)) return `Delta must be between ${MIN_DELTA.toFixed(2)} and ${MAX_DELTA.toFixed(2)}.`;
   // Its distance condition, held to a premium rule's own limits, in a delta rule's words.
   const far = minOtmProblems((d ?? {}) as { minOtm?: unknown; elseOtm?: unknown });
-  return far.length ? far.join(' ').replace('a premium rule', 'a delta rule') : null;
+  if (far.length) return far.join(' ').replace('a premium rule', 'a delta rule');
+  const cap = (d as Partial<DeltaRule>).premiumMax;
+  if (cap !== null && cap !== undefined && !(typeof cap === 'number' && cap > 0 && cap <= MAX_DELTA_PREMIUM_CAP)) {
+    return `The premium cap must be above $0 and at most $${MAX_DELTA_PREMIUM_CAP.toLocaleString('en-US')}, or switched off.`;
+  }
+  return null;
 }
 
 /** What is wrong with a distance rule, in words. Shared with the form, word for word. */

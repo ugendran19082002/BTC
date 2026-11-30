@@ -661,3 +661,48 @@ test('[critical] by delta, the condition is held to the premium rule\'s own limi
   assert.deepEqual(saved.delta, { max: 0.1, minOtm: 6, elseOtm: 6 }, 'the else written beside its condition, as a premium rule\'s');
   assert.deepEqual(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'delta', delta: { max: 0.1, minOtm: null, elseOtm: 4 } }).delta, { max: 0.1 }, 'off: no keys at all');
 });
+
+// ------------------------------------------------------------ a delta rule's premium cap (30 Nov 2026)
+
+/*
+ * Owner, 30 Nov 2026: "delta 0.14 and below, premium 45 and below -- not below 45, take the strike that is". On GREEKS
+ * the call at Δ ≤ 0.14 is 86,000 @ 70: over a $45 cap, so the first strike further out paying $45 or less, 86,400 @ 40.
+ */
+const deltaCap = (max: number, premiumMax?: number | null, more: { minOtm?: number; elseOtm?: number } = {}) =>
+  cfg({ strikeRule: 'delta', delta: { max, ...more, ...(premiumMax !== undefined ? { premiumMax } : {}) } });
+
+test('[critical] by delta with a premium cap: over the cap, the first strike further out paying it or less; under, as before', () => {
+  assert.equal(pickStrike(GREEKS, 'C', deltaCap(0.14), AT)?.strike, 86_000, 'off: the delta\'s strike, whatever it pays');
+  assert.equal(pickStrike(GREEKS, 'C', deltaCap(0.14, null), AT)?.strike, 86_000, 'null is off');
+  assert.equal(pickStrike(GREEKS, 'C', deltaCap(0.14, 45), AT)?.strike, 86_400, '70 is over 45: out to 86,400 @ 40');
+  assert.equal(pickStrike(GREEKS, 'C', deltaCap(0.14, 70), AT)?.strike, 86_000, 'exactly the cap stands');
+  assert.equal(pickStrike(GREEKS, 'C', deltaCap(0.14, 30), AT)?.strike, 86_800, 'two strikes out: 22');
+  assert.equal(pickStrike(GREEKS, 'P', deltaCap(0.15, 45), AT)?.strike, 83_600, 'a put the same way, down the board');
+  assert.equal(pickStrike(GREEKS, 'C', deltaCap(0.14, 5), AT), null, 'nothing out there pays $5 or less: nothing');
+  assert.equal(pickStrike(GREEKS, 'C', deltaCap(0.08, 45), AT)?.strike, 86_800, 'never nearer the money than the delta allows');
+});
+
+test('[critical] the cap is put to the strike finally named: with "at least OTM n", the else is held to it too', () => {
+  assert.equal(pickStrike(DELTAS, 'C', deltaCap(0.1, 15))?.strike, 80_200, 'Δ0.10 is OTM 2 @ 30: out to OTM 4 @ 12');
+  assert.equal(pickStrike(DELTAS, 'C', deltaCap(0.1, 15, { minOtm: 3, elseOtm: 3 }))?.strike, 80_200, 'the capped strike is past OTM 3: it stands');
+  assert.equal(pickStrike(DELTAS, 'C', deltaCap(0.1, 15, { minOtm: 5, elseOtm: 5 }))?.strike, 80_600, 'nearer than OTM 5: the else, under the cap');
+  assert.equal(pickStrike(DELTAS, 'C', deltaCap(0.2, 50, { minOtm: 1, elseOtm: 1 }))?.strike, 79_400, 'OTM 1 pays 60: out to 79,400 @ 30');
+});
+
+test('[critical] the cap\'s move is said where the trade is read, a cap with nothing under it is refused in words, and it is kept when saved', () => {
+  const sel = selectLegs(strat({ legs: 'CE', lots: 2, strikeRule: 'delta', delta: { max: 0.14, premiumMax: 45 } }), GREEKS, AT);
+  assert.deepEqual([sel.legs[0]!.strike, sel.legs[0]!.premiumMax, sel.legs[0]!.capFrom], [86_400, 45, { strike: 86_000, price: 70 }]);
+  assert.equal(describeSelection(sel), 'CE 86400 x2 @ 40 (delta 0.10 · 86000 @ 70 over the $45 cap — went further out)');
+  const kept = selectLegs(strat({ legs: 'CE', lots: 2, strikeRule: 'delta', delta: { max: 0.14, premiumMax: 80 } }), GREEKS, AT);
+  assert.equal(describeSelection(kept), 'CE 86000 x2 @ 70 (delta 0.13)', 'under the cap: nothing more said');
+  const none = selectLegs(strat({ legs: 'CE', strikeRule: 'delta', delta: { max: 0.14, premiumMax: 5 } }), GREEKS, AT);
+  assert.equal(none.legs.length, 0);
+  assert.match(none.refusals[0]!, /CE: the delta's strike 86000 @ 70 is over the \$5 premium cap, and no strike further out pays \$5 or less/);
+
+  assert.equal(deltaProblem({ max: 0.14, premiumMax: 45 }), null);
+  assert.equal(deltaProblem({ max: 0.14, premiumMax: null }), null);
+  assert.match(deltaProblem({ max: 0.14, premiumMax: 0 }) ?? '', /The premium cap must be above \$0/);
+  assert.match(deltaProblem({ max: 0.14, premiumMax: Number.NaN }) ?? '', /The premium cap must be above \$0/);
+  assert.deepEqual(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'delta', delta: { max: 0.14, premiumMax: 45 } }).delta, { max: 0.14, premiumMax: 45 });
+  assert.deepEqual(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'delta', delta: { max: 0.14, premiumMax: null } }).delta, { max: 0.14 }, 'off: no key');
+});
