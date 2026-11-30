@@ -629,6 +629,17 @@ export function registerDeskRoutes(app: FastifyInstance) {
   });
 
   /*
+   * The distance rule of the account asked for (30 Nov 2026, strategy/distance-delta.ts): off until set. `POST` with
+   * `{ on, ref, zoneLo, zoneHi, near, fall, delta }`, checked, then kept; refused (400) with the reason.
+   */
+  app.get('/api/desk/distance-delta', async () => ({ setting: tradingService().distanceDeltaSetting }));
+  app.post('/api/desk/distance-delta', async (req, reply) => {
+    const res = await tradingService().setDistanceDelta(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.distanceDelta };
+  });
+
+  /*
    * The session's limit worked out again by hand (20 Nov 2026, `SessionLossGuard.recompute`): `GET` says what it would
    * become, or why not, changing nothing -- the screen's confirm box; `POST` makes it so. Refused (409) with the reason:
    * no session now, stopped for today, a limit in rupees, nothing to work it out from, or a loss already at the new limit.

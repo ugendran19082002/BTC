@@ -26,6 +26,7 @@ import { cachedAsks, cachedQuote, candles } from '../market/delta.js';
 import { lastPerp, onPerpPrint, perpRange } from '../market/flow.js';
 import { perpAtMinutes } from '../market/perp-minute.js';
 import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, moveExitProblems, parseMoveExit, type MoveExit, type MovePick } from './move-exit.js';
+import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type DistanceDelta } from '../strategy/distance-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
 import { deskLog } from '../observability/desk-log.js';
@@ -488,6 +489,21 @@ export class TradingService {
     const kept: MoveExit = { on: v.on, pct: v.pct, minutes: v.minutes, nearPct: v.nearPct, from: v.from ?? null, to: v.to ?? null };
     await this.settings.set(accountKey(MOVE_EXIT_KEY, this.currentAccountId), JSON.stringify(kept));
     return { ok: true, moveExit: this.moveExitSetting };
+  }
+
+  /** This account's distance rule as kept (strategy/distance-delta.ts); off until it is set. */
+  get distanceDeltaSetting(): DistanceDelta {
+    return parseDistanceDelta(accountSetting(this.settings, DISTANCE_DELTA_KEY, this.currentAccountId));
+  }
+
+  /** Change this account's distance rule. Checked first; nothing kept that will not read. */
+  async setDistanceDelta(x: unknown): Promise<{ ok: true; distanceDelta: DistanceDelta } | { ok: false; reason: string }> {
+    const bad = distanceDeltaProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    const v = x as DistanceDelta;
+    const kept: DistanceDelta = { on: v.on, ref: v.ref, zoneLo: v.zoneLo, zoneHi: v.zoneHi, near: v.near, fall: v.fall, delta: v.delta };
+    await this.settings.set(accountKey(DISTANCE_DELTA_KEY, this.currentAccountId), JSON.stringify(kept));
+    return { ok: true, distanceDelta: this.distanceDeltaSetting };
   }
 
   /** A BTC-move exit, said: the log, the error page, the phone. */

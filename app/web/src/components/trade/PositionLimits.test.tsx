@@ -10,6 +10,7 @@ vi.mock('@/api/desk', () => ({
   // The Account card's session loss limit (4 Nov 2026) reads its own setting: left waiting, it is not what is tested here.
   getSessionLoss: () => new Promise(() => {}),
   getMoveExit: () => new Promise(() => {}),
+  getDistanceDelta: () => new Promise(() => {}),
   saveMoveExit: async () => ({ ok: true }),
 }));
 

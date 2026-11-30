@@ -48,7 +48,7 @@ export function customProblem(text: string, c: Custom): { why: string } | { n: n
   return ok ? { n } : { why: `${c.whole ? 'A whole number' : 'A number'} from ${c.min} to ${c.max} ${c.unit}${c.whole ? '' : ', up to two decimals'}.` };
 }
 
-function Chips<T extends number | string | null>({ label, value, choices, word, onPick, custom }: {
+export function Chips<T extends number | string | null>({ label, value, choices, word, onPick, custom }: {
   label: string; value: T; choices: readonly T[]; word: (c: T) => string; onPick: (c: T) => void;
   /** Numbers only: a "Custom" chip for any figure in this range. */
   custom?: Custom;

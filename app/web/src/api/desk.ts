@@ -247,6 +247,10 @@ export const saveSessionLoss = (setting: SessionLossSetting) => post<SessionLoss
 export type MoveExitSetting = { on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null };
 export const getMoveExit = () => json<{ setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'));
 export const saveMoveExit = (setting: MoveExitSetting) => post<{ ok: true; setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'), setting);
+/** The distance rule (30 Nov 2026, server strategy/distance-delta.ts): a smaller delta while the reference strike is near BTC or closing in. */
+export type DistanceDeltaSetting = { on: boolean; ref: number; zoneLo: number; zoneHi: number; near: number; fall: number; delta: number };
+export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'));
+export const saveDistanceDelta = (setting: DistanceDeltaSetting) => post<{ ok: true; setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'), setting);
 /**
  * The session's limit worked out again, by hand (20 Nov 2026): with lots changed after the session began, the limit is
  * still the one worked out at its start. `GET` what it would become -- or why it will not -- for the confirm box; `POST`

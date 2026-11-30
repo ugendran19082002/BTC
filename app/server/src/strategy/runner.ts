@@ -1,4 +1,5 @@
 import { liveChain, WHOLE_BOARD } from '../market/chain.js';
+import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelta } from './distance-delta.js';
 import { scoreLegs } from '../domain/score.js';
 import { wallWithinEm } from '../http/routes/desk.routes.js';
 import { runAsDesk, tradingService, tradingServiceFor, tradingServices, type TradingService } from '../trading/service.js';
@@ -896,14 +897,26 @@ export class StrategyRunner {
     const vol = await this.byVolatility(s, now);
     // The strike rule in force at this minute: the strategy's own, or the block the clock has reached.
     const at = strikePickAt(vol.s.config, istMinutes(now));
-    const block = (at.block > 0 ? ` · block ${at.block + 1}, from ${time12(at.from)}` : '') + vol.words;
+    /*
+     * The distance rule (owner, 30 Nov 2026; strategy/distance-delta.ts): while the reference delta's strike sits close to
+     * BTC, or is closing in fast, a delta rule sells the rule's smaller delta -- a strike further out. Off until set; a
+     * reading the minute record cannot give leaves the strategy's own delta.
+     */
+    const dist = parseDistanceDelta(accountSetting(svc.settings, DISTANCE_DELTA_KEY, svc.accountId));
+    let pickNow = at.pick, distWords = '';
+    if (dist.on && pickNow.strikeRule === 'delta') {
+      const rd = await distanceReadings(now, dist.ref);
+      const r = distanceRuleOn(dist, rd.now, rd.hourAgo);
+      if (r.on) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: dist.delta } }; distWords = ` · distance rule: ${r.why} → delta ${dist.delta}`; }
+    }
+    const block = (at.block > 0 ? ` · block ${at.block + 1}, from ${time12(at.from)}` : '') + vol.words + distWords;
     /*
      * Several trades may share a contract (0011), and several strategies may trade one signal (owner, 14 Oct 2026:
      * "allow many trades on one strike; allow two strategies to take the same signal"). One trade per contract, from
      * that morning, was lifted the same day: the reduce-only churn it answered was the desk reading only a hundred of
      * the account's open orders (0015), and the rule cut the strategies to one trade in six.
      */
-    const pickFrom = (cs: readonly Candidate[]) => selectLegs({ ...vol.s, config: { ...vol.s.config, ...at.pick, legs: leg } }, cs, { wallWithinEm: wallWithinEm(), spot: snap.spot, hoursToExpiry: hoursLeft(snap.expiryTs, now) });
+    const pickFrom = (cs: readonly Candidate[]) => selectLegs({ ...vol.s, config: { ...vol.s.config, ...pickNow, legs: leg } }, cs, { wallWithinEm: wallWithinEm(), spot: snap.spot, hoursToExpiry: hoursLeft(snap.expiryTs, now) });
     const board = sellable(snap.expiry, snap.candidates, now);
     let sel = pickFrom(board);
     let chosen = sel.legs[0];
