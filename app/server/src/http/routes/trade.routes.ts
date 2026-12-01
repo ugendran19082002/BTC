@@ -6,7 +6,7 @@ import { DEFAULT_LIMITS, precheck } from '../../trading/precheck.js';
 import {
   clampLeverage, closePriceOf, fundsRequiredPerContract, liquidationPrice, maxLotsAt, premiumUsd, unrealisedPnlUsd,
 } from '../../trading/margin.js';
-import { crossesSpread, worstCaseLoss, type TradeRecord } from '../../trading/engine.js';
+import { backstopOf, crossesSpread, worstCaseLoss, type TradeRecord } from '../../trading/engine.js';
 import { fillChargesUsd, tradeCharges } from '../../trading/charges.js';
 import { netIfClosedAt } from '../../trading/close-preview.js';
 import type { ExchangeOrder, ExchangePosition, Quote, TradeEvent } from '../../trading/types.js';
@@ -409,6 +409,11 @@ export const tradeView = (
       // old shape would report "no stop" over a stop that is right there.
       stop: ownExits(r, resting).stop?.stopPrice ?? null,
     },
+    /*
+     * The stop's last line, for a sold option (owner, 1 Dec 2026: "our side's liquidation guard price -- show the three
+     * levels"): the most the desk's fallback buys back at, inside the close-out (engine.ts `backstopOf`). Null for a buy.
+     */
+    guard: r.plan.action === 'buy' || r.plan.stopPrice == null ? null : { backstop: backstopOf(r) },
   };
 };
 

@@ -117,17 +117,15 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
           </span>
           <span className="flex shrink-0 items-center gap-0.5">Details <ChevronDown aria-hidden="true" className="h-4 w-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" /></span>
         </summary>
+        {/* A sale's stop, step by step to the close-out (owner, 1 Dec 2026: "show the three levels, there, expanded"). */}
+        {!r.long && <StopLadder trade={trade} stop={r.stop?.level ?? null} liquidation={r.liquidation?.level ?? null} now={r.exitPx} nearLiq={nearLiq} />}
         <dl className="m-0 flex flex-col divide-y divide-[var(--line-soft)]">
           <Line label="Bid / Ask">{price(trade.live?.bid)} / {price(trade.live?.ask)}</Line>
-          {r.liquidation && (
+          {r.long && r.liquidation && (
             <Line label="Liquidation">
               <span className={cn(nearLiq && 'font-semibold text-[var(--down)]')}>{price(r.liquidation.level)}</span>
               {r.liquidation.multiple !== null && <span className="text-muted-foreground"> · {r.liquidation.multiple.toFixed(1)}× now</span>}
             </Line>
-          )}
-          {/* The stop drawn above is the one the desk judges; this is the order resting at Delta in case the desk is down. */}
-          {!r.long && trade.onBook?.stop != null && trade.onBook.stop !== r.stop?.level && (
-            <Line label="Backup stop at Delta"><span className="text-muted-foreground">{price(trade.onBook.stop)}</span></Line>
           )}
           {r.settlesAt !== null && <Line label="Settles 17:30 IST">{countdown(r.settlesAt, now)}</Line>}
         </dl>
@@ -193,6 +191,64 @@ function Line({ label, children }: { label: string; children: React.ReactNode })
     <div className="flex items-baseline justify-between gap-3 py-1.5">
       <dt className="shrink-0 whitespace-nowrap text-[13px] text-muted-foreground">{label}</dt>
       <dd className="m-0 min-w-0 text-right text-[13.5px] tabular-nums">{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * A sold option's stop, level by level up to the close-out (owner, 1 Dec 2026: "our side's liquidation guard price --
+ * show the three levels, expanded; user-friendly, mobile-friendly"): where the stop fires, the most the desk's fallback
+ * buys back at, and where Delta closes the position out -- each with how far over the price to close now it sits, and
+ * a word when the last two run close together. Lowest first, as the price would meet them.
+ */
+function StopLadder({ trade, stop, liquidation, now, nearLiq }: {
+  trade: Trade; stop: number | null; liquidation: number | null; now: number | null; nearLiq: boolean;
+}) {
+  const atDelta = trade.onBook?.stop ?? null;
+  // Since 29 Nov the stop itself rests at Delta; with DESK_STOP_AT=desk the desk judges it and a backstop rests further out.
+  const stopAtDelta = atDelta !== null && stop !== null && Math.abs(atDelta - stop) < 0.005;
+  const backstop = trade.guard?.backstop ?? (atDelta !== null && !stopAtDelta ? atDelta : null);
+  const levels: { key: string; label: string; hint: string; level: number; dot: string }[] = [];
+  if (stop !== null) levels.push({ key: 'sl', label: 'Stop loss', hint: stopAtDelta ? 'rests at Delta · fires on the mark' : 'the desk buys back at the ask', level: stop, dot: 'bg-[var(--warn)]' });
+  if (backstop !== null && (stop === null || backstop > stop + 0.005)) {
+    levels.push({ key: 'guard', label: stopAtDelta ? 'Desk fallback, at most' : 'Backstop at Delta', hint: 'kept inside the close-out', level: backstop, dot: 'bg-[#f97316]' });
+  }
+  if (liquidation !== null) levels.push({ key: 'liq', label: 'Liquidation', hint: 'Delta closes it out', level: liquidation, dot: 'bg-[var(--down)]' });
+  if (levels.length === 0) return null;
+  levels.sort((a, b) => a.level - b.level);
+  const away = (l: number) => (now !== null && now > 0 ? l - now : null);
+  // The guard's own room to the close-out: under 3% of the liquidation price is said.
+  const last = levels[levels.length - 1]!, prev = levels.length > 1 ? levels[levels.length - 2]! : null;
+  const tight = last.key === 'liq' && prev !== null && prev.key !== 'liq' && (last.level - prev.level) / last.level < 0.03;
+  return (
+    <div className="mb-1 rounded-lg border border-solid border-[var(--line-soft)] px-2.5 py-1.5" aria-label="Stop levels">
+      <p className="m-0 flex items-baseline justify-between text-[11.5px] font-semibold uppercase tracking-[0.5px] text-muted-foreground">
+        <span>Stop levels</span>
+        {now !== null && <span className="normal-case tracking-normal tabular-nums">ask {price(now)}</span>}
+      </p>
+      <ol className="m-0 list-none p-0">
+        {levels.map((l, i) => {
+          const a = away(l.level);
+          return (
+            <li key={l.key} className={cn('flex min-h-[40px] items-center gap-2 py-1', i > 0 && 'border-t border-solid border-x-0 border-b-0 border-[var(--line-soft)]')}>
+              <span aria-hidden="true" className={cn('h-2.5 w-2.5 shrink-0 rounded-full', l.dot)} />
+              <span className="flex min-w-0 flex-1 flex-col leading-tight">
+                <span className={cn('text-[13.5px] font-medium', l.key === 'liq' && nearLiq && 'text-[var(--down)]')}>{l.label}</span>
+                <span className="text-[11.5px] text-muted-foreground">{l.hint}</span>
+              </span>
+              <span className="flex shrink-0 flex-col items-end leading-tight tabular-nums">
+                <b className={cn('text-[14px]', l.key === 'liq' ? 'text-[var(--down)]' : 'text-foreground')}>{price(l.level)}</b>
+                {a !== null && <span className="text-[11.5px] text-muted-foreground">{a >= 0 ? `+${price(a)} away` : 'passed'}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {tight && prev && (
+        <p role="note" className="m-0 mt-1 text-[11.5px] text-[var(--warn)]">
+          {prev.label} is only {price(last.level - prev.level)} under the liquidation.
+        </p>
+      )}
     </div>
   );
 }

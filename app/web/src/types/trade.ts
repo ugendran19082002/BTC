@@ -160,6 +160,11 @@ export type Trade = {
    * Not the plan. The plan is what was asked for; this is what will fill.
    */
   onBook?: { target: number | null; stop: number | null } | null;
+  /**
+   * A sold option's stop, its last line (1 Dec 2026; server `backstopOf`): the most the desk's fallback buys back at,
+   * kept inside the close-out. Null for a buy, or with no stop; absent from an older server.
+   */
+  guard?: { backstop: number | null } | null;
 };
 
 export type Quote = {

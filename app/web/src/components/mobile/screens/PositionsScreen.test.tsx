@@ -129,6 +129,22 @@ describe('PositionsScreen', () => {
     expect(order('opt-tgt')).toEqual(['e', 'b', 'c', 'a', 'd']);
   });
 
+  it('[critical] Details: the three stop levels, lowest first -- the stop at Delta, the desk fallback\'s most, the liquidation -- each its distance (1 Dec 2026)', () => {
+    show([trade('w1', 2, {
+      entryAvgPrice: 62, plan: { ...OPEN[0]!.plan, stopPrice: 195.4, takeProfitPrice: 4.3 } as Trade['plan'],
+      onBook: { target: 4.3, stop: 195.4 }, guard: { backstop: 202.7 },
+      live: { netIfClosedUsd: 2, bid: 35, ask: 37, markPrice: 36.45, liquidationPrice: 206.58 } as Trade['live'],
+    })]);
+    const ladder = screen.getByLabelText('Stop levels');
+    const rows = within(ladder).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual([
+      expect.stringMatching(/^Stop loss.*rests at Delta.*195\.40\+158\.40 away$/),
+      expect.stringMatching(/^Desk fallback, at most.*inside the close-out202\.70\+165\.70 away$/),
+      expect.stringMatching(/^Liquidation.*Delta closes it out206\.58\+169\.58 away$/),
+    ]);
+    expect(within(ladder).getByRole('note')).toHaveTextContent('Desk fallback, at most is only 3.88 under the liquidation.');
+  });
+
   it('each card says how long it is held and the time it was sold, IST (1 Dec 2026)', () => {
     show([trade('w1', 2)]);
     // Sold at 1,000 ms (05:30 IST on the epoch's day), read at 10,000,000: 2h 46m held.
