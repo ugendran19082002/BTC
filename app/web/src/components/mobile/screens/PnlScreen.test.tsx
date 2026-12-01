@@ -239,6 +239,35 @@ describe('PnlScreen: booked, won and lost, a tap from their trades', () => {
 });
 
 describe('PnlScreen: a range past what the server reads at once', () => {
+  it('[critical] one past day picked (1 Dec 2026): that day\'s minute line, its high, low, fall and loss -- and Profit, Loss, Net on top of the summary', async () => {
+    const { json } = await import('@/api/client');
+    const at = (h: number, m: number) => Date.UTC(2026, 9, 5, h - 5, m - 30);
+    vi.mocked(json).mockResolvedValue({
+      day: '2026-10-05', days: [],
+      samples: [{ at: at(7, 0), netUsd: 0 }, { at: at(9, 0), netUsd: -2 }, { at: at(12, 0), netUsd: 3 }, { at: at(17, 0), netUsd: 2.5 }],
+      stats: { nowUsd: 2.5, min: { at: at(9, 0), netUsd: -2 }, max: { at: at(12, 0), netUsd: 3 }, maxDrawdown: { at: at(9, 0), usd: 2 } },
+    });
+    getDaysFor.mockResolvedValue({ mode: 'paper', from: '2026-10-05', to: '2026-10-05',
+      days: [{ day: '2026-10-05', realisedUsd: 3, chargesUsd: 0.5, netUsd: 2.5, lossUsd: 1.2, cumulativeUsd: 2.5, trades: 9 }],
+      totals: { realisedUsd: 3, chargesUsd: 0.5, netUsd: 2.5, tradingDays: 1, winDays: 1, lossDays: 0, best: { day: '2026-10-05', netUsd: 2.5 }, worst: { day: '2026-10-05', netUsd: 2.5 } } });
+    window.localStorage.setItem('btc-desk:m-pnl-range', JSON.stringify('custom'));
+    window.localStorage.setItem('btc-desk:m-pnl-custom', JSON.stringify({ from: '2026-10-05', to: '2026-10-05' }));
+    show();
+    await waitFor(() => expect(json).toHaveBeenCalledWith('/api/report/mtm?day=2026-10-05'));
+    expect(await screen.findByRole('img', { name: /Net on 2026-10-05, minute by minute/ })).toBeInTheDocument();
+    expect(tile('Day high')).toHaveTextContent(inr(3));
+    expect(tile('Day low')).toHaveTextContent(inr(-2));
+    expect(tile('Drawdown')).toHaveTextContent(inr(-2));
+    expect(tile('Day loss')).toHaveTextContent(inr(-1.2));
+    expect(screen.queryByText('Best day', { selector: 'dt' })).not.toBeInTheDocument();
+    // The summary: what the winners made and the losers lost, then the net.
+    const o = statsFor().overall;
+    await waitFor(() => expect(tile('Total profit')).toHaveTextContent(inr(o.grossProfitUsd)));
+    expect(tile('Total loss')).toHaveTextContent(o.grossLossUsd ? inr(-o.grossLossUsd) : '₹0');
+    expect(tile('Net')).toHaveTextContent(inr(2.5));
+    vi.mocked(json).mockResolvedValue({ day: '2026-10-06', samples: [], stats: { nowUsd: null, min: null, max: null, maxDrawdown: null }, days: [] });
+  });
+
   it('[critical] said in words, never shown as the whole range (4 Nov 2026)', async () => {
     getDaysFor.mockResolvedValue({ mode: 'paper', from: '2026-09-30', to: '2026-10-06', days: [], truncated: true,
       totals: { realisedUsd: 0, chargesUsd: 0, netUsd: 0, tradingDays: 0, winDays: 0, lossDays: 0, best: null, worst: null } });

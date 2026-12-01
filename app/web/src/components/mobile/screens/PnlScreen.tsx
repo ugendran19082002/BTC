@@ -62,17 +62,31 @@ export function PnlScreen() {
   const asked = `${strategies.join(',')}|${methods.join(',')}|${timeframes.join(',')}`;
   const stats = usePoll(() => getStats(from, to, p.accountParam, filter), isToday ? 30_000 : 120_000, { deps: [from, to, p.accountParam, asked] });
   const days = usePoll(() => getDaysFor(from, to, p.accountParam, filter), 120_000, { deps: [from, to, p.accountParam, asked], enabled: !isToday });
+  /*
+   * One past day picked (owner, 1 Dec 2026: "yesterday by custom -- no chart"): that day's own minute-by-minute line and
+   * its high, low and deepest fall, as today has them, in place of a running total of one point.
+   */
+  const oneDay = !isToday && from === to;
+  const minuteLine = isToday || oneDay;
   const mtm = usePoll(
-    () => json<MtmReport>(p.accountParam === null ? '/api/report/mtm' : `/api/report/mtm?account=${p.accountParam}`),
-    60_000, { deps: [p.accountParam], enabled: isToday },
+    () => {
+      const q = new URLSearchParams();
+      if (oneDay) q.set('day', from);
+      if (p.accountParam !== null) q.set('account', String(p.accountParam));
+      const qs = q.toString();
+      return json<MtmReport>(`/api/report/mtm${qs ? `?${qs}` : ''}`);
+    },
+    isToday ? 60_000 : 600_000, { deps: [p.accountParam, oneDay ? from : 'today'], enabled: minuteLine },
   );
 
   const s = p.status;
   const t = s?.today;
   // Today: if everything closed now -- the server prices open trades at the ask, with the charges to close (5 Nov 2026).
   const net = isToday ? (s ? (t?.netUsd ?? (s.realisedTodayUsd ?? 0) + (s.unrealisedPnlUsd ?? 0)) : null) : days.data?.totals.netUsd ?? null;
-  const samples = mtm.data?.samples ?? [];
-  const line = isToday ? samples.map((x) => x.netUsd) : (days.data?.days ?? []).map((d) => d.cumulativeUsd);
+  const samples = minuteLine ? mtm.data?.samples ?? [] : [];
+  const line = minuteLine ? samples.map((x) => x.netUsd) : (days.data?.days ?? []).map((d) => d.cumulativeUsd);
+  // That day's booked loss, for the fourth figure under its line.
+  const oneDayLoss = oneDay ? days.data?.days.find((d) => d.day === from)?.lossUsd ?? null : null;
   const budget = isToday && s ? lossBudget(s) : null;
   const o = stats.data?.overall;
   const pairs = stats.data?.byPair ? splitPairs(pairsOfStats(stats.data.byPair)) : null;
@@ -124,9 +138,9 @@ export function PnlScreen() {
         {net !== null ? <Rupees usd={net} signed size="xl" /> : <Loading error={isToday ? null : days.error} what="the money" />}
         {line.length >= 2 && (
           <div className="mt-2">
-            <AreaChart values={line} label={isToday ? 'Net today, minute by minute' : 'Running total, day by day'} />
+            <AreaChart values={line} label={isToday ? 'Net today, minute by minute' : oneDay ? `Net on ${from}, minute by minute` : 'Running total, day by day'} />
             <div className="mt-1 flex justify-between text-[11px] tabular-nums text-[var(--time)]">
-              {isToday
+              {minuteLine
                 ? <><span>{clock(samples[0]!.at)}</span><span>{clock(samples[samples.length - 1]!.at)}</span></>
                 : <><span>{days.data!.days[0]!.day}</span><span>{days.data!.days[days.data!.days.length - 1]!.day}</span></>}
             </div>
@@ -138,15 +152,15 @@ export function PnlScreen() {
         )}
         {/* The day's high, low and deepest fall, minute by minute; over days, the best and the worst (owner, 6 Oct 2026). */}
         {/* One row of four (owner, 6 Oct 2026): how high, how low, how deep the fall, and what the day has lost. */}
-        {isToday && ((mtm.data && (mtm.data.stats.max || mtm.data.stats.min)) || t) && (
+        {(isToday ? ((mtm.data && (mtm.data.stats.max || mtm.data.stats.min)) || t) : oneDay && mtm.data && (mtm.data.stats.max || mtm.data.stats.min)) && (
           <dl className="m-0 mt-3 grid grid-cols-4 !gap-1">
             <Mark small label="Day high" usd={mtm.data?.stats.max?.netUsd ?? null} when={mtm.data?.stats.max ? clock(mtm.data.stats.max.at) : null} />
             <Mark small label="Day low" usd={mtm.data?.stats.min?.netUsd ?? null} when={mtm.data?.stats.min ? clock(mtm.data.stats.min.at) : null} />
             <Mark small label="Drawdown" usd={mtm.data?.stats.maxDrawdown ? -mtm.data.stats.maxDrawdown.usd : null} when={mtm.data?.stats.maxDrawdown ? clock(mtm.data.stats.maxDrawdown.at) : null} />
-            <Mark small label="Day loss" usd={t?.lossUsd != null ? -t.lossUsd : s?.lossTodayUsd != null ? -s.lossTodayUsd : null} when="booked" />
+            <Mark small label="Day loss" usd={isToday ? (t?.lossUsd != null ? -t.lossUsd : s?.lossTodayUsd != null ? -s.lossTodayUsd : null) : oneDayLoss != null ? -oneDayLoss : null} when="booked" />
           </dl>
         )}
-        {!isToday && days.data && (days.data.totals.best || days.data.totals.worst || days.data.days.length > 0) && (
+        {!isToday && (!oneDay || !(mtm.data && (mtm.data.stats.max || mtm.data.stats.min))) && days.data && (days.data.totals.best || days.data.totals.worst || days.data.days.length > 0) && (
           <dl className="m-0 mt-3 grid grid-cols-3 !gap-1.5">
             <Mark label="Best day" usd={days.data.totals.best?.netUsd ?? null} when={days.data.totals.best?.day.slice(5) ?? null} />
             <Mark label="Worst day" usd={days.data.totals.worst?.netUsd ?? null} when={days.data.totals.worst?.day.slice(5) ?? null} />
@@ -171,6 +185,9 @@ export function PnlScreen() {
 
       <Panel title={narrowed ? `Summary${ofChosen}` : 'Summary'}>
         <Stats cols={3}>
+          {/* What the winners made and the losers lost, each after its own charges, first (owner, 1 Dec 2026: "profit, net -- not shown"). */}
+          <Stat label="Total profit" tone={o?.grossProfitUsd ? 'up' : undefined}>{rs(o ? o.grossProfitUsd : null)}</Stat>
+          <Stat label="Total loss" tone={o?.grossLossUsd ? 'down' : undefined}>{rs(o ? -Math.abs(o.grossLossUsd) : null)}</Stat>
           {isToday ? (
             <>
               <Stat label="Booked" tone={toneOf(t?.realisedUsd)} onOpen={() => setSheet({ day: today, result: 'all' })} openLabel={`Booked ${rs(t?.realisedUsd)}: show today's trades`}>{rs(t?.realisedUsd)}</Stat>
@@ -179,9 +196,9 @@ export function PnlScreen() {
             </>
           ) : (
             <>
+              <Stat label="Net" tone={toneOf(days.data?.totals.netUsd)}>{rs(days.data?.totals.netUsd)}</Stat>
               <Stat label="Gross" tone={toneOf(days.data?.totals.realisedUsd)}>{rs(days.data?.totals.realisedUsd)}</Stat>
               <Stat label="Charges" tone={days.data?.totals.chargesUsd ? 'down' : undefined}>{rs(days.data ? -days.data.totals.chargesUsd : null)}</Stat>
-              <Stat label="Net" tone={toneOf(days.data?.totals.netUsd)}>{rs(days.data?.totals.netUsd)}</Stat>
             </>
           )}
           <Stat label="Trades">{o ? o.trades : '…'}</Stat>
