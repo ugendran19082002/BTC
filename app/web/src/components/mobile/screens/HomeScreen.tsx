@@ -19,6 +19,7 @@ import { usePressure, usePressureWindow } from '@/components/mobile/usePressure'
 import { usePriceMoves } from '@/components/mobile/usePriceMoves';
 import { PressureStrip } from '@/components/mobile/PressureStrip';
 import { MiniRail } from '@/components/mobile/MiniRail';
+import { GuardStrip } from '@/components/mobile/GuardStrip';
 import { DeltaTag } from '@/components/trade/DeltaTag';
 
 /** When a position was sold: its first entry fill; null before one. */
@@ -149,6 +150,9 @@ export function HomeScreen() {
         </button>
         {distance.data?.reading && <DistanceTile d={distance.data} oneAccount={p.accountParam !== null} />}
       </div>
+
+      {/* The entry guards, one row over the positions (owner, 1 Dec 2026). */}
+      <GuardStrip account={p.accountParam} />
 
       <Panel title={s ? `Positions · ${running} running${waitingN ? ` · ${waitingN} waiting` : ''}` : 'Positions'} right={s && s.open.length > 0 ? <button type="button" onClick={() => p.go({ tab: 'positions' })} className="-my-[13px] inline-flex min-h-[44px] min-w-[44px] items-center justify-end border-0 bg-transparent p-0 font-[inherit] text-[12.5px] text-[var(--accent)]">Risk →</button> : undefined}>
         {s && s.open.length > 0 && <SideTabs n={sideN} value={side} onChange={setSidePick} />}
