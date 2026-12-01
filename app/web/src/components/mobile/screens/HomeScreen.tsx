@@ -18,6 +18,14 @@ import { orderStatusWord } from '@/components/mobile/order-status';
 import { usePressure, usePressureWindow } from '@/components/mobile/usePressure';
 import { usePriceMoves } from '@/components/mobile/usePriceMoves';
 import { PressureStrip } from '@/components/mobile/PressureStrip';
+import { MiniRail } from '@/components/mobile/MiniRail';
+import { DeltaTag } from '@/components/trade/DeltaTag';
+
+/** When a position was sold: its first entry fill; null before one. */
+const soldAt = (t: Trade): number | null => {
+  const ts = t.fills.filter((f) => f.role === 'entry').map((f) => f.ts);
+  return ts.length ? Math.min(...ts) : null;
+};
 
 /**
  * Home (6 Oct 2026): everything in one screen a person needs to know the desk is fine -- today's money, the
@@ -177,15 +185,20 @@ export function HomeScreen() {
                       <span className="flex min-w-0 items-center gap-1.5">
                         <span className="truncate text-[15px] font-semibold">{contractLabel(t.symbol)}</span>
                         <SidePill long={r.long} />
-                        {r.problems.length > 0 && <AlertTriangle aria-label="has a problem" className="h-4 w-4 text-[var(--down)]" />}
+                        {/* The delta it was sold at and the time it was sold (owner, 1 Dec 2026), as on the Positions card. */}
+                        <DeltaTag delta={t.plan?.signal?.delta} approx={t.plan?.signal?.deltaApprox} />
+                        {soldAt(t) !== null && <span className="shrink-0 rounded bg-muted px-1 py-px text-[11px] tabular-nums text-muted-foreground" aria-label={`sold at ${clock(soldAt(t))}`}>in {clock(soldAt(t))}</span>}
+                        {/* The account, on the first line now the second is the rail; it gives way first on a narrow phone. */}
+                        {t.account && p.shown === 'all' && <span className="min-w-0 truncate text-[11.5px] text-muted-foreground">{t.account.name}</span>}
+                        {r.problems.length > 0 && <AlertTriangle aria-label="has a problem" className="h-4 w-4 shrink-0 text-[var(--down)]" />}
                       </span>
                       <Rupees usd={t.live?.netIfClosedUsd ?? t.live?.unrealisedPnl ?? null} signed size="sm" />
                     </span>
-                    <span className="block text-[12px] text-muted-foreground">
-                      {r.stop?.pct != null && Number.isFinite(r.stop.points) ? `SL ${pct(r.stop.pct, 0)} away` : r.perp?.stop ? 'SL on the perp' : 'no stop'}
-                      {r.target?.pct != null && Number.isFinite(r.target.points) ? ` · TGT ${pct(r.target.pct, 0)} to go` : ''}
-                      {t.account && p.shown === 'all' ? ` · ${t.account.name}` : ''}
-                    </span>
+                    {r.stop || r.target ? (
+                      <MiniRail entry={t.entryAvgPrice} target={r.target?.level ?? null} stop={r.stop?.level ?? null} current={r.exitPx} nowLabel={r.long ? 'bid' : 'ask'} />
+                    ) : (
+                      <span className="block text-[12px] text-muted-foreground">{r.perp?.stop ? 'SL on the perp' : 'no stop'}{t.account && p.shown === 'all' ? ` · ${t.account.name}` : ''}</span>
+                    )}
                   </ListButton>
                 </li>
               );

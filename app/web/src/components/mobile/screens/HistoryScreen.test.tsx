@@ -119,6 +119,7 @@ describe('HistoryScreen', () => {
     for (const [label, want] of [
       ['Oldest exit', ['a', 'b', 'c', 'd']],
       ['Newest entry', ['d', 'c', 'b', 'a']],
+      ['Oldest entry', ['a', 'b', 'c', 'd']],
       ['Most made', ['d', 'a', 'c', 'b']],
       ['Most lost', ['b', 'c', 'a', 'd']],
       ['Held longest', ['a', 'd', 'c', 'b']],      // 3 h, 1 h, then the two half-hours newest first

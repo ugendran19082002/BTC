@@ -111,11 +111,13 @@ const exitPctWords = (o: ClosedTrade): string | null => {
  * closed, the newest first as it always was, or the oldest; by when it was entered; by what it made, most first or
  * the worst first; by how long it was held. The ones by time are listed under their days.
  */
-type Sort = 'out-new' | 'out-old' | 'in-new' | 'net-high' | 'net-low' | 'held-long';
+type Sort = 'out-new' | 'out-old' | 'in-new' | 'in-old' | 'net-high' | 'net-low' | 'held-long';
 const SORTS: { key: Sort; label: string; hint: string; group: string; by: (a: ClosedTrade, b: ClosedTrade) => number; dayOf?: (o: ClosedTrade) => number }[] = [
   { key: 'out-new', label: 'Newest exit', hint: 'Last closed on top, by day', group: 'Time', by: (a, b) => closedAt(b) - closedAt(a), dayOf: closedAt },
   { key: 'out-old', label: 'Oldest exit', hint: 'First closed on top, by day', group: 'Time', by: (a, b) => closedAt(a) - closedAt(b), dayOf: closedAt },
   { key: 'in-new', label: 'Newest entry', hint: 'Last entered on top, by day', group: 'Time', by: (a, b) => entryAt(b) - entryAt(a), dayOf: entryAt },
+  // Owner, 1 Dec 2026: "oldest entry".
+  { key: 'in-old', label: 'Oldest entry', hint: 'First entered on top, by day', group: 'Time', by: (a, b) => entryAt(a) - entryAt(b), dayOf: entryAt },
   { key: 'net-high', label: 'Most made', hint: 'Biggest profit first', group: 'Money', by: (a, b) => netOf(b) - netOf(a) || closedAt(b) - closedAt(a) },
   { key: 'net-low', label: 'Most lost', hint: 'Biggest loss first', group: 'Money', by: (a, b) => netOf(a) - netOf(b) || closedAt(b) - closedAt(a) },
   { key: 'held-long', label: 'Held longest', hint: 'Longest from entry to exit first', group: 'Held', by: (a, b) => heldOf(b) - heldOf(a) || closedAt(b) - closedAt(a) },

@@ -129,6 +129,23 @@ describe('PositionsScreen', () => {
     expect(order('opt-tgt')).toEqual(['e', 'b', 'c', 'a', 'd']);
   });
 
+  it('each card says how long it is held and the time it was sold, IST (1 Dec 2026)', () => {
+    show([trade('w1', 2)]);
+    // Sold at 1,000 ms (05:30 IST on the epoch's day), read at 10,000,000: 2h 46m held.
+    expect(screen.getByText(/held 2h 46m · in 05:30/)).toBeInTheDocument();
+  });
+
+  it('[critical] by the delta it was sold at (1 Dec 2026): high first or low first, one with none last, in a sheet group of its own', () => {
+    const withDelta = (id: string, delta: number | null, extra: Partial<{ problem: boolean; waiting: boolean }> = {}) => ({
+      t: trade(id, 0, { plan: { ...OPEN[0]!.plan, signal: { method: 'm', n: 1, name: 'x', mode: 'single', tf: '5m', dir: -1, triggerTime: 0, delta } } as Trade['plan'] }),
+      problem: false, room: Infinity, pnl: 0, waiting: false, ...extra });
+    const items = [withDelta('a', 0.11), withDelta('b', 0.14), withDelta('c', null), withDelta('d', 0.09), withDelta('e', 0.13, { waiting: true })];
+    const order = (s: Sort) => sortItems(items, s).map((x) => x.t.tradeId);
+    expect(order('delta-desc')).toEqual(['b', 'a', 'd', 'c', 'e']);
+    expect(order('delta-asc')).toEqual(['d', 'a', 'b', 'c', 'e']);
+    expect(SORTS.filter((s) => s.group === 'Delta when sold').map((s) => s.label)).toEqual(['High delta first', 'Low delta first']);
+  });
+
   it('[critical] the four nearest sorts on the screen, from the perp mark and each option\'s own price', () => {
     // Shorts priced at an offer of 41, the perp at 82,000. Room: the perp's in points, the option's as a share of 41.
     const sell = (id: string, strike: number, plan: { stopPrice: number; takeProfitPrice: number; underlying?: object }) =>

@@ -53,7 +53,7 @@ export function SortSheet<K extends string>({ value, choices, onChange, name = '
         <div className="fixed inset-0 z-40 flex items-end justify-center" role="presentation">
           <button type="button" aria-label="Close" tabIndex={-1} onClick={() => setOpen(false)} className="absolute inset-0 border-0 bg-black/60 p-0" />
           <div role="dialog" aria-modal="true" aria-labelledby={titleId}
-            className="relative max-h-[80vh] w-full max-w-[560px] overflow-y-auto rounded-t-2xl border-t border-solid border-x-0 border-b-0 border-border bg-background px-4 pb-[max(12px,env(safe-area-inset-bottom))] pt-2">
+            className="relative max-h-[85vh] w-full max-w-[560px] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-solid border-x-0 border-b-0 border-border bg-background px-4 pb-[calc(28px+env(safe-area-inset-bottom))] pt-2">
             <div aria-hidden="true" className="mx-auto mb-2 h-1 w-10 rounded-full bg-[var(--line)]" />
             <div className="flex items-center justify-between">
               <h2 id={titleId} className="m-0 text-[17px] font-semibold">{name}</h2>

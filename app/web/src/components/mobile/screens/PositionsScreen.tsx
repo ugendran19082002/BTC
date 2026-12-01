@@ -30,7 +30,7 @@ import type { Trade } from '@/types/trade';
  */
 
 export type Show = 'all' | 'win' | 'loss' | 'waiting' | 'noprice' | 'alert';
-export type Sort = 'risk' | 'pnl-desc' | 'pnl-asc' | 'new' | 'old' | 'perp-sl' | 'perp-tgt' | 'opt-sl' | 'opt-tgt';
+export type Sort = 'risk' | 'pnl-desc' | 'pnl-asc' | 'new' | 'old' | 'perp-sl' | 'perp-tgt' | 'opt-sl' | 'opt-tgt' | 'delta-desc' | 'delta-asc';
 
 export const SORTS: { key: Sort; label: string; hint: string; group: string }[] = [
   { key: 'risk', label: 'Riskiest first', hint: 'Problems, then the least room to the stop', group: 'Risk & P&L' },
@@ -44,7 +44,16 @@ export const SORTS: { key: Sort; label: string; hint: string; group: string }[] 
   { key: 'perp-tgt', label: 'Nearest perp TGT', hint: 'BTC closest to the signal\'s target', group: 'Nearest exit' },
   { key: 'opt-sl', label: 'Nearest option SL', hint: 'The option closest to its stop', group: 'Nearest exit' },
   { key: 'opt-tgt', label: 'Nearest option TGT', hint: 'The option closest to its target', group: 'Nearest exit' },
+  // By the delta it was sold at (owner, 1 Dec 2026: "high delta, low delta, mobile friendly") -- the Δ tag's own figure.
+  { key: 'delta-desc', label: 'High delta first', hint: 'Sold nearest the money on top (Δ0.14 before Δ0.09)', group: 'Delta when sold' },
+  { key: 'delta-asc', label: 'Low delta first', hint: 'Sold furthest out on top (Δ0.09 before Δ0.14)', group: 'Delta when sold' },
 ];
+
+/** The delta a position was sold at -- its Δ tag; null where none was kept or read. */
+const deltaOf = (t: Trade): number | null => {
+  const d = t.plan?.signal?.delta;
+  return typeof d === 'number' && Number.isFinite(d) ? d : null;
+};
 
 /** What closing it now would leave, at the close price -- never the mark (no close prints it); null with no price. */
 const pnlOf = (t: Trade): number | null => {
@@ -118,6 +127,9 @@ export function sortItems<T extends Item>(items: readonly T[], sort: Sort): T[] 
     'perp-tgt': nearest((x) => x.perpTarget),
     'opt-sl': nearest((x) => x.optStop),
     'opt-tgt': nearest((x) => x.optTarget),
+    // A position with no delta to read goes last either way, as one with no price does.
+    'delta-desc': (a, b) => (deltaOf(b.t) ?? -Infinity) - (deltaOf(a.t) ?? -Infinity),
+    'delta-asc': (a, b) => (deltaOf(a.t) ?? Infinity) - (deltaOf(b.t) ?? Infinity),
   };
   return [...items].sort((a, b) => Number(a.waiting) - Number(b.waiting) || Number(b.problem) - Number(a.problem) || by[sort](a, b) || 0);
 }

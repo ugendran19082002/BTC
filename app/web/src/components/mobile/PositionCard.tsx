@@ -3,7 +3,7 @@ import { DeltaTag } from '@/components/trade/DeltaTag';
 import { AlertOctagon, ChevronDown, ChevronRight, Clock } from 'lucide-react';
 import type { Trade, TradeStatus } from '@/types/trade';
 import { Card } from '@/components/ui/card';
-import { contractLabel, countdown, duration, price, signedInr, size, usdToInr } from '@/lib/format';
+import { clock, contractLabel, countdown, duration, price, signedInr, size, usdToInr } from '@/lib/format';
 import { positionRisk } from '@/lib/position-risk';
 import { cn } from '@/lib/utils';
 import { Rupees, SidePill } from '@/components/mobile/parts';
@@ -111,7 +111,8 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
         {/* `!`: in the trade's own layer (a dialog) the desk's 36px phone rule outranks a plain class. */}
         <summary className="-mb-1 flex !min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-[12px] text-muted-foreground [&::-webkit-details-marker]:hidden">
           <span className="flex min-w-0 items-center gap-1 truncate">
-            {firstFill !== null && <><Clock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> held {duration(now - firstFill)}</>}
+            {/* With the time it was sold (owner, 1 Dec 2026: "held pakkathula in time"), IST as everywhere on the desk. */}
+            {firstFill !== null && <><Clock aria-hidden="true" className="h-3.5 w-3.5 shrink-0" /> held {duration(now - firstFill)} · in {clock(firstFill)}</>}
             {nearLiq && <b className="ml-1 text-[var(--down)]">· liquidation {r.liquidation!.multiple!.toFixed(1)}× now</b>}
           </span>
           <span className="flex shrink-0 items-center gap-0.5">Details <ChevronDown aria-hidden="true" className="h-4 w-4 transition-transform group-open:rotate-180 motion-reduce:transition-none" /></span>
