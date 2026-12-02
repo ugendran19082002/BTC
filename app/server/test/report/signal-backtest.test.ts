@@ -419,6 +419,9 @@ test('[critical] a board a minute at a time: the desk\'s own minutes first, its 
   const m1 = est[1]!;
   assert.deepEqual([m1.est, m1.mark, m1.bid, m1.ask, m1.delta, m1.spot, m1.oi], [true, 40.5, 39.5, 42.5, -0.09, 84_000, 500], 'the mark is Delta\'s; the spread, the delta and BTC are the last reading\'s');
   assert.equal(est[0]!.est, undefined, 'a reading of the desk\'s own is not an estimate');
+  // The σ rule's IV (2 Dec 2026): an estimated minute carries the last reading's, as it does the delta.
+  const withIv = minuteBoard({ five: [row(0, 40, { iv: 0.42 })], own: [], marks: [mark(1, 40.5)] }).board;
+  assert.deepEqual(withIv.map((r) => r.iv), [0.42, 0.42]);
   assert.deepEqual([est[4]!.bid, est[4]!.ask], [37.2 - 1, 37.2 + 2], 'minute 6 from the reading at minute 5, not the one at 10 that came after');
 
   // the desk's own minute wins over the five-minute reading of the same minute, and over Delta's mark
