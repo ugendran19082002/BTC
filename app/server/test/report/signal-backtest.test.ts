@@ -422,6 +422,10 @@ test('[critical] a board a minute at a time: the desk\'s own minutes first, its 
   // The σ rule's IV (2 Dec 2026): an estimated minute carries the last reading's, as it does the delta.
   const withIv = minuteBoard({ five: [row(0, 40, { iv: 0.42 })], own: [], marks: [mark(1, 40.5)] }).board;
   assert.deepEqual(withIv.map((r) => r.iv), [0.42, 0.42]);
+  // ... and the board made ready to play keeps it: without it every σ pick found no strike (2 Dec 2026, caught on a replay).
+  const { prepareBoard, readingAt } = await import('../../src/report/signal-backtest.js');
+  assert.deepEqual(readingAt(prepareBoard(withIv), from + MIN).map((r) => r.iv), [0.42]);
+  assert.deepEqual(readingAt(prepareBoard([row(0, 40)]), from).map((r) => r.iv), [null], 'no IV read is none, never 0');
   assert.deepEqual([est[4]!.bid, est[4]!.ask], [37.2 - 1, 37.2 + 2], 'minute 6 from the reading at minute 5, not the one at 10 that came after');
 
   // the desk's own minute wins over the five-minute reading of the same minute, and over Delta's mark

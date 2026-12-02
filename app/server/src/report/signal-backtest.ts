@@ -784,7 +784,7 @@ export function signalOrder(a: BtSignal, b: BtSignal): number {
 }
 
 /** One contract's readings as columns, oldest first; a figure the board did not have is NaN. */
-type Series = { cp: 'C' | 'P'; strike: number; n: number; at: Float64Array; spot: Float64Array; bid: Float64Array; ask: Float64Array; mark: Float64Array; delta: Float64Array; oi: Float64Array };
+type Series = { cp: 'C' | 'P'; strike: number; n: number; at: Float64Array; spot: Float64Array; bid: Float64Array; ask: Float64Array; mark: Float64Array; delta: Float64Array; oi: Float64Array; iv: Float64Array };
 /**
  * A day's board made ready to be played: every reading time, and each contract's readings as columns of numbers.
  * A day a minute at a time is a hundred thousand readings and is read by thousands of trades; as rows of objects
@@ -812,10 +812,10 @@ export function prepareBoard(board: readonly BoardRow[]): PreparedBoard {
     // Oldest first, as every board is given; put right where one is not.
     for (let i = 1; i < xs.length; i++) if (xs[i]!.at < xs[i - 1]!.at) { xs.sort((a, b) => a.at - b.at); break; }
     const n = xs.length;
-    const s: Series = { cp: xs[0]!.cp, strike: xs[0]!.strike, n, at: new Float64Array(n), spot: new Float64Array(n), bid: new Float64Array(n), ask: new Float64Array(n), mark: new Float64Array(n), delta: new Float64Array(n), oi: new Float64Array(n) };
+    const s: Series = { cp: xs[0]!.cp, strike: xs[0]!.strike, n, at: new Float64Array(n), spot: new Float64Array(n), bid: new Float64Array(n), ask: new Float64Array(n), mark: new Float64Array(n), delta: new Float64Array(n), oi: new Float64Array(n), iv: new Float64Array(n) };
     for (let i = 0; i < n; i++) {
       const r = xs[i]!;
-      s.at[i] = r.at; s.spot[i] = orNone(r.spot); s.bid[i] = orNone(r.bid); s.ask[i] = orNone(r.ask); s.mark[i] = orNone(r.mark); s.delta[i] = orNone(r.delta); s.oi[i] = orNone(r.oi);
+      s.at[i] = r.at; s.spot[i] = orNone(r.spot); s.bid[i] = orNone(r.bid); s.ask[i] = orNone(r.ask); s.mark[i] = orNone(r.mark); s.delta[i] = orNone(r.delta); s.oi[i] = orNone(r.oi); s.iv[i] = orNone(r.iv ?? null);
     }
     series.set(k, s);
   }
@@ -830,12 +830,12 @@ function after(xs: Float64Array, t: number, n = xs.length): number {
 }
 
 /** One reading of the board as rows again -- every contract that has that time -- for a strike rule to pick from. */
-function readingAt(b: PreparedBoard, t: number): BoardRow[] {
+export function readingAt(b: PreparedBoard, t: number): BoardRow[] {
   const out: BoardRow[] = [];
   for (const s of b.all) {
     const i = after(s.at, t, s.n) - 1;
     if (i < 0 || s.at[i] !== t) continue;
-    out.push({ at: t, cp: s.cp, strike: s.strike, spot: orNull(s.spot[i]!), bid: orNull(s.bid[i]!), ask: orNull(s.ask[i]!), mark: orNull(s.mark[i]!), delta: orNull(s.delta[i]!), oi: orNull(s.oi[i]!) });
+    out.push({ at: t, cp: s.cp, strike: s.strike, spot: orNull(s.spot[i]!), bid: orNull(s.bid[i]!), ask: orNull(s.ask[i]!), mark: orNull(s.mark[i]!), delta: orNull(s.delta[i]!), oi: orNull(s.oi[i]!), iv: orNull(s.iv[i]!) });
   }
   return out;
 }
