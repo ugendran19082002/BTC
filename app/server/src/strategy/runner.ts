@@ -19,11 +19,15 @@ import { lastPerp } from '../market/flow.js';
 import { perpAtMinutes } from '../market/perp-minute.js';
 import { atmIvAt } from '../market/atm-iv.js';
 import { missedEntryAlert, runAlertFor, signalRefusedAlert, type Alert, type AlertContext } from '../notify/messages.js';
-import { StrategyExitStepper, TARGET_STEP_QUOTA_PCT } from './exit-steps.js';
+import { StrategyExitStepper, TARGET_STEP_QUOTA_PCT, STOP_STEP_QUOTA_PCT } from './exit-steps.js';
+import { quotaSafeFromEnv } from '../trading/engine.js';
 import { DEFAULT_LEVERAGE, stopHeldWords, stopRoomInside } from '../trading/order-plan.js';
 import { closePriceOf, liquidationRoom } from '../trading/margin.js';
 import { cachedQuote } from '../market/delta.js';
 import { volLevelNow, type VolBy, type VolLevel } from '../report/signal-backtest.js';
+
+/** `DESK_QUOTA_SAFE` (2 Dec 2026): read at start, as the engine reads it; a restart applies a change. */
+const QUOTA_SAFE = quotaSafeFromEnv(process.env.DESK_QUOTA_SAFE);
 
 /** A level in the words the desk's history says it in. */
 const LEVEL_WORDS: Record<VolLevel, string> = { low: 'low', medium: 'normal', high: 'high' };
@@ -229,6 +233,8 @@ export class StrategyRunner {
       note: (tradeId, note) => tradingService().noteExitStep(tradeId, note),
       // The stop first, the target second (21 Oct 2026): a target's step waits while Delta's quota is kept for stops.
       stopsFirst: (s) => (tradingServiceFor(s.accountId ?? null)?.quotaUsedPct() ?? 0) >= TARGET_STEP_QUOTA_PCT,
+      // A stop's step that widens it waits too while the quota is past the stops' line (2 Dec 2026), with DESK_QUOTA_SAFE=on.
+      holdWideningStops: (s) => QUOTA_SAFE && (tradingServiceFor(s.accountId ?? null)?.quotaUsedPct() ?? 0) >= STOP_STEP_QUOTA_PCT,
       // A session square-off on the account: its steps stand aside until it is done (22 Nov 2026).
       paused: (s) => tradingServiceFor(s.accountId ?? null)?.isSquaringOff() ?? false,
       // Not told on Telegram (owner, 14 Oct 2026: "dynamic tgt telegram alert vena, romba varuthu"): a step moves

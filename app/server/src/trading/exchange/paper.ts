@@ -33,6 +33,8 @@ export type PaperConfig = {
   nextFault?: PaperFault;
   /** This many cancels refused by Delta's rate limit before they go through again (25 Nov 2026): the order stays on. */
   rateLimitCancels?: number;
+  /** This many edits refused by Delta's rate limit (2 Dec 2026, the 12:30 step): the order stays where it rests. */
+  rateLimitEdits?: number;
   /** With `nextFault`: only the next order of this role takes it (a stop, a target), the others go through. */
   nextFaultOn?: PlaceOrderRequest['role'];
   /**
@@ -335,6 +337,7 @@ export class PaperExchange implements ExchangePort {
   ): Promise<ExchangeOrder> {
     this.guard();
     if (this.cfg.cancelOnly) throw new VenueRestricted('Delta refused the request (market_disrupted_cancel_only_mode).');
+    if ((this.cfg.rateLimitEdits ?? 0) > 0) { this.cfg.rateLimitEdits!--; throw new ExchangeUnavailable(PAPER_RATE_LIMITED); }
     const o = this.orders.get(order.orderId);
     if (!o) throw new OrderRejected('no such order');
     // The same answer the real venue gives for an order that has already gone.

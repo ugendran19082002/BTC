@@ -404,6 +404,13 @@ export type EngineDeps = {
    * further out, as before. Production reads `DESK_STOP_AT` (trading/service.ts).
    */
   stopAt?: StopAt;
+  /**
+   * Delta's rate limit met with the exits left as they rest (2 Dec 2026, `DESK_QUOTA_SAFE`): an edit the limit refused
+   * leaves the order where it is -- no cancel-and-replace into the same refusal -- the position is not called unprotected
+   * while its stop rests, and the change is tried again when Delta's named wait is over, not after a doubling back-off.
+   * Absent or false: as before. Production reads `DESK_QUOTA_SAFE` (trading/service.ts).
+   */
+  quotaSafe?: boolean;
   store: TradeStore;
   now: () => number;
   limits?: RiskLimits;
@@ -691,6 +698,8 @@ export const backstopTriggerFor = (entry: number | null | undefined): 'mark' | '
 export type StopAt = 'exchange' | 'desk';
 /** `DESK_STOP_AT`: `desk` keeps the stop on the desk's offer watch; anything else, or nothing, puts it at Delta. */
 export const stopAtFromEnv = (v: string | undefined): StopAt => (v?.trim().toLowerCase() === 'desk' ? 'desk' : 'exchange');
+/** `DESK_QUOTA_SAFE`: `on` (or 1, true, yes) turns on `EngineDeps.quotaSafe` and the exit steps' quota hold; anything else, off. */
+export const quotaSafeFromEnv = (v: string | undefined): boolean => /^(on|1|true|yes)$/i.test(v?.trim() ?? '');
 /**
  * The stop at Delta (29 Nov 2026). At 13:52 the P-59000's offer went from 68 to 339 inside forty seconds, past stops at
  * 90-164 on four accounts; the desk saw 339 first, took Delta's backstop off so as not to buy twice, and bought back at
@@ -841,6 +850,8 @@ function closeOutOf(rec: TradeRecord): number | null {
   return room === null ? null : entry + room;
 }
 const PROTECT_RETRY_MAX_MS = 60_000;
+/** After Delta's named rate-limit wait, this much more before protection is tried again (`quotaSafe`): its clock and ours differ a little. */
+export const RATE_RETRY_MARGIN_MS = 250;
 
 const ROLE_CODE: Record<OrderRole | 'exit', string> = {
   entry: 'E', take_profit: 'T', stop_loss: 'S', exit: 'X',
@@ -904,6 +915,7 @@ export class TradeEngine {
   private readonly markSince = new Map<string, number>();
   /** Where this engine's stops are judged (`EngineDeps.stopAt`). */
   private get stopAtMode(): StopAt { return this.d.stopAt ?? 'desk'; }
+  private get quotaSafe(): boolean { return this.d.quotaSafe === true; }
   /** Trades whose close has been given up on at the market, so that is said once. */
   private readonly gaveUpClosing = new Set<string>();
   /** When a shared contract's position first stopped adding up, per trade, and whether it has been said. */
@@ -2030,6 +2042,8 @@ export class TradeEngine {
     const restsOld = new Map<'take_profit' | 'stop_loss', number | null>();
     // A recorded exit found filled while this ran: taken in, and the book is left for the next poll (`settle`).
     let filledMeanwhile = false;
+    // Delta's rate limit met here, with `quotaSafe`: the longest wait it named, so the retry comes when the wait is over.
+    let rateWaitMs = 0;
     const settle = async (
       role: 'take_profit' | 'stop_loss',
       wanted: number | null,
@@ -2150,6 +2164,18 @@ export class TradeEngine {
             restsOld.set(role, priceOf(only));
             return only.clientOrderId ?? clientId(rec.state.tradeId, role, attempt);
           }
+          /*
+           * Delta's rate limit (2 Dec 2026, 12:35 IST, `quotaSafe`): the order rests where it is, as above. The long way
+           * below sends a cancel into the same refusal -- refused too, "could not cancel the stop loss already on the
+           * book" -- and a position whose stop never moved was called unprotected. Tried again when the wait is over.
+           */
+          if (this.quotaSafe && isRateLimited(e)) {
+            failure ??= (e as Error).message;
+            failedLegs.add(role);
+            restsOld.set(role, priceOf(only));
+            rateWaitMs = Math.max(rateWaitMs, rateLimitedWaitMs(e));
+            return only.clientOrderId ?? clientId(rec.state.tradeId, role, attempt);
+          }
           // Some venues refuse an edit that a cancel-and-replace would allow.
           // Fall through and do it the long way, verifying as we go. (Nothing is noted for a refused edit -- and
           // nothing forgotten: this cleared `failure` once, the other leg's with it, so its retry was never set.)
@@ -2183,6 +2209,7 @@ export class TradeEngine {
       } catch (e) {
         failure ??= (e as Error).message;
         failedLegs.add(role);
+        if (this.quotaSafe && isRateLimited(e)) rateWaitMs = Math.max(rateWaitMs, rateLimitedWaitMs(e));
         return null;
       }
     };
@@ -2279,11 +2306,19 @@ export class TradeEngine {
     const tries = rec.events.filter((x) => x.t === 'protection_failed').length;
     this.protectAfter.set(
       rec.state.tradeId,
-      this.now() + Math.min(PROTECT_RETRY_MAX_MS, PROTECT_RETRY_MS * 2 ** tries),
+      // Delta named its wait (`quotaSafe`): tried again just after it, not after a back-off that doubles to a minute --
+      // 12:35 on 2 Dec 2026 waited 22-34 s for a limit that cleared in 5.
+      this.now() + (rateWaitMs > 0 ? rateWaitMs + RATE_RETRY_MARGIN_MS : Math.min(PROTECT_RETRY_MAX_MS, PROTECT_RETRY_MS * 2 ** tries)),
     );
     // The target alone, with a stop on the book: said as the target's trouble, not the position's.
     const only = failedLegs.size === 1 ? [...failedLegs][0]! : null;
-    return await this.commit(rec, { t: 'protection_failed', reason: failure, at: this.now(), ...(only === 'take_profit' && sl !== null ? { leg: 'take_profit' as const } : {}) });
+    // The stop left resting at its old level (`quotaSafe`): covered, not unprotected (`stopRests`).
+    const stopRests = this.quotaSafe && sl !== null && (!failedLegs.has('stop_loss') || restsOld.has('stop_loss'));
+    return await this.commit(rec, {
+      t: 'protection_failed', reason: failure, at: this.now(),
+      ...(only === 'take_profit' && sl !== null ? { leg: 'take_profit' as const } : {}),
+      ...(stopRests ? { stopRests: true } : {}),
+    });
   }
 
   /**

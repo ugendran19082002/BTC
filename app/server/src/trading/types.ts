@@ -383,6 +383,13 @@ export type TradeEvent =
        * none, it is unprotected and the stop goes back on. Either way no close is working any more.
        */
       close?: boolean;
+      /**
+       * The stop's change did not go on, but the stop already at Delta was left resting where it was (2 Dec 2026, 12:35
+       * IST: the 12:30 step's edits met Delta's rate limit, the desk fell back to cancel-and-replace, the cancels were
+       * refused too, and three positions whose stops never moved were called "POSITION UNPROTECTED"). Written only with
+       * `DESK_QUOTA_SAFE` on: the position is covered, and the change is tried again once Delta's wait is over.
+       */
+      stopRests?: boolean;
     }
   | {
       t: 'exit_submitted';

@@ -51,6 +51,13 @@ export type ExitStepperDeps = {
    */
   stopsFirst?: (s: Strategy) => boolean;
   /**
+   * A stop's step that widens it waits too (2 Dec 2026, 12:30 IST, `DESK_QUOTA_SAFE`): the step moved every open trade's
+   * stop 250% -> 500% and its target at once, ~390 trades on one login, and the quota went to 117%. The stop already
+   * resting is the tighter one -- the safe side -- so it stays until the quota is back under its line; a step that
+   * tightens a stop goes on regardless. Asked per strategy, as `stopsFirst`. Absent: never.
+   */
+  holdWideningStops?: (s: Strategy) => boolean;
+  /**
    * A session square-off running on the strategy's account (22 Nov 2026): no step at all meanwhile -- every trade is
    * being bought back, and a target moved on one about to close only spends the quota the closes need. What is owed is
    * not marked, so a trade still open after it moves at the next tick. Absent: never.
@@ -65,6 +72,8 @@ export type ExitStepperDeps = {
  * The SL first, the TGT second, the rest after (`QUOTA_LADDER`).
  */
 export const TARGET_STEP_QUOTA_PCT = QUOTA_LADDER.target;
+/** Above this share a stop's step that widens it waits too (`holdWideningStops`, 2 Dec 2026): the stops' own line. */
+export const STOP_STEP_QUOTA_PCT = QUOTA_LADDER.stop;
 
 /**
  * Trades moved at once (30 Oct 2026): one at a time, a step over ~90 trades waited on ~90 Delta edits in turn -- 7 to 8
@@ -120,14 +129,19 @@ export class StrategyExitStepper {
       // The quota kept for stops: a target's step waits, and a stop's goes on alone -- the stage written says so, so
       // the target's is still owed and moves at a later tick. Asked as each move starts: the moves before it spent quota.
       const holdTarget = String(t.stage) !== prevTarget && (this.d.stopsFirst?.(s) ?? false);
-      const stopMoves = String(st.stage) !== prevStop;
-      if (holdTarget && !stopMoves) return;
-      const stage = holdTarget ? `${prevTarget}:${st.stage}` : key;
+      // A stop's step that widens it, while the quota is kept (`holdWideningStops`): the tighter stop rests meanwhile.
+      const stopChanges = String(st.stage) !== prevStop;
+      const holdStop = stopChanges && widens(stop, prevStop, st.value) && (this.d.holdWideningStops?.(s) ?? false);
+      const stopMoves = stopChanges && !holdStop;
+      const targetMoves = String(t.stage) !== prevTarget && !holdTarget;
+      if (!targetMoves && !stopMoves) return;
+      const stage = `${holdTarget ? prevTarget : t.stage}:${holdStop ? prevStop : st.stage}`;
       // What is said of the move: a held target did not move.
       const tNow = holdTarget ? { ...t, stage: Number(prevTarget) } : t;
+      const stNow = holdStop ? { ...st, stage: Number(prevStop) } : st;
       // Only the leg whose stage changed: the other may have been moved by hand.
       const ask: ExitAsk = {
-        ...(String(t.stage) !== prevTarget && !holdTarget ? exitAsk(target, t.value, 'target') : {}),
+        ...(targetMoves ? exitAsk(target, t.value, 'target') : {}),
         ...(stopMoves ? exitAsk(stop, st.value, 'stop') : {}),
       };
       // What the exits rest at before the move: read now, as the record may be the one the move changes.
@@ -136,8 +150,8 @@ export class StrategyExitStepper {
       await this.d.move(id, ask, stage);
       this.applied.set(id, stage);
       moved[i] = id;
-      this.d.tell?.(stepWords(s, trade.plan.symbol, target, tNow, prevTarget, stop, st, prevStop), id);
-      notes.push({ id, make: (after) => movedNote(s, target, tNow, prevTarget, stop, st, prevStop, was, after) });
+      this.d.tell?.(stepWords(s, trade.plan.symbol, target, tNow, prevTarget, stop, stNow, prevStop), id);
+      notes.push({ id, make: (after) => movedNote(s, target, tNow, prevTarget, stop, stNow, prevStop, was, after) });
     };
 
     // A few at a time. A trade whose move fails is left for the next tick and the others go on; Delta not answering,
@@ -168,6 +182,19 @@ export class StrategyExitStepper {
     if (failed.length) throw failed[0];
     return moved.filter((id): id is string => id !== null);
   }
+}
+
+/**
+ * Whether a stop's step widens it: its new value past the one of the stage it was at (`holdWideningStops`). A stage
+ * that cannot be read is not called widening -- the step goes on, as before.
+ */
+export function widens(stop: ExitRule, prevStage: string | undefined, next: number): boolean {
+  const n = Number(prevStage);
+  if (!Number.isInteger(n) || n < 0 || n > stop.steps.length) return false;
+  const was = n === 0 ? stop.value : stop.steps[n - 1]!.value;
+  // Zero turns a stop off: wider than any level.
+  if (next === 0) return was > 0;
+  return Number.isFinite(was) && Number.isFinite(next) && was > 0 && next > was;
 }
 
 const venueTrouble = (e: unknown) => e instanceof ExchangeUnavailable || e instanceof VenueRestricted;

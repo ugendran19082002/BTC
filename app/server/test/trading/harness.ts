@@ -98,6 +98,8 @@ export function rig(opts: {
   boardQuote?: EngineDeps['boardQuote'];
   /** Where the stops are judged (`EngineDeps.stopAt`); the desk, as before, when not given. */
   stopAt?: EngineDeps['stopAt'];
+  /** Delta's rate limit met with the exits left resting (`EngineDeps.quotaSafe`); off, as before, when not given. */
+  quotaSafe?: boolean;
 } = {}): Rig {
   const ex = new PaperExchange({ balanceUsd: opts.balanceUsd ?? 100_000 });
   for (const p of opts.products ?? [ceProduct()]) ex.addProduct(p);
@@ -135,6 +137,7 @@ export function rig(opts: {
     lookupBudgetMs: opts.lookupBudgetMs,
     boardQuote: opts.boardQuote,
     stopAt: opts.stopAt,
+    quotaSafe: opts.quotaSafe,
     // A confirming read waits for real in the desk; not in a test.
     wait: async () => {},
     onSwallowed: (what, _order, error) => swallowed.push({ what, message: error.message }),

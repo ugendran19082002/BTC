@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { config } from '../config.js';
 import { rateLimitWaitMsOf, type Creds } from '../delta/signed.js';
 import { brokerAccounts, initBrokerAccounts } from '../delta/accounts.js';
-import { TradeEngine, stopAtFromEnv, type AddRequest, type TradeRecord } from './engine.js';
+import { TradeEngine, stopAtFromEnv, quotaSafeFromEnv, type AddRequest, type TradeRecord } from './engine.js';
 import { PgTradeStore } from './store.js';
 import { accountKey, accountSetting, settings as deskSettings, type Settings } from '../db/settings.js';
 import { DeltaExchange } from './exchange/delta.js';
@@ -224,6 +224,8 @@ export class TradingService {
     this.engine = new TradeEngine({
       // The stop at Delta, the desk its fallback (29 Nov 2026); DESK_STOP_AT=desk puts the stop back on the desk's offer watch.
       stopAt: stopAtFromEnv(process.env.DESK_STOP_AT),
+      // Delta's rate limit met with the exits left resting and retried at its named wait (2 Dec 2026); off unless DESK_QUOTA_SAFE=on.
+      quotaSafe: quotaSafeFromEnv(process.env.DESK_QUOTA_SAFE),
       // Resolved on every call rather than captured, so flipping the switch
       // moves the whole engine at once instead of leaving half of it behind.
       exchange: new Proxy({} as ExchangePort, {

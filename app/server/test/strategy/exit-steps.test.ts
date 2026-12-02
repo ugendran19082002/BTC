@@ -5,7 +5,7 @@ import {
   DEFAULT_CONFIG, exitAsk, exitRules, exitValueAt, minutesOf, validateConfig,
   type ExitRule, type Strategy, type StrategyConfig,
 } from '../../src/strategy/types.js';
-import { EXIT_STEP_CONCURRENCY, StrategyExitStepper, exitWords, type ExitStepperDeps } from '../../src/strategy/exit-steps.js';
+import { EXIT_STEP_CONCURRENCY, StrategyExitStepper, exitWords, widens, type ExitStepperDeps } from '../../src/strategy/exit-steps.js';
 import {
   exitPriceProblem, orderPlan, protectionFor, stopFor, stopPriceByPoints, targetFor, targetPriceByPoints, targetPriceFor, type ExitAsk,
 } from '../../src/trading/order-plan.js';
@@ -312,6 +312,51 @@ describe('StrategyExitStepper', () => {
     assert.deepEqual(await s.consider(both), ['T0']);
     assert.deepEqual(d.moves[1]!.ask, { takeProfitPct: 0.85, takeProfitPoints: 0 }, 'then the target, alone');
     assert.deepEqual(recorded, ['0:1', '1:1']);
+  });
+
+  test('[critical] a stop\'s step that widens it waits while the quota is kept (2 Dec 2026, DESK_QUOTA_SAFE): the tighter stop rests, and it moves once the quota is back', async () => {
+    const d = fakeDesk([{}, {}]);
+    const recorded: string[] = [];
+    let busy = true;
+    const s = new StrategyExitStepper({ ...d.deps, stopsFirst: () => busy, holdWideningStops: () => busy, move: async (id, ask, stage) => { recorded.push(stage); await d.deps.move(id, ask, stage); } });
+    // 12:30 as on 2 Dec: the target one step on and the stop 250% -> 500% at once.
+    const both = morning({ stopMode: 'pct', stopLossPct: 2.5, stopSteps: [{ at: '07:30', value: 5 }] });
+    d.clock.t = ist('07:30');
+    assert.deepEqual(await s.consider(both), [], 'quota kept: neither the target nor the widening stop moves');
+    assert.equal(d.moves.length, 0, 'nothing sent to Delta');
+    busy = false;
+    d.clock.t += 20_000;
+    assert.deepEqual(await s.consider(both), ['T0', 'T1'], 'the quota back: what was owed moves');
+    assert.deepEqual(d.moves[0]!.ask, { takeProfitPct: 0.85, takeProfitPoints: 0, stopLossPct: 5, stopLossPoints: 0 }, 'both legs, in one move');
+    assert.deepEqual(recorded, ['1:1', '1:1']);
+  });
+
+  test('[critical] a stop\'s step that tightens it goes on even while the quota is kept -- a tighter stop is never held back', async () => {
+    const d = fakeDesk();
+    const s = new StrategyExitStepper({ ...d.deps, stopsFirst: () => true, holdWideningStops: () => true });
+    const tighter = morning({ targetSteps: [], stopMode: 'pct', stopLossPct: 5, stopSteps: [{ at: '07:30', value: 2.5 }] });
+    d.clock.t = ist('07:30');
+    assert.deepEqual(await s.consider(tighter), ['T0']);
+    assert.deepEqual(d.moves[0]!.ask, { stopLossPct: 2.5, stopLossPoints: 0 }, 'the stop alone, tightened');
+  });
+
+  test('[critical] with the quota hold absent (DESK_QUOTA_SAFE off) a widening stop\'s step goes on as before', async () => {
+    const d = fakeDesk();
+    const s = new StrategyExitStepper({ ...d.deps, stopsFirst: () => true });
+    const wider = morning({ targetSteps: [], stopMode: 'pct', stopLossPct: 2.5, stopSteps: [{ at: '07:30', value: 5 }] });
+    d.clock.t = ist('07:30');
+    assert.deepEqual(await s.consider(wider), ['T0']);
+    assert.deepEqual(d.moves[0]!.ask, { stopLossPct: 5, stopLossPoints: 0 });
+  });
+
+  test('which stop steps widen: a higher level, or the stop turned off; a lower one or an unreadable stage does not', () => {
+    const rule: ExitRule = { mode: 'pct', value: 2.5, steps: [{ at: '12:30', value: 5 }, { at: '15:00', value: 3 }] };
+    assert.equal(widens(rule, '0', 5), true, '250% -> 500%');
+    assert.equal(widens(rule, '1', 3), false, '500% -> 300% tightens');
+    assert.equal(widens(rule, '1', 0), true, 'turned off is the widest');
+    assert.equal(widens(rule, '0', 2.5), false, 'unchanged');
+    assert.equal(widens(rule, 'x', 9), false, 'a stage not read: not held');
+    assert.equal(widens(rule, '7', 9), false, 'a stage past the ladder: not held');
   });
 
   test('a stop ladder in points moves the stop, not the target', async () => {
