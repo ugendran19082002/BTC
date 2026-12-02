@@ -1634,6 +1634,47 @@ test('[critical] a no-entry window: saved with the strategy, a signal inside it 
   }
 });
 
+// ------------------------------------------------------------ the sides a strategy sells (2 Dec 2026)
+
+test('[critical] sides: PE off -- a BUY (a PE sale) is written down as skipped with its reason; both on is stored as before; both off is refused', async () => {
+  await freshDesk();
+  const peOff = { ...config, signal: { ...config.signal, maxOpen: 10, sides: { ce: true, pe: false } } };
+  const both = await api('POST', '/api/strategies', { name: 'Sig sides', config: { ...peOff, signal: { ...peOff.signal, sides: { ce: false, pe: false } } } });
+  assert.equal(both.status, 422);
+  assert.ok(both.body.problems.includes('Switch on at least one side to sell: CE or PE.'), both.body.problems.join(' '));
+  assert.equal((await api('POST', '/api/strategies', { name: 'Sig sides', config: peOff })).status, 200);
+  const row = await one<{ config: Record<string, any> }>("SELECT config FROM strategies WHERE id = 'sig-sides'");
+  assert.deepEqual(row!.config.signal.sides, { ce: true, pe: false }, 'kept in the database as sent');
+
+  for (const sym of [`P-BTC-${PUT}-${EXPIRY}`, `C-BTC-${CALL}-${EXPIRY}`]) {
+    paper().setQuote({ symbol: sym, bid: 18, ask: 18.5, bidSize: 5_000, askSize: 5_000, mark: 18.2, ts: Date.now() });
+  }
+  await api('POST', '/api/strategies/sig-sides/enabled', { enabled: true });
+  await tradingService().settings.set('scheduler_enabled', '1');
+  const last = async () => (await runsOf('sig-sides')).at(-1)!;
+  try {
+    clock = TEN;
+    await runner.onSignal(signal());                                  // BUY: sells the PE -- switched off
+    const skipped = await last();
+    assert.equal(skipped.status, 'skipped', skipped.detail);
+    assert.equal(skipped.detail, '#1 Breakout BUY | the PE side is switched off for this strategy — it sells CE only');
+    assert.equal(skipped.trade_id, null);
+
+    await runner.onSignal(signal({ dir: 'short', plan: { entryLo: 85_000, entryHi: 85_050, stop: 85_400, tp1: 84_500, tp2: 84_100, tp3: null, tpWhy: [], rr: 1.25 } }));
+    assert.equal((await last()).status, 'would-place', (await last()).detail);  // SELL: sells the CE -- on
+
+    // Both on again: the PE is taken.
+    assert.equal((await api('POST', '/api/strategies', { id: 'sig-sides', name: 'Sig sides', config: { ...peOff, signal: { ...peOff.signal, sides: undefined } } })).status, 200);
+    const plain = await one<{ config: Record<string, any> }>("SELECT config FROM strategies WHERE id = 'sig-sides'");
+    assert.equal('sides' in plain!.config.signal, false, 'both on is stored as nothing, as a strategy that never used it');
+    await runner.onSignal(signal());
+    assert.equal((await last()).status, 'would-place', (await last()).detail);
+  } finally {
+    clock = TEN;
+    await api('POST', '/api/strategies/sig-sides/enabled', { enabled: false });
+  }
+});
+
 // ------------------------------------------------------------ the phone's light read (10 Oct 2026)
 
 test('[critical] ?lite=1: the strategies, runs and figures as always, without the signal journal and the trade history', async () => {

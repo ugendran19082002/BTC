@@ -86,7 +86,9 @@ export function exitsShort(s: Strategy): string {
     : c.stopMode === 'points' ? `SL ${c.stopLossPoints} pts` : `SL at ${c.stopLossAt}`;
   const slSteps = (c.stopSteps ?? []).length ? ` (${c.stopSteps!.length} time step${c.stopSteps!.length === 1 ? '' : 's'})` : '';
   // The perp's levels it skips: said, since its option's own then close it (18 Oct 2026).
-  const skip = [c.signal?.skipPerpSl ? 'perp SL skipped' : null, c.signal?.skipPerpTgt ? 'perp TGT skipped' : null].filter(Boolean).join(' · ');
+  // A side switched off (2 Dec 2026): said, since half its signals are not taken.
+  const side = c.signal?.sides?.ce === false ? 'PE only' : c.signal?.sides?.pe === false ? 'CE only' : null;
+  const skip = [side, c.signal?.skipPerpSl ? 'perp SL skipped' : null, c.signal?.skipPerpTgt ? 'perp TGT skipped' : null].filter(Boolean).join(' · ');
   return `${tgt}${tgtSteps} · ${sl}${slSteps}${skip ? ` · ${skip}` : ''}`;
 }
 

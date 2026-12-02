@@ -23,7 +23,7 @@ export type FormField =
   | 'name' | 'entryTime' | 'exitTime' | 'weekdays' | 'graceMin' | 'noEntry'
   | 'legs' | 'strikeRule' | 'strikeStep' | 'premium' | 'premiumFallback' | 'premiumMinOtm' | 'delta' | 'distance' | 'strikeBlocks' | 'minPremium' | 'lots'
   | 'entryLimit' | 'crossAfterSec' | 'maxCrossSpreadPct' | 'takeProfitPct' | 'stopLossPct'
-  | 'signalMode' | 'signalTf' | 'signalSlPts' | 'signalScore' | 'signalMethods' | 'signalTarget' | 'maxOpen' | 'autoMethods' | 'deltaByVol' | 'slByVol' | 'skipPerp';
+  | 'signalMode' | 'signalTf' | 'signalSlPts' | 'signalScore' | 'signalMethods' | 'signalTarget' | 'maxOpen' | 'autoMethods' | 'deltaByVol' | 'slByVol' | 'skipPerp' | 'sides';
 
 export type Problem = { field: FormField; tab: FormTab; message: string };
 
@@ -31,7 +31,7 @@ const TAB: Record<FormField, FormTab> = {
   name: 'when', entryTime: 'when', exitTime: 'when', weekdays: 'when', graceMin: 'when', noEntry: 'when',
   legs: 'sell', strikeRule: 'sell', strikeStep: 'sell', premium: 'sell', premiumFallback: 'sell', premiumMinOtm: 'sell', delta: 'sell', distance: 'sell', strikeBlocks: 'sell', minPremium: 'sell', lots: 'sell',
   entryLimit: 'trade', crossAfterSec: 'trade', maxCrossSpreadPct: 'trade', takeProfitPct: 'trade', stopLossPct: 'trade',
-  signalMode: 'signal', signalTf: 'signal', signalSlPts: 'signal', signalScore: 'signal', signalMethods: 'signal', signalTarget: 'trade', maxOpen: 'trade', autoMethods: 'signal', deltaByVol: 'sell', slByVol: 'trade', skipPerp: 'trade',
+  signalMode: 'signal', signalTf: 'signal', signalSlPts: 'signal', signalScore: 'signal', signalMethods: 'signal', signalTarget: 'trade', maxOpen: 'trade', autoMethods: 'signal', deltaByVol: 'sell', slByVol: 'trade', skipPerp: 'trade', sides: 'trade',
 };
 
 export function strategyProblems(c: StrategyConfig, name: string): Problem[] {
@@ -162,6 +162,8 @@ export function strategyProblems(c: StrategyConfig, name: string): Problem[] {
         const stopOn = (c.stopMode ?? 'pct') === 'pct' ? c.stopLossPct > 0 : c.stopMode === 'points' ? (c.stopLossPoints ?? 0) > 0 : (c.stopLossAt ?? 0) > 0;
         if (!stopOn && !(c.stopSteps ?? []).some((x) => x.value > 0) && !r.slByVol?.on) say('skipPerp', SKIP_SL_NEEDS_STOP);
       }
+      // Its sides -- the server's words: at least one on.
+      if (r.sides?.ce === false && r.sides?.pe === false) say('sides', 'Switch on at least one side to sell: CE or PE.');
       if (!Number.isInteger(r.maxOpen) || r.maxOpen < 1 || r.maxOpen > MAX_SIGNAL_OPEN) {
         say('maxOpen', `At most 1 to ${MAX_SIGNAL_OPEN} of its trades open at once.`);
       }

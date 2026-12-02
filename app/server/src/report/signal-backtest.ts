@@ -14,7 +14,7 @@ import { selectLegs, type Candidate } from '../strategy/select.js';
 import { pickMethods } from '../strategy/pick-methods.js';
 import { exitMomentFor, istMinutes, istWeekday } from '../strategy/schedule.js';
 import {
-  DEFAULT_CONFIG, SIGNAL_TFS, actionOf, exitRules, exitValueAt, sideCaps, strikeMostOf, maxSlPtsFor, maxTgtPtsFor, minSlPtsFor, minTgtPtsFor, minutesForward, minutesOf, noEntryWindowAt, ruleTfs, strikePickAt,
+  DEFAULT_CONFIG, SIGNAL_TFS, actionOf, legOfSignal, sideOn, exitRules, exitValueAt, sideCaps, strikeMostOf, maxSlPtsFor, maxTgtPtsFor, minSlPtsFor, minTgtPtsFor, minutesForward, minutesOf, noEntryWindowAt, ruleTfs, strikePickAt,
   type SignalTf, type Strategy, type StrategyConfig, type StrikeBlock, volSourceOf,
 } from '../strategy/types.js';
 
@@ -626,7 +626,9 @@ export function ownSignal(st: Strategy | null | undefined): (sig: BtSignal) => b
   const rule = st?.config.signal ?? null;
   if (!st || !rule) return () => true;
   const tfs = ruleTfs(rule) as string[];
-  return (sig) => sig.mode === rule.mode && (rule.mode !== 'single' || tfs.includes(sig.tf)) && methodsAt(st, sig.filledAt).includes(sig.method);
+  // Its sides (2 Dec 2026, `SignalRule.sides`): a signal on a side it does not sell is not its own, as on the desk.
+  return (sig) => sig.mode === rule.mode && (rule.mode !== 'single' || tfs.includes(sig.tf)) && methodsAt(st, sig.filledAt).includes(sig.method)
+    && sideOn(rule, legOfSignal(sig.dir, actionOf(rule)));
 }
 
 /**

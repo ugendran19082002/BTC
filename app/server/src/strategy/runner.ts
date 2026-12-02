@@ -10,7 +10,7 @@ import { entryDue, entrySlotDate, entryWindowEnd, exitMomentFor, graceOf, istMin
 import { describeSelection, elseWords, ruleWords, selectLegs, type Candidate } from './select.js';
 import { accountSetting, groupSetting } from '../db/settings.js';
 import { groupBlock, groupLimitsOf, groupOwnOf } from './group-limits.js';
-import { CAP_SWAP_KEY, capSwapOf, pickCapSwap, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapPctAt, type CapSwap, type SwapCandidate, DEFAULT_CONFIG, GLOBAL_MAX_OPEN_KEY, MOMENTUM_GUARD_KEY, marketGuardWhy, bidGuardWhy, momentumGuardOf, REENTRY_KEY, reentryOf, reentryOpenAt, SIDE_MAX_KEYS, STRIKE_FIXED_KEY, STRIKE_FULL_KEY, STRIKE_MAX_KEY, ZONE_FRESH_KEY, zoneFreshOf, actionOf, strikeFixedOf, strikeFullOf, strikeMaxOf, strikeMostOf, strikeRuleWords, sideCaps, sideMaxOf, entersOn, exitAsk, exitRules, exitValueAt, globalMaxOpenOf, legOfSignal, maxSlPtsFor, maxTgtPtsFor, minScoreFor, minSlPtsFor, minTgtPtsFor, minutesForward, minutesOf, noEntryWindowAt, noEntryWords, signalMatches, strikePickAt, time12, volSourceOf, type Strategy } from './types.js';
+import { CAP_SWAP_KEY, capSwapOf, pickCapSwap, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapPctAt, type CapSwap, type SwapCandidate, DEFAULT_CONFIG, GLOBAL_MAX_OPEN_KEY, MOMENTUM_GUARD_KEY, marketGuardWhy, bidGuardWhy, momentumGuardOf, REENTRY_KEY, reentryOf, reentryOpenAt, SIDE_MAX_KEYS, STRIKE_FIXED_KEY, STRIKE_FULL_KEY, STRIKE_MAX_KEY, ZONE_FRESH_KEY, zoneFreshOf, actionOf, strikeFixedOf, strikeFullOf, strikeMaxOf, strikeMostOf, strikeRuleWords, sideCaps, sideMaxOf, entersOn, exitAsk, exitRules, exitValueAt, globalMaxOpenOf, legOfSignal, sideOn, maxSlPtsFor, maxTgtPtsFor, minScoreFor, minSlPtsFor, minTgtPtsFor, minutesForward, minutesOf, noEntryWindowAt, noEntryWords, signalMatches, strikePickAt, time12, volSourceOf, type Strategy } from './types.js';
 import { TF_SEC, type MethodRead, type Tf } from '../entry/types.js';
 import type { SetupFill } from '../entry/paper.js';
 import type { OptionExit } from '../trading/option-exit.js';
@@ -639,6 +639,7 @@ export class StrategyRunner {
 
   private async warmFor(given: Strategy, r: MethodRead): Promise<void> {
     if (!given.config.liveOrders || !inSignalWindow(given, this.now()) || noEntryWindowAt(given.config, istMinutes(this.now()))) return;
+    if (!sideOn(given.config.signal, legOfSignal(r.dir === 'long' ? 1 : -1, actionOf(given.config.signal)))) return;
     const snap = await this.signalBoard().catch(() => null);
     if (!snap || !snap.live || !snap.isDaily) return;
     const { s } = await this.byVolatility(given, this.now());
@@ -696,6 +697,14 @@ export class StrategyRunner {
     const blocked = re ? null : noEntryWindowAt(s.config, istMinutes(now));
     if (blocked) {
       await finish('skipped', `inside the no-entry window ${noEntryWords(blocked)} — no new entry until ${time12(blocked.to)}`);
+      return;
+    }
+
+    // A side this strategy does not sell (owner, 2 Dec 2026: "PE on -- only PE taken"): written down, not taken. Its
+    // re-entries too: a re-entry sells the same leg its signal did.
+    const legNow = legOfSignal(dir, actionOf(rule));
+    if (!sideOn(rule, legNow)) {
+      await finish('skipped', `the ${legNow} side is switched off for this strategy — it sells ${legNow === 'CE' ? 'PE' : 'CE'} only`);
       return;
     }
 

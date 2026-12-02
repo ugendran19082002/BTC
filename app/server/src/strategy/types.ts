@@ -471,6 +471,12 @@ export type SignalRule = {
    * stop -- a sold option is never left with nothing under it; a strategy that buys keeps both. Absent: both used.
    */
   skipPerpSl?: boolean; skipPerpTgt?: boolean;
+  /**
+   * Which sides this strategy sells (owner, 2 Dec 2026: "in a strategy, enable / disable the PE side and the CE side --
+   * PE on, only PE taken; every strategy's form; default both on"): a signal whose leg is switched off is written down
+   * as skipped, not taken (`sideOn`). Absent, or a side absent: on -- every strategy saved before trades both, as ever.
+   */
+  sides?: { ce?: boolean; pe?: boolean };
   /** With the timeframe chain (entry on 5m), or without it on `tf`. */
   mode: 'mtf' | 'single';
   /** The timeframe of a read without the chain, as first saved; `tfs` is read when present. With the chain, the entry is always 5m. */
@@ -1421,6 +1427,12 @@ export const legOfSignal = (dir: 'long' | 'short' | 1 | -1, action: SignalAction
   return action === 'buy' ? (up ? 'CE' : 'PE') : (up ? 'PE' : 'CE');
 };
 
+/** Whether a signal rule sells this side (`SignalRule.sides`): on unless switched off -- absent is on. */
+export const sideOn = (rule: Pick<SignalRule, 'sides'> | null | undefined, leg: 'CE' | 'PE'): boolean =>
+  (leg === 'CE' ? rule?.sides?.ce : rule?.sides?.pe) !== false;
+/** Both sides switched off: said in the form's words. */
+export const SIDES_BOTH_OFF = 'Switch on at least one side to sell: CE or PE.';
+
 /** The timeframes a rule without the chain takes: `tfs`, or the one `tf` it was saved with before there could be several. */
 export const ruleTfs = (rule: Pick<SignalRule, 'tf' | 'tfs'>): SignalTf[] => (rule.tfs?.length ? rule.tfs : [rule.tf]);
 
@@ -1951,6 +1963,11 @@ export function signalRuleProblems(r: Partial<SignalRule> | undefined): string[]
   // This desk only sells options (owner, 21 Oct 2026: "SELL only -- no BUY choice"): a rule to buy is not taken.
   if (r.action !== undefined && r.action !== 'sell') bad.push(SELL_ONLY_RULE);
   for (const k of ['skipPerpSl', 'skipPerpTgt'] as const) if (r[k] !== undefined && typeof r[k] !== 'boolean') bad.push('Skip perp SL and Skip perp TGT are on or off.');
+  if (r.sides !== undefined) {
+    if (r.sides === null || typeof r.sides !== 'object' || Array.isArray(r.sides)
+      || (['ce', 'pe'] as const).some((k) => r.sides![k] !== undefined && typeof r.sides![k] !== 'boolean')) bad.push('The CE side and the PE side are each on or off.');
+    else if (r.sides.ce === false && r.sides.pe === false) bad.push(SIDES_BOTH_OFF);
+  }
   bad.push(...autoMethodsProblems(r.autoMethods));
   bad.push(...deltaByVolProblems(r.deltaByVol));
   bad.push(...slByVolProblems(r.slByVol));

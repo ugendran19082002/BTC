@@ -196,6 +196,21 @@ export function SignalStrategyForm({ editing, open, onOpenChange, onSaved, balan
                       onChange={(v) => d.setC((p) => ({ ...p, signal: { ...p.signal!, skipPerpSl: v.skipPerpSl || undefined, skipPerpTgt: v.skipPerpTgt || undefined } }))} />
                   </div>
                 )}
+                {/* The sides it sells (owner, 2 Dec 2026): a signal on a side switched off is written down as skipped. */}
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1.5" role="group" aria-label="sides to sell">
+                  <span className="text-[12.5px] font-medium text-foreground">Sides to sell</span>
+                  <Switch checked={rule.sides?.ce !== false} label="CE side"
+                    onCheckedChange={() => d.setC((p) => ({ ...p, signal: { ...p.signal!, sides: sidesNext(p.signal!.sides, 'ce') } }))} />
+                  <Switch checked={rule.sides?.pe !== false} label="PE side"
+                    onCheckedChange={() => d.setC((p) => ({ ...p, signal: { ...p.signal!, sides: sidesNext(p.signal!.sides, 'pe') } }))} />
+                  {err('sides') ? <p className="m-0 w-full text-[11.5px] text-destructive">{err('sides')}</p> : (
+                    <p className="m-0 w-full text-[11.5px] leading-snug text-muted-foreground">
+                      {rule.sides?.ce === false ? 'Only PE is sold: a SELL signal (a CE sale) is skipped.'
+                        : rule.sides?.pe === false ? 'Only CE is sold: a BUY signal (a PE sale) is skipped.'
+                          : 'Both sides sold: a BUY signal sells a PE, a SELL signal sells a CE.'}
+                    </p>
+                  )}
+                </div>
                 <Stack label="Target" error={err('signalTarget')} className="mt-2">
                   <Segmented
                     label="signal target"
@@ -305,4 +320,10 @@ export function SignalStrategyForm({ editing, open, onOpenChange, onSaved, balan
       </SheetContent>
     </Sheet>
   );
+}
+
+/** A side flipped; both on is kept as nothing (absent is on), so a strategy that never used it is saved as before. */
+export function sidesNext(cur: { ce?: boolean; pe?: boolean } | undefined, k: 'ce' | 'pe'): { ce?: boolean; pe?: boolean } | undefined {
+  const next = { ce: cur?.ce !== false, pe: cur?.pe !== false, [k]: !(cur?.[k] !== false) };
+  return next.ce && next.pe ? undefined : { ce: next.ce, pe: next.pe };
 }

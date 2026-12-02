@@ -431,6 +431,33 @@ describe('saving', () => {
     expect(saved().config.signal!.skipPerpSl).toBeUndefined();
   });
 
+  it('[critical] sides (2 Dec 2026): both on by default; PE switched off is saved as PE off; both on again is saved as nothing', async () => {
+    show(signalStrategy({}, { stopLossPct: 2 }));
+    tab('Entry & exit');
+    const box = screen.getByRole('group', { name: 'sides to sell' });
+    expect(within(box).getByRole('switch', { name: 'CE side' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(box).getByRole('switch', { name: 'PE side' })).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(within(box).getByRole('switch', { name: 'PE side' }));
+    expect(box).toHaveTextContent('Only CE is sold');
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(saveStrategy).toHaveBeenCalled());
+    expect(saved().config.signal!.sides).toEqual({ ce: true, pe: false });
+    fireEvent.click(within(box).getByRole('switch', { name: 'PE side' }));
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(saveStrategy).toHaveBeenCalledTimes(2));
+    expect(saved().config.signal!.sides).toBeUndefined();
+  });
+
+  it('[critical] both sides off is said beside the switches, and the save waits', async () => {
+    show(signalStrategy({ sides: { ce: false } }, { stopLossPct: 2 }));
+    tab('Entry & exit');
+    const box = screen.getByRole('group', { name: 'sides to sell' });
+    fireEvent.click(within(box).getByRole('switch', { name: 'PE side' }));
+    expect(box).toHaveTextContent('Switch on at least one side to sell: CE or PE.');
+    fireEvent.click(saveButton());
+    expect(saveStrategy).not.toHaveBeenCalled();
+  });
+
   it('[critical] the perp SL skipped needs an option stop: said beside the switch, and the save waits', async () => {
     show(signalStrategy({}, { stopLossPct: 0 }));
     tab('Entry & exit');

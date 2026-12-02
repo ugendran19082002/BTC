@@ -244,6 +244,11 @@ function cleanSignal(raw: unknown): SignalRule {
     // Only "on" is kept: off is the absence of it, so a strategy that never used them is stored as before.
     ...(r.skipPerpSl === true ? { skipPerpSl: true } : r.skipPerpSl !== undefined && r.skipPerpSl !== false ? { skipPerpSl: r.skipPerpSl as boolean } : {}),
     ...(r.skipPerpTgt === true ? { skipPerpTgt: true } : r.skipPerpTgt !== undefined && r.skipPerpTgt !== false ? { skipPerpTgt: r.skipPerpTgt as boolean } : {}),
+    // The sides it sells (2 Dec 2026): both on is kept as nothing -- absent is on -- so a strategy that never used it is
+    // stored as before; anything else is kept as sent, for the validation to judge (both off, or not on / off, refused).
+    ...(r.sides === undefined || r.sides === null ? {} : (typeof r.sides === 'object' && !Array.isArray(r.sides) && (r.sides as any).ce !== false && (r.sides as any).pe !== false
+      && ((r.sides as any).ce === undefined || (r.sides as any).ce === true) && ((r.sides as any).pe === undefined || (r.sides as any).pe === true))
+      ? {} : { sides: r.sides as SignalRule['sides'] }),
     ...cleanPts('minSlPts', r.minSlPts),
     ...cleanPts('minTgtPts', r.minTgtPts),
     ...cleanPts('maxSlPts', r.maxSlPts),

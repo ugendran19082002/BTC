@@ -380,6 +380,8 @@ export type SignalTarget = 'tp1' | 'tp2' | 'tp3';
 export type SignalRule = {
   /** The perp's own SL and TGT left out (18 Oct 2026): not closed when the perp reaches them; the option's own stop and target close it. Absent: both used. */
   skipPerpSl?: boolean; skipPerpTgt?: boolean;
+  /** Which sides it sells (2 Dec 2026): a side switched off is not taken. Absent, or a side absent: on. */
+  sides?: { ce?: boolean; pe?: boolean };
   /** With the timeframe chain (entry on 5m), or without it on `tf`. */
   mode: 'mtf' | 'single';
   /** The one timeframe a rule was saved with before there could be several; `tfs` is read when present. */
@@ -812,7 +814,7 @@ export const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const SKIP_SL_NEEDS_STOP = 'With the perp SL skipped, the option stop is the only stop: set one, or keep the perp SL.';
 
 /** The kinds of reason a signal was not taken (server: strategy/signal-reasons.ts `SIGNAL_REASONS`). */
-export type SignalReason = 'sl-min' | 'sl-max' | 'tgt-min' | 'tgt-max' | 'score-min' | 'own-max' | 'desk-max' | 'side-max' | 'strike-max' | 'no-entry' | 'late' | 'over'
+export type SignalReason = 'sl-min' | 'sl-max' | 'tgt-min' | 'tgt-max' | 'score-min' | 'own-max' | 'desk-max' | 'side-max' | 'strike-max' | 'side-off' | 'no-entry' | 'late' | 'over'
   | 'premium' | 'spread' | 'no-strike' | 'margin' | 'loss-limit' | 'no-board' | 'delta' | 'stale-quote' | 'momentum' | 'iv-spike' | 'thin-bid' | 'other';
 
 /** How a signal row entered (server `signalEntryOf`, 2 Nov 2026): on its own signal, or a re-entry after an option SL or target. */
