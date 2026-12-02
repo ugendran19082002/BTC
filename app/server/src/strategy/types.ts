@@ -70,7 +70,18 @@ export type StrikeRule =
    * than the premium rule and neither made more: a rule for a smaller loss,
    * not for a larger profit. The form says so.
    */
-  | 'distance';
+  | 'distance'
+  /**
+   * By sigma (2 Dec 2026, owner: "σ -- a new tab beside By distance"): the strike nearest the money that sits at least
+   * `k` expected moves from BTC -- the expected move being spot x the at-the-money IV x the square root of the time left
+   * to the settlement (`emBuffer` on the board). One number that follows both the day's volatility and the hours left:
+   * a 2σ strike is far out at 7 AM on a quiet day and nearer at 3 PM, and further out again when IV jumps.
+   *
+   * **What it rests on.** Replayed 13 Oct - 2 Dec 2026 with every live setting, 2 lots: σ 2.0 lost 6x less than the live
+   * delta 0.13 (worst day -720 against -7,577, jumps past 600% 38 against 175) and made 44% of its profit; with more lots
+   * the profit comes back at about twice the margin. A rule for a smaller loss, not for more profit per rupee of margin.
+   */
+  | 'sigma';
 
 /** How far from the money a strict rule may reach, either way. */
 export const MAX_STRIKE_STEP = 20;
@@ -107,6 +118,18 @@ export const DEFAULT_DELTA: DeltaRule = { max: 0.1 };
  *           can travel shrinks with the time it has, by that root
  */
 export type DistanceScale = 'fixed' | 'time';
+/** A sigma rule: sell the strike nearest the money at least `k` expected moves from BTC (`StrikeRule` 'sigma'). */
+export type SigmaRule = { k: number };
+/** Under half an expected move is near the money; over four is further than a daily strike pays anything. */
+export const MIN_SIGMA = 0.5;
+export const MAX_SIGMA = 4;
+/** What the form starts a sigma rule at: the figure that was measured (2 Dec 2026). */
+export const DEFAULT_SIGMA: SigmaRule = { k: 2 };
+/** What is wrong with a sigma rule, in words; null when right. Shared with the form, word for word. */
+export function sigmaProblem(d: unknown): string | null {
+  const k = (d as Partial<SigmaRule> | null | undefined)?.k;
+  return typeof k === 'number' && Number.isFinite(k) && k >= MIN_SIGMA && k <= MAX_SIGMA ? null : `σ must be between ${MIN_SIGMA} and ${MAX_SIGMA} expected moves.`;
+}
 export type DistanceRule = { pct: number; scale: DistanceScale };
 /** Twenty percent from BTC is further than any daily strike is listed. */
 export const MAX_DISTANCE_PCT = 20;
@@ -247,6 +270,8 @@ export type StrategyConfig = {
   delta?: DeltaRule | null;
   /** How far from BTC a strike must sit. Read when `strikeRule` is `distance`; absent on every strategy saved before it. */
   distance?: DistanceRule | null;
+  /** How many expected moves from BTC a strike must sit. Read when `strikeRule` is `sigma`; absent on every strategy saved before it. */
+  sigma?: SigmaRule | null;
   /**
    * The strike rule over the window (4 Oct 2026), for a signal strategy: from
    * each block's time the strike is picked by that block's rule, until the next
@@ -1444,7 +1469,7 @@ export function signalMatches(rule: SignalRule, r: { id: string; mode: string; t
 }
 
 /** How a strike is picked, whole: the fields of a config that say it. */
-export type StrikePick = Pick<StrategyConfig, 'strikeRule' | 'strikeStep' | 'premium' | 'delta' | 'distance'>;
+export type StrikePick = Pick<StrategyConfig, 'strikeRule' | 'strikeStep' | 'premium' | 'delta' | 'distance' | 'sigma'>;
 
 /**
  * From `at` (IST "HH:MM"), strikes are picked by this rule instead of the
@@ -1454,11 +1479,12 @@ export type StrikePick = Pick<StrategyConfig, 'strikeRule' | 'strikeStep' | 'pre
  */
 export type StrikeBlock = {
   at: string;
-  strikeRule: 'premium' | 'strict' | 'delta' | 'distance';
+  strikeRule: 'premium' | 'strict' | 'delta' | 'distance' | 'sigma';
   strikeStep: number;
   premium: PremiumRule;
   delta?: DeltaRule | null;
   distance?: DistanceRule | null;
+  sigma?: SigmaRule | null;
 };
 
 /** A block for every hour of a contract; more is a mistake, not a schedule. */
@@ -1476,12 +1502,12 @@ export function strikePickAt(c: StrategyConfig, istMinute: number): { pick: Stri
   const entry = minutesOf(c.entryTime);
   const since = minutesForward(entry, istMinute);
   // Every field, set or not: the runner lays the pick over the config, and a block's rule must not read the strategy's delta or distance.
-  let pick: StrikePick = { strikeRule: c.strikeRule, strikeStep: c.strikeStep, premium: c.premium, delta: c.delta ?? null, distance: c.distance ?? null };
+  let pick: StrikePick = { strikeRule: c.strikeRule, strikeStep: c.strikeStep, premium: c.premium, delta: c.delta ?? null, distance: c.distance ?? null, sigma: c.sigma ?? null };
   let block = 0;
   let from = c.entryTime;
   (c.strikeBlocks ?? []).forEach((b, i) => {
     if (isHhmm(b.at) && minutesForward(entry, minutesOf(b.at)) <= since) {
-      pick = { strikeRule: b.strikeRule, strikeStep: b.strikeStep, premium: b.premium, delta: b.delta ?? null, distance: b.distance ?? null };
+      pick = { strikeRule: b.strikeRule, strikeStep: b.strikeStep, premium: b.premium, delta: b.delta ?? null, distance: b.distance ?? null, sigma: b.sigma ?? null };
       block = i + 1;
       from = b.at;
     }
@@ -1522,8 +1548,8 @@ export function strikeBlockProblems(
       }
       last = Math.max(last, at);
     }
-    if (b.strikeRule !== 'premium' && b.strikeRule !== 'strict' && b.strikeRule !== 'delta' && b.strikeRule !== 'distance') {
-      bad.push(`Block ${n}: pick the strike by premium, by strike, by delta or by distance.`);
+    if (b.strikeRule !== 'premium' && b.strikeRule !== 'strict' && b.strikeRule !== 'delta' && b.strikeRule !== 'distance' && b.strikeRule !== 'sigma') {
+      bad.push(`Block ${n}: pick the strike by premium, by strike, by delta, by distance or by σ.`);
     } else if (b.strikeRule === 'strict') {
       if (!Number.isInteger(b.strikeStep) || Math.abs(b.strikeStep ?? Infinity) > MAX_STRIKE_STEP) {
         bad.push(`Block ${n}: pick a strike between ITM ${MAX_STRIKE_STEP} and OTM ${MAX_STRIKE_STEP}, or at the money.`);
@@ -1533,6 +1559,9 @@ export function strikeBlockProblems(
       if (d) bad.push(`Block ${n}: ${d}`);
     } else if (b.strikeRule === 'distance') {
       const d = distanceProblem(b.distance);
+      if (d) bad.push(`Block ${n}: ${d}`);
+    } else if (b.strikeRule === 'sigma') {
+      const d = sigmaProblem(b.sigma);
       if (d) bad.push(`Block ${n}: ${d}`);
     } else {
       const p = b.premium;
@@ -1838,8 +1867,8 @@ export function validateConfig(c: Partial<StrategyConfig>): string[] {
   }
   if (c.strikeRule !== undefined
       && c.strikeRule !== 'premium' && c.strikeRule !== 'strict' && c.strikeRule !== 'oiWall'
-      && c.strikeRule !== 'delta' && c.strikeRule !== 'distance') {
-    bad.push('The strike rule must be "premium", "strict", "delta" or "distance".');
+      && c.strikeRule !== 'delta' && c.strikeRule !== 'distance' && c.strikeRule !== 'sigma') {
+    bad.push('The strike rule must be "premium", "strict", "delta", "distance" or "sigma".');
   }
   // Each is read only under its own rule, so only checked there: a number left over from another rule is not a mistake.
   if (c.strikeRule === 'delta') {
@@ -1848,6 +1877,10 @@ export function validateConfig(c: Partial<StrategyConfig>): string[] {
   }
   if (c.strikeRule === 'distance') {
     const d = distanceProblem(c.distance);
+    if (d) bad.push(d);
+  }
+  if (c.strikeRule === 'sigma') {
+    const d = sigmaProblem(c.sigma);
     if (d) bad.push(d);
   }
   if (c.strikeRule === 'strict'

@@ -111,7 +111,7 @@ test('[critical] a block\'s rule is held to the same rules as the strategy\'s ow
   assert.match(say(premium('12:00', 'atMost', 20, 15))[0]!, /Block 2: The fallback must be above \$20/);
   assert.match(say(premium('12:00', 'atLeast', 20, 30))[0]!, /Block 2: The fallback must be below \$20/);
   assert.match(say(strict('12:00', 21))[0]!, /Block 2: pick a strike between ITM 20 and OTM 20/);
-  assert.match(say({ at: '12:00', strikeRule: 'oiWall', strikeStep: 0, premium: { mode: 'atMost', usd: 20 } })[0]!, /by premium, by strike, by delta or by distance/);
+  assert.match(say({ at: '12:00', strikeRule: 'oiWall', strikeStep: 0, premium: { mode: 'atMost', usd: 20 } })[0]!, /by premium, by strike, by delta, by distance or by σ/);
   assert.match(say({ at: '12:00', strikeRule: 'premium', strikeStep: 0, premium: { mode: 'sideways', usd: 20 } })[0]!, /"at least" or "at most"/);
   // A by-strike block's premium is not read, so a stale number in it is not a problem.
   assert.deepEqual(say({ ...strict('12:00', 1), premium: { mode: 'atMost', usd: 0 } }), []);
@@ -235,13 +235,46 @@ test('[critical] a delta or a distance that cannot be sold on is refused in word
   assert.deepEqual(said({ strikeRule: 'distance', distance: { pct: 1.5, scale: 'fixed' } }), []);
   // A number left over from a rule that is not in use is not a mistake.
   assert.deepEqual(said({ strikeRule: 'premium', delta: { max: 9 } }), []);
-  assert.deepEqual(said({ strikeRule: 'gamma' as never }), ['The strike rule must be "premium", "strict", "delta" or "distance".']);
+  assert.deepEqual(said({ strikeRule: 'gamma' as never }), ['The strike rule must be "premium", "strict", "delta", "distance" or "sigma".']);
 
   const block = (over: object) => strikeBlockProblems([{ at: '12:00', strikeStep: 0, premium: { mode: 'atMost', usd: 20 }, ...over }], '09:00', '17:00');
   assert.deepEqual(block({ strikeRule: 'delta' }), ['Block 2: Delta must be between 0.01 and 0.50.']);
   assert.deepEqual(block({ strikeRule: 'delta', delta: { max: 0.07 } }), []);
   assert.deepEqual(block({ strikeRule: 'distance', distance: { pct: 25, scale: 'time' } }), ['Block 2: The distance from BTC must be above 0% and at most 20%.']);
   assert.deepEqual(block({ strikeRule: 'distance', distance: { pct: 0.45, scale: 'time' } }), []);
+});
+
+/* ------------------------------------------------------------------ by σ --- */
+
+test('[critical] a σ rule is held to 0.5–4 expected moves, on the strategy and on a block', () => {
+  const base = { ...DEFAULT_CONFIG, entryTime: '09:00', exitTime: '17:00' };
+  const said = (over: Partial<StrategyConfig>) => validateConfig({ ...base, ...over }).filter((m) => /σ|strike rule/.test(m));
+  const BAD = 'σ must be between 0.5 and 4 expected moves.';
+  assert.deepEqual(said({ strikeRule: 'sigma' }), [BAD], 'no number: refused, never a guessed one');
+  assert.deepEqual(said({ strikeRule: 'sigma', sigma: { k: 0.4 } }), [BAD]);
+  assert.deepEqual(said({ strikeRule: 'sigma', sigma: { k: 4.5 } }), [BAD]);
+  assert.deepEqual(said({ strikeRule: 'sigma', sigma: { k: Number.NaN } }), [BAD]);
+  assert.deepEqual(said({ strikeRule: 'sigma', sigma: { k: 2 } }), []);
+  assert.deepEqual(said({ strikeRule: 'premium', sigma: { k: 9 } }), [], 'a number left over from a rule not in use is not a mistake');
+  const block = (over: object) => strikeBlockProblems([{ at: '12:00', strikeStep: 0, premium: { mode: 'atMost', usd: 20 }, ...over }], '09:00', '17:00');
+  assert.deepEqual(block({ strikeRule: 'sigma' }), [`Block 2: ${BAD}`]);
+  assert.deepEqual(block({ strikeRule: 'sigma', sigma: { k: 1.75 } }), []);
+});
+
+test('[critical] a σ block carries its own number, and the blocks either side of it do not read it', () => {
+  const c: StrategyConfig = {
+    ...DEFAULT_CONFIG, trigger: 'signal', entryTime: '07:00', exitTime: '17:29',
+    strikeRule: 'sigma', sigma: { k: 2 }, premium: { mode: 'atMost', usd: 50, fallbackUsd: 75 },
+    strikeBlocks: [
+      { at: '13:00', strikeRule: 'sigma', strikeStep: 0, premium: { mode: 'atMost', usd: 50 }, sigma: { k: 1.75 } },
+      { at: '15:00', strikeRule: 'delta', strikeStep: 0, premium: { mode: 'atMost', usd: 50 }, delta: { max: 0.09 } },
+    ],
+  };
+  const at = (hhmm: string) => strikePickAt(c, minutesOf(hhmm));
+  assert.deepEqual([at('08:00').pick.strikeRule, at('08:00').pick.sigma], ['sigma', { k: 2 }]);
+  assert.deepEqual([at('14:00').pick.strikeRule, at('14:00').pick.sigma], ['sigma', { k: 1.75 }]);
+  assert.deepEqual({ ...c, ...at('16:00').pick }.sigma, null, 'the delta block clears the σ under it');
+  assert.deepEqual(validateConfig(c).filter((m) => /σ|[Dd]elta/.test(m)), []);
 });
 
 test('the distance a rule asks for: fixed is its own number, and one that shrinks is the number times the root of the hours left', () => {

@@ -44,7 +44,9 @@ export type StrikeRule =
   /** By delta (8 Oct 2026): the strike nearest the money whose delta is at or under a number. */
   | 'delta'
   /** By distance (8 Oct 2026): the strike nearest the money at least this far from BTC. */
-  | 'distance';
+  | 'distance'
+  /** By σ (2 Dec 2026): the strike nearest the money at least k expected moves (spot x ATM IV x root of the time left) from BTC. */
+  | 'sigma';
 
 /** A delta rule: the delta, as a size, a strike must be at or under (server: DeltaRule). */
 /**
@@ -111,6 +113,23 @@ export function distanceProblem(d: DistanceRule | null | undefined): string | nu
   return d.scale === 'fixed' || d.scale === 'time' ? null : 'The distance must be a fixed percentage, or one that shrinks with the time left.';
 }
 
+/**
+ * A σ rule (server: SigmaRule): sell the strike nearest the money at least `k` expected moves from BTC. One expected
+ * move is spot x the at-the-money IV x the root of the time to the settlement -- the board's own "σ away" figure.
+ */
+export type SigmaRule = { k: number };
+export const MIN_SIGMA = 0.5;
+export const MAX_SIGMA = 4;
+export const DEFAULT_SIGMA: SigmaRule = { k: 2 };
+/** The quick picks beside the number: what the 2 Dec 2026 study measured. */
+export const SIGMA_PRESETS = [1.75, 1.8, 2, 2.5] as const;
+
+/** What is wrong with a σ rule -- the server's `sigmaProblem`, in its words. */
+export function sigmaProblem(d: SigmaRule | null | undefined): string | null {
+  const k = d?.k;
+  return typeof k === 'number' && Number.isFinite(k) && k >= MIN_SIGMA && k <= MAX_SIGMA ? null : `σ must be between ${MIN_SIGMA} and ${MAX_SIGMA} expected moves.`;
+}
+
 /** How far from the money a strict rule may reach, either way. */
 export const MAX_STRIKE_STEP = 20;
 
@@ -123,11 +142,12 @@ export function strikeLabel(step: number): string {
 /** From `at` (IST "HH:MM"), strikes are picked by this rule until the next block. Mirrors the server's StrikeBlock. */
 export type StrikeBlock = {
   at: string;
-  strikeRule: 'premium' | 'strict' | 'delta' | 'distance';
+  strikeRule: 'premium' | 'strict' | 'delta' | 'distance' | 'sigma';
   strikeStep: number;
   premium: PremiumRule;
   delta?: DeltaRule | null;
   distance?: DistanceRule | null;
+  sigma?: SigmaRule | null;
 };
 
 /** A block for every hour of a contract (server: MAX_STRIKE_BLOCKS). */
@@ -167,6 +187,8 @@ export type StrategyConfig = {
   delta?: DeltaRule | null;
   /** How far from BTC a strike must sit, when `strikeRule` is 'distance'. Absent on a strategy that never used it. */
   distance?: DistanceRule | null;
+  /** How many expected moves from BTC a strike must sit, when `strikeRule` is 'sigma'. Absent on a strategy that never used it. */
+  sigma?: SigmaRule | null;
   /**
    * A signal strategy's strike rule over its window: from each block's time the
    * strike is picked by that block's rule, until the next. Before the first

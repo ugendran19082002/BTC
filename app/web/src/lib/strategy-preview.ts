@@ -66,6 +66,9 @@ export function describeStrike(c: StrategyConfig): string {
     const cap = c.delta.premiumMax;
     return `at the nearest strike with a delta of ${c.delta.max.toFixed(2)} or less${cap != null ? ` paying $${cap} or less` : ''}${m != null ? `, only at ${strikeLabel(m)} or further — else sells ${strikeLabel(elseOtmOf(c.delta)!)}` : ''}`;
   }
+  if (c.strikeRule === 'sigma') {
+    return c.sigma ? `at the nearest strike at least ${c.sigma.k}σ (expected moves: BTC × ATM IV × √time left) from BTC` : 'by σ, with no number set';
+  }
   if (c.strikeRule === 'distance') {
     if (!c.distance) return 'by distance, with no number set';
     return c.distance.scale === 'time'

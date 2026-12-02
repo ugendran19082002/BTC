@@ -3,8 +3,8 @@ import { ChevronDown, Loader2 } from 'lucide-react';
 import { SheetFooter } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import {
-  DAY_NAMES, DEFAULT_DELTA, DEFAULT_DELTA_PREMIUM_CAP, DEFAULT_MAX_SPREAD_PCT, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, DEFAULT_MIN_OTM, DELTA_PRESETS, MAX_NO_ENTRY_WINDOWS, MAX_STRIKE_STEP, PREMIUM_MODE_LABEL,
-  distanceNeeded, strikeLabel, type DeltaRule, type DistanceRule, type NoEntry, type NoEntryWindow, type StrategyConfig,
+  DAY_NAMES, DEFAULT_DELTA, DEFAULT_DELTA_PREMIUM_CAP, DEFAULT_MAX_SPREAD_PCT, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, DEFAULT_MIN_OTM, DEFAULT_SIGMA, DELTA_PRESETS, SIGMA_PRESETS, MAX_NO_ENTRY_WINDOWS, MAX_STRIKE_STEP, PREMIUM_MODE_LABEL,
+  distanceNeeded, strikeLabel, type DeltaRule, type DistanceRule, type SigmaRule, type NoEntry, type NoEntryWindow, type StrategyConfig,
 } from '@/types/strategy';
 import { nextWindow, noEntryWords, pickerBounds, suggestedWindow } from '@/lib/strategy-no-entry';
 import { Input } from '@/components/ui/input';
@@ -333,12 +333,14 @@ export function StrikeFields({ c, set, err, allowOiWall = true, minPremium = tru
             // A rule switched to for the first time starts from the figure that was measured, not from nothing.
             if (v === 'delta' && !c.delta) set('delta', { ...DEFAULT_DELTA });
             if (v === 'distance' && !c.distance) set('distance', { ...DEFAULT_DISTANCE });
+            if (v === 'sigma' && !c.sigma) set('sigma', { ...DEFAULT_SIGMA });
           }}
           options={[
             { v: 'premium', label: 'By premium', note: 'Whichever strike pays what you ask — the tested rule.' },
             { v: 'strict', label: 'By strike', note: 'The strike you name — ATM, OTM 1, ITM 2 — whatever it pays.' },
             { v: 'delta', label: 'By delta', note: 'The nearest strike at or under a delta you name — one number that fits every hour of the day.' },
             { v: 'distance', label: 'By distance', note: 'The nearest strike at least this far from BTC — the same all day, or nearer as the contract runs out.' },
+            { v: 'sigma', label: 'By σ', note: 'The nearest strike at least k expected moves from BTC — the move the market prices for the time left.' },
             ...(allowOiWall ? [{
               v: 'oiWall' as const,
               label: 'By open interest',
@@ -466,6 +468,9 @@ export function StrikeFields({ c, set, err, allowOiWall = true, minPremium = tru
       {c.strikeRule === 'distance' && (
         <DistanceFields rule={c.distance ?? DEFAULT_DISTANCE} onChange={(d) => set('distance', d)} error={err('distance')} spot={spot} />
       )}
+      {c.strikeRule === 'sigma' && (
+        <SigmaFields rule={c.sigma ?? DEFAULT_SIGMA} onChange={(d) => set('sigma', d)} error={err('sigma')} />
+      )}
 
       {minPremium && <MinPremiumField c={c} set={set} err={err} />}
     </>
@@ -509,6 +514,41 @@ export function DeltaFields({ rule, onChange, error }: { rule: DeltaRule; onChan
         the day is priced, so one number names a strike of about the same risk at 9 PM and at 3 PM.
       </p>
       <MeasuredNote />
+    </Stack>
+  );
+}
+
+/**
+ * A σ rule (2 Dec 2026): one number, k, with the measured ones a tap away. The strike nearest BTC at least k expected
+ * moves away is sold; the expected move is the board's own -- BTC × the at-the-money IV × √ the time to the settlement
+ * -- so it widens when the market prices a big move and narrows as the contract runs out.
+ */
+export function SigmaFields({ rule, onChange, error }: { rule: SigmaRule; onChange: (d: SigmaRule) => void; error?: string | null }) {
+  const said = Number.isFinite(rule.k) ? String(rule.k) : 'k';
+  return (
+    <Stack label="σ from BTC — at least" error={error} className="mt-3" hint="higher is further from BTC: less premium, less risk">
+      <div className="flex flex-wrap items-center gap-2">
+        <NumberField label="sigma" unit="σ" value={rule.k} onChange={(n) => onChange({ k: n })} invalid={Boolean(error)} className="w-24" />
+        <div role="group" aria-label="sigma quick picks" className="flex gap-1">
+          {SIGMA_PRESETS.map((k) => (
+            <button
+              key={k} type="button" aria-pressed={rule.k === k} onClick={() => onChange({ k })}
+              className={cn('m-0 h-9 min-w-[2.75rem] appearance-none rounded-md border border-solid px-2 font-[inherit] text-[12px] font-medium tabular-nums',
+                rule.k === k ? 'border-[var(--accent)] bg-[var(--accent-fill)] text-white' : 'border-[var(--line)] bg-transparent text-muted-foreground')}
+            >
+              {k}σ
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="m-0 mt-1.5 text-[11.5px] leading-snug text-muted-foreground">
+        Sells the strike nearest BTC at least {said} expected moves away. One move is BTC × the at-the-money IV × √ the time
+        to the 5:30 PM settlement — the board&apos;s own &ldquo;σ away&rdquo;. A strike whose distance cannot be read is passed over.
+      </p>
+      <p className="m-0 mt-1.5 text-[11.5px] leading-snug text-[var(--dim)]">
+        Replayed 13 Oct – 2 Dec 2026 at 2 lots: 2σ (about delta 0.03) lost far less than delta 0.13 but made less too; after
+        about 1 PM a 2σ strike rarely pays the minimum premium. The minimum premium still applies.
+      </p>
     </Stack>
   );
 }

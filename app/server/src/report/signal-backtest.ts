@@ -379,6 +379,8 @@ export type BtSignal = {
 };
 export type BoardRow = {
   at: number; cp: 'C' | 'P'; strike: number; spot: number | null; bid: number | null; ask: number | null; mark: number | null; delta: number | null; oi?: number | null;
+  /** The contract's mark IV (a fraction), where the reading has one: the σ strike rule measures distance with it. */
+  iv?: number | null;
   /** Set on a minute the desk did not record: Delta's mark, with the spread of the desk's last reading around it. */
   est?: boolean;
 };
@@ -423,7 +425,7 @@ export function minuteBoard(o: { five: readonly BoardRow[]; own: readonly BoardR
       if (prior.at >= m.at || m.at - prior.at > SPREAD_KEEP_MS || prior.mark === null || !(prior.mark > 0) || !(m.open >= 0)) continue;
       const ask = prior.ask === null || !(prior.ask > 0) ? null : m.open + (prior.ask - prior.mark);
       board.push({
-        at: m.at, cp: m.cp, strike: m.strike, spot: prior.spot, mark: m.open, delta: prior.delta, oi: prior.oi ?? null, est: true,
+        at: m.at, cp: m.cp, strike: m.strike, spot: prior.spot, mark: m.open, delta: prior.delta, oi: prior.oi ?? null, iv: prior.iv ?? null, est: true,
         bid: prior.bid === null ? null : Math.max(0, m.open - (prior.mark - prior.bid)),
         ask: ask !== null && ask > 0 ? ask : null,
       });
@@ -582,7 +584,7 @@ export function strategyCaveats(s: Strategy): string[] {
   const out: string[] = [];
   if (x.target.mode !== 'pct' && x.target.value > 0) out.push('Its option target is set in points or as a price, which is not replayed: no option target is used.');
   if (x.stop.mode !== 'pct' && x.stop.value > 0) out.push('Its option stop is set in points or as a price, which is not replayed: no option stop is used.');
-  if (c.strikeRule !== 'premium' && c.strikeRule !== 'delta' && c.strikeRule !== 'strict' && c.strikeRule !== 'distance') out.push('Its strike is picked by open interest, which the recorded board cannot replay: few or no trades can be made.');
+  if (c.strikeRule !== 'premium' && c.strikeRule !== 'delta' && c.strikeRule !== 'strict' && c.strikeRule !== 'distance' && c.strikeRule !== 'sigma') out.push('Its strike is picked by open interest, which the recorded board cannot replay: few or no trades can be made.');
   return out;
 }
 
@@ -691,8 +693,14 @@ export function planOfStrategy(s: Strategy, span: { from: number; to: number }, 
     pick: (board, cp, at) => {
       const spot = board.find((r) => r.spot !== null)?.spot ?? null;
       const nearest = spot === null ? null : board.reduce<number | null>((best, r) => (best === null || Math.abs(r.strike - spot) < Math.abs(best - spot) ? r.strike : best), null);
+      // Each strike's distance in expected moves, as the live board measures it (`market/chain.ts`, 2 Dec 2026 for the σ
+      // rule): spot x the at-the-money IV (the strike nearest BTC, both sides) x the root of the time to the settlement.
+      const atmIvs = nearest === null ? [] : board.filter((r) => r.strike === nearest && typeof r.iv === 'number' && r.iv > 0).map((r) => r.iv!);
+      const em = spot !== null && atmIvs.length && span.to > at
+        ? spot * (atmIvs.reduce((x, y) => x + y, 0) / atmIvs.length) * Math.sqrt((span.to - at) / (365 * 24 * 3_600_000)) : null;
       const candidates: Candidate[] = board.map((r) => ({
-        cp: r.cp, strike: r.strike, sellPrice: r.bid, ask: r.ask, delta: r.delta, oi: r.oi ?? null, emBuffer: null,
+        cp: r.cp, strike: r.strike, sellPrice: r.bid, ask: r.ask, delta: r.delta, oi: r.oi ?? null,
+        emBuffer: em !== null && em > 0 && spot !== null ? Math.abs(r.strike - spot) / em : null,
         // The board's own delta as the chance of expiring worthless; the strike nearest BTC is "at the money", as on the live board.
         pOtm: r.delta === null ? null : 1 - Math.abs(r.delta),
         moneyness: r.strike === nearest ? 'ATM' : spot !== null && (r.cp === 'P' ? r.strike < spot : r.strike > spot) ? 'OTM' : 'ITM',
@@ -1211,7 +1219,7 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
   const h = raw.get(id);
   const { from, to } = sessionOf(day);
   if (h && (h.at >= to + SETTLED_MS || now - h.at < FRESH_MS)) return h;
-  type Reading = { at: string; cp: 'C' | 'P'; strike: number; spot: number | null; bid: number | null; ask: number | null; mark: number | null; delta: number | null; oi: number | null };
+  type Reading = { at: string; cp: 'C' | 'P'; strike: number; spot: number | null; bid: number | null; ask: number | null; mark: number | null; delta: number | null; oi: number | null; mark_iv: number | null };
   const code = expiryCodeOf(day);
   const [sig, bars, five, own, wanted] = await Promise.all([
     rows<Record<string, string | number | null>>(
@@ -1221,8 +1229,8 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
     rows<{ at: string; high: number; low: number; vwap: number }>(
       // From two hours before the day: the volatility at its first signals is read from the candles behind them.
       'SELECT at, high, low, vwap FROM trade_flow_1m WHERE at >= $1 AND at < $2 AND high IS NOT NULL AND low IS NOT NULL AND vwap IS NOT NULL ORDER BY at', [from - VOL_CANDLES * 900_000, to]),
-    rows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi FROM option_snapshots WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to]),
-    rows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi FROM option_snapshots_1m WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to]),
+    rows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi, mark_iv FROM option_snapshots WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to]),
+    rows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi, mark_iv FROM option_snapshots_1m WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to]),
     // Delta's minutes are used for a day only once every contract of it has been fetched: half a board would pick other strikes.
     to <= now ? marksWanted(day, { from, to }) : Promise.resolve(['still running']),
   ]);
@@ -1238,7 +1246,7 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
     triggerAt: Number(x.trigger_at),
   })).sort(signalOrder);
   const minutes: MinuteBar[] = bars.map((b) => ({ at: Number(b.at), high: Number(b.high), low: Number(b.low), close: Number(b.vwap) }));
-  const reading = (b: Reading): BoardRow => ({ at: Number(b.at), cp: b.cp, strike: Number(b.strike), spot: num(b.spot), bid: num(b.bid), ask: num(b.ask), mark: num(b.mark), delta: num(b.delta), oi: num(b.oi) });
+  const reading = (b: Reading): BoardRow => ({ at: Number(b.at), cp: b.cp, strike: Number(b.strike), spot: num(b.spot), bid: num(b.bid), ask: num(b.ask), mark: num(b.mark), delta: num(b.delta), oi: num(b.oi), iv: num(b.mark_iv) });
   const minuteMarks: MarkMinute[] = [];
   for (const m of marks) {
     // `P-BTC-80000-091026`: the side and the strike are in the contract's own name.

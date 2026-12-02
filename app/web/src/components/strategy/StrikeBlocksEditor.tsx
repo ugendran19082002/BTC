@@ -5,7 +5,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { TimePicker } from '@/components/ui/time-picker';
 import { NumberField } from '@/components/ui/number-field';
 import {
-  DEFAULT_DELTA, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, MAX_STRIKE_BLOCKS, PREMIUM_MODE_LABEL, distanceNeeded, elseOtmOf,
+  DEFAULT_DELTA, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, DEFAULT_SIGMA, MAX_STRIKE_BLOCKS, PREMIUM_MODE_LABEL, distanceNeeded, elseOtmOf,
   type StrategyConfig, type StrikeBlock,
 } from '@/types/strategy';
 import {
@@ -72,7 +72,7 @@ export function StrikeBlocksEditor({ c, set, err, spot, first }: {
   const problems = strikeBlockProblems(c.strikeBlocks, c.entryTime, c.exitTime);
   const problemsOf = (i: number) => problems.filter((p) => p.index === i).map((p) => p.message).join(' ') || null;
   // Block 1 is the strategy's own rule, so its problems are the rule's own.
-  const firstBad = [err('strikeStep'), err('premium'), err('premiumFallback'), err('premiumMinOtm'), err('delta'), err('distance')].filter(Boolean).join(' ') || null;
+  const firstBad = [err('strikeStep'), err('premium'), err('premiumFallback'), err('premiumMinOtm'), err('delta'), err('distance'), err('sigma')].filter(Boolean).join(' ') || null;
 
   // Any edit of the blocks ends the offer to undo a copy: undoing would take the edit with it.
   const put = (next: StrikeBlock[]) => { setApplied(null); set('strikeBlocks', next); };
@@ -85,6 +85,7 @@ export function StrikeBlocksEditor({ c, set, err, spot, first }: {
     if (over.premium !== undefined) set('premium', over.premium);
     if (over.delta !== undefined) set('delta', over.delta);
     if (over.distance !== undefined) set('distance', over.distance);
+    if (over.sigma !== undefined) set('sigma', over.sigma);
   };
   const split = () => put(splitBlocks(c, everyMin));
   /*
@@ -107,7 +108,7 @@ export function StrikeBlocksEditor({ c, set, err, spot, first }: {
 
   const putRules = (r: BlockRules) => {
     set('strikeRule', r.strikeRule); set('strikeStep', r.strikeStep); set('premium', r.premium); set('strikeBlocks', r.strikeBlocks ?? []);
-    set('delta', r.delta); set('distance', r.distance);
+    set('delta', r.delta); set('distance', r.distance); set('sigma', r.sigma);
   };
   const applyAll = (from: number) => {
     const next = applyToAllBlocks(c, from);
@@ -117,7 +118,7 @@ export function StrikeBlocksEditor({ c, set, err, spot, first }: {
       from, words: appliedWords(src),
       // A premium's "at least OTM" part is set per block on purpose and is not copied; the other rules are one number, copied whole.
       kept: src.strikeRule === 'premium' ? 'time and distance rule' : 'time',
-      before: { strikeRule: c.strikeRule, strikeStep: c.strikeStep, premium: c.premium, delta: c.delta, distance: c.distance, strikeBlocks: blocks },
+      before: { strikeRule: c.strikeRule, strikeStep: c.strikeStep, premium: c.premium, delta: c.delta, distance: c.distance, sigma: c.sigma, strikeBlocks: blocks },
     });
     putRules(next);
   };
@@ -329,6 +330,7 @@ function RuleFields({ n, rule, onChange, start, range, spot }: {
   const p = rule.premium;
   const delta = rule.delta ?? DEFAULT_DELTA;
   const far = rule.distance ?? DEFAULT_DISTANCE;
+  const sigma = rule.sigma ?? DEFAULT_SIGMA;
   return (
     <>
       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -340,8 +342,9 @@ function RuleFields({ n, rule, onChange, start, range, spot }: {
             strikeRule: v,
             ...(v === 'delta' && !rule.delta ? { delta: { ...DEFAULT_DELTA } } : {}),
             ...(v === 'distance' && !rule.distance ? { distance: { ...DEFAULT_DISTANCE } } : {}),
+            ...(v === 'sigma' && !rule.sigma ? { sigma: { ...DEFAULT_SIGMA } } : {}),
           })}
-          options={[{ v: 'premium', lead: 'By ', label: 'premium' }, { v: 'strict', lead: 'By ', label: 'strike' }, { v: 'delta', lead: 'By ', label: 'delta' }, { v: 'distance', lead: 'By ', label: 'distance' }]}
+          options={[{ v: 'premium', lead: 'By ', label: 'premium' }, { v: 'strict', lead: 'By ', label: 'strike' }, { v: 'delta', lead: 'By ', label: 'delta' }, { v: 'distance', lead: 'By ', label: 'distance' }, { v: 'sigma', lead: 'By ', label: 'σ' }]}
         />
         {rule.strikeRule === 'premium' && (
           <>
@@ -382,7 +385,18 @@ function RuleFields({ n, rule, onChange, start, range, spot }: {
             />
           </>
         )}
+        {rule.strikeRule === 'sigma' && (
+          <span className="inline-flex flex-none items-center gap-1.5">
+            <span className="text-[11.5px] text-muted-foreground">at least</span>
+            <NumberField label={`block ${n} sigma`} unit="σ" value={sigma.k} onChange={(v) => onChange({ sigma: { k: v } })} className="w-[5rem] flex-none" />
+          </span>
+        )}
       </div>
+      {rule.strikeRule === 'sigma' && (
+        <p className="m-0 mt-1 text-[11px] leading-snug text-[var(--dim)]" aria-label={`block ${n} sigma worked out`}>
+          The strike nearest BTC at least {Number.isFinite(sigma.k) ? sigma.k : '—'} expected moves away — one move is BTC × ATM IV × √time to the 5:30 PM settlement.
+        </p>
+      )}
       {rule.strikeRule === 'delta' && (
         <p className="m-0 mt-1 text-[11px] leading-snug text-[var(--dim)]">
           The strike nearest BTC with a delta of {Number.isFinite(delta.max) ? delta.max.toFixed(2) : '—'} or lower.
@@ -442,7 +456,8 @@ function Pills<T extends string>({ label, value, options, onChange }: {
           )}
         >
           {o.lead && <span className="hidden sm:inline">{o.lead}</span>}
-          <span className={o.lead ? 'capitalize sm:normal-case' : undefined}>{o.label}</span>
+          {/* "σ" is left as it is: capitalised it would read Σ. */}
+          <span className={o.lead && /^[a-z]/.test(o.label) ? 'capitalize sm:normal-case' : undefined}>{o.label}</span>
         </button>
       ))}
     </div>

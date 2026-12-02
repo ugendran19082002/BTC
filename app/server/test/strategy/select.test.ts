@@ -615,6 +615,57 @@ test('[critical] a strategy saved before either rule existed picks exactly as it
   assert.equal(pickStrike(BOARD, 'C', cfg({ premium: { mode: 'atLeast', usd: 15 } }))?.strike, 79_800);
 });
 
+/* ------------------------------------------------------------------ by σ (2 Dec 2026) --- */
+
+/*
+ * By σ: the strike nearest the money at least k expected moves from BTC. The board measures each strike's distance in
+ * expected moves (`emBuffer`, spot x ATM IV x the root of the time left), so the rule reads it and nothing else.
+ */
+const sleg = (cp: 'C' | 'P', strike: number, sellPrice: number | null, emBuffer: number | null): Candidate =>
+  ({ cp, strike, sellPrice, pOtm: null, moneyness: 'OTM', emBuffer });
+/** Spot 85,000 with an expected move of 500: each 500 out is one σ. */
+const SIGMAS: Candidate[] = [
+  { ...sleg('C', 85_000, 400, 0), moneyness: 'ATM' },
+  sleg('C', 85_500, 120, 1),
+  sleg('C', 86_000, 40, 2),
+  sleg('C', 86_400, 18, 2.8),
+  sleg('C', 87_000, 6, 4),
+  sleg('P', 84_600, 150, 0.8),
+  sleg('P', 84_000, 45, 2),
+  sleg('P', 83_500, 14, 3),
+];
+const bySigma = (k: number) => cfg({ strikeRule: 'sigma', sigma: { k } });
+
+test('[critical] by σ sells the strike nearest the money at least k expected moves from BTC', () => {
+  assert.equal(pickStrike(SIGMAS, 'C', bySigma(2), AT)?.strike, 86_000, '2.0σ exactly meets "at least 2σ"');
+  assert.equal(pickStrike(SIGMAS, 'C', bySigma(1.75), AT)?.strike, 86_000);
+  assert.equal(pickStrike(SIGMAS, 'C', bySigma(2.5), AT)?.strike, 86_400);
+  assert.equal(pickStrike(SIGMAS, 'P', bySigma(2), AT)?.strike, 84_000);
+  assert.equal(pickStrike(SIGMAS, 'P', bySigma(1), AT)?.strike, 84_000, 'the 0.8σ put is too near');
+});
+
+test('[critical] by σ passes over a strike whose distance is not known, and sells nothing when none is', () => {
+  const board = [sleg('C', 85_500, 120, null), sleg('C', 86_000, 40, Number.NaN), sleg('C', 86_400, 18, 2.8)];
+  assert.equal(pickStrike(board, 'C', bySigma(2), AT)?.strike, 86_400);
+  assert.equal(pickStrike(board.slice(0, 2), 'C', bySigma(2), AT), null, 'no expected move on the board: nothing sold');
+  assert.equal(pickStrike(SIGMAS, 'C', cfg({ strikeRule: 'sigma', sigma: null }), AT), null, 'no number set: nothing sold');
+});
+
+test('by σ refuses in words, and the run\'s line says how far out the strike it sold sat', () => {
+  const none = selectLegs(strat({ strikeRule: 'sigma', sigma: { k: 3.5 }, legs: 'PE' }), SIGMAS, AT);
+  assert.deepEqual(none.legs, []);
+  assert.match(none.refusals[0]!, /PE: no strike listed with a price at least 3\.5σ \(expected moves\) from BTC/);
+  assert.match(selectLegs(strat({ strikeRule: 'sigma', legs: 'CE' }), SIGMAS, AT).refusals[0]!, /the σ rule has no number set/);
+  const sold = selectLegs(strat({ strikeRule: 'sigma', sigma: { k: 2.5 }, legs: 'CE', lots: 2 }), SIGMAS, AT);
+  assert.equal(describeSelection(sold), 'CE 86400 x2 @ 18 (2.80σ from BTC, rule 2.5σ)');
+});
+
+test('[critical] a σ rule is kept on save, and dropped when the strategy picks by anything else', () => {
+  assert.deepEqual(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'sigma', sigma: { k: 1.75 } }).sigma, { k: 1.75 });
+  assert.equal(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'sigma', sigma: { k: 1.75 } }).strikeRule, 'sigma');
+  assert.equal(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'premium' }).sigma ?? null, null);
+});
+
 // ------------------------------------------------------------ the nearest strike a delta rule may sell (18 Oct 2026)
 
 /*

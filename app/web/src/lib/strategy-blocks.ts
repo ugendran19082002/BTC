@@ -1,4 +1,4 @@
-import { MAX_STRIKE_BLOCKS, MAX_STRIKE_STEP, deltaProblem, distanceProblem, elseOtmOf, strikeLabel, type StrategyConfig, type StrikeBlock } from '@/types/strategy';
+import { MAX_STRIKE_BLOCKS, MAX_STRIKE_STEP, deltaProblem, distanceProblem, elseOtmOf, sigmaProblem, strikeLabel, type StrategyConfig, type StrikeBlock } from '@/types/strategy';
 import { hhmmOf, isHhmm, minutesForward, minutesOf, time12 } from '@/lib/time';
 import { minOtmProblems, premiumFallbackProblem } from '@/lib/strategy-exits';
 
@@ -13,12 +13,13 @@ import { minOtmProblems, premiumFallbackProblem } from '@/lib/strategy-exits';
  */
 
 /** How a strike is picked: the fields that say it, on the strategy or on a block. */
-export type StrikePick = Pick<StrategyConfig, 'strikeRule' | 'strikeStep' | 'premium' | 'delta' | 'distance'>;
+export type StrikePick = Pick<StrategyConfig, 'strikeRule' | 'strikeStep' | 'premium' | 'delta' | 'distance' | 'sigma'>;
 
-/** A rule's delta and distance numbers, copied -- each only where it has one, so a rule that never used them carries no key. */
-const numbersOf = (p: Pick<StrikePick, 'delta' | 'distance'>): Pick<StrikeBlock, 'delta' | 'distance'> => ({
+/** A rule's delta, distance and σ numbers, copied -- each only where it has one, so a rule that never used them carries no key. */
+const numbersOf = (p: Pick<StrikePick, 'delta' | 'distance' | 'sigma'>): Pick<StrikeBlock, 'delta' | 'distance' | 'sigma'> => ({
   ...(p.delta ? { delta: { ...p.delta } } : {}),
   ...(p.distance ? { distance: { ...p.distance } } : {}),
+  ...(p.sigma ? { sigma: { ...p.sigma } } : {}),
 });
 /** The rule a block may carry: every one but the wall, which reads as premium. */
 const blockRuleOf = (r: StrategyConfig['strikeRule']): StrikeBlock['strikeRule'] => (r === 'oiWall' ? 'premium' : r);
@@ -122,6 +123,7 @@ export function pickWords(p: StrikePick): string {
     if (!p.distance) return 'distance not set';
     return `≥ ${p.distance.pct}%${p.distance.scale === 'time' ? ' × √hours left' : ''} from BTC`;
   }
+  if (p.strikeRule === 'sigma') return p.sigma ? `≥ ${p.sigma.k}σ from BTC` : 'σ not set';
   const sign = p.premium.mode === 'atLeast' ? '≥' : '≤';
   const f = p.premium.fallbackUsd;
   const m = p.premium.minOtm;
@@ -166,8 +168,8 @@ export function strikeBlockProblems(blocks: StrikeBlock[] | undefined, entryTime
       }
       last = Math.max(last, at);
     }
-    if (b.strikeRule !== 'premium' && b.strikeRule !== 'strict' && b.strikeRule !== 'delta' && b.strikeRule !== 'distance') {
-      say(`Block ${n}: pick the strike by premium, by strike, by delta or by distance.`);
+    if (b.strikeRule !== 'premium' && b.strikeRule !== 'strict' && b.strikeRule !== 'delta' && b.strikeRule !== 'distance' && b.strikeRule !== 'sigma') {
+      say(`Block ${n}: pick the strike by premium, by strike, by delta, by distance or by σ.`);
     } else if (b.strikeRule === 'strict') {
       if (!Number.isInteger(b.strikeStep) || Math.abs(b.strikeStep) > MAX_STRIKE_STEP) {
         say(`Block ${n}: pick a strike between ITM ${MAX_STRIKE_STEP} and OTM ${MAX_STRIKE_STEP}, or at the money.`);
@@ -177,6 +179,9 @@ export function strikeBlockProblems(blocks: StrikeBlock[] | undefined, entryTime
       if (d) say(`Block ${n}: ${d}`);
     } else if (b.strikeRule === 'distance') {
       const d = distanceProblem(b.distance);
+      if (d) say(`Block ${n}: ${d}`);
+    } else if (b.strikeRule === 'sigma') {
+      const d = sigmaProblem(b.sigma);
       if (d) say(`Block ${n}: ${d}`);
     } else if (b.premium.mode !== 'atLeast' && b.premium.mode !== 'atMost') {
       say(`Block ${n}: the premium rule must be "at least" or "at most".`);
@@ -192,7 +197,7 @@ export function strikeBlockProblems(blocks: StrikeBlock[] | undefined, entryTime
 }
 
 /** The fields that hold every block's rule: block 1's on the strategy, the rest in `strikeBlocks`. */
-export type BlockRules = Pick<StrategyConfig, 'strikeRule' | 'strikeStep' | 'premium' | 'delta' | 'distance' | 'strikeBlocks'>;
+export type BlockRules = Pick<StrategyConfig, 'strikeRule' | 'strikeStep' | 'premium' | 'delta' | 'distance' | 'sigma' | 'strikeBlocks'>;
 
 /**
  * "Apply to all blocks" (owner, 8 Oct 2026): one block's premium -- its ≥ or ≤, its number and its "if none"
@@ -216,15 +221,18 @@ export function applyToAllBlocks(c: StrategyConfig, from: number): BlockRules | 
   if (src.strikeRule === 'strict' && (!Number.isInteger(src.strikeStep) || Math.abs(src.strikeStep) > MAX_STRIKE_STEP)) return null;
   if (src.strikeRule === 'delta' && deltaProblem(src.delta)) return null;
   if (src.strikeRule === 'distance' && distanceProblem(src.distance)) return null;
+  if (src.strikeRule === 'sigma' && sigmaProblem(src.sigma)) return null;
   const onto = <T extends Omit<StrikeBlock, 'at'>>(b: T): T => (src.strikeRule === 'strict'
     ? { ...b, strikeRule: 'strict', strikeStep: src.strikeStep }
     : src.strikeRule === 'delta'
       ? { ...b, strikeRule: 'delta', delta: { ...src.delta! } }
       : src.strikeRule === 'distance'
         ? { ...b, strikeRule: 'distance', distance: { ...src.distance! } }
-        : { ...b, strikeRule: 'premium', premium: { ...b.premium, mode: src.premium.mode, usd: src.premium.usd, fallbackUsd: src.premium.fallbackUsd ?? null } });
+        : src.strikeRule === 'sigma'
+          ? { ...b, strikeRule: 'sigma', sigma: { ...src.sigma! } }
+          : { ...b, strikeRule: 'premium', premium: { ...b.premium, mode: src.premium.mode, usd: src.premium.usd, fallbackUsd: src.premium.fallbackUsd ?? null } });
   const first = onto(ownPick(c));
-  return { strikeRule: first.strikeRule, strikeStep: first.strikeStep, premium: first.premium, delta: first.delta, distance: first.distance, strikeBlocks: blocks.map(onto) };
+  return { strikeRule: first.strikeRule, strikeStep: first.strikeStep, premium: first.premium, delta: first.delta, distance: first.distance, sigma: first.sigma, strikeBlocks: blocks.map(onto) };
 }
 
 /** What "Apply to all blocks" copies, in a few words: "≤ $50 (if none, ≤ $60)", "OTM 2", "delta ≤ 0.10". A premium's "at least OTM" rule is not copied, so it is not said. */

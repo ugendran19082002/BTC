@@ -8,7 +8,7 @@ import { entryDue, istDate, istMinutes, nextEntryAt } from '../../strategy/sched
 import { inSignalWindow, perpRiseNow } from '../../strategy/runner.js';
 import { atmIvNow } from '../../market/atm-iv.js';
 import { SKIP_DAYS_KEY, autoAsked, autoPick, methodRecord, runAutoMethodsAlone, skipDaysOf, skipDaysProblem, type AutoAsk, type AutoDeps } from '../../strategy/auto-methods.js';
-import { DEFAULT_CONFIG, tfLabel, GLOBAL_MAX_OPEN_KEY, SIDE_MAX_KEYS, STRIKE_MAX_KEY, strikeMaxOf, strikeMaxProblem, STRIKE_FIXED_KEY, strikeFixedOf, strikeFixedProblem, STRIKE_FULL_KEY, strikeFullOf, strikeFullProblem, ZONE_FRESH_KEY, zoneFreshOf, zoneFreshProblem, MOMENTUM_GUARD_KEY, momentumGuardOf, momentumGuardMerged, momentumGuardProblem, CAP_SWAP_KEY, capSwapOf, capSwapProblem, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapProblem, type SwapSession, REENTRY_KEY, reentryKeepingEntries, reentryOf, reentryProblem, SIGNAL_TFS, globalMaxOpenOf, globalMaxOpenProblem, noEntryWindowAt, noEntryWords, groupNameProblem, sideMaxOf, sideMaxProblem, signalEntriesAllowed, time12, validateConfig, volSourceOf, type AutoExclude, type AutoMethods, type DeltaByVol, type DeltaRule, type SlByVol, type DistanceRule, type ExitStep, type NoEntry, type NoEntryWindow, type SignalRule, type SignalTf, type Strategy, type StrategyConfig, type StrategyGroup, type StrikeBlock } from '../../strategy/types.js';
+import { DEFAULT_CONFIG, tfLabel, GLOBAL_MAX_OPEN_KEY, SIDE_MAX_KEYS, STRIKE_MAX_KEY, strikeMaxOf, strikeMaxProblem, STRIKE_FIXED_KEY, strikeFixedOf, strikeFixedProblem, STRIKE_FULL_KEY, strikeFullOf, strikeFullProblem, ZONE_FRESH_KEY, zoneFreshOf, zoneFreshProblem, MOMENTUM_GUARD_KEY, momentumGuardOf, momentumGuardMerged, momentumGuardProblem, CAP_SWAP_KEY, capSwapOf, capSwapProblem, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapProblem, type SwapSession, REENTRY_KEY, reentryKeepingEntries, reentryOf, reentryProblem, SIGNAL_TFS, globalMaxOpenOf, globalMaxOpenProblem, noEntryWindowAt, noEntryWords, groupNameProblem, sideMaxOf, sideMaxProblem, signalEntriesAllowed, time12, validateConfig, volSourceOf, type AutoExclude, type AutoMethods, type DeltaByVol, type DeltaRule, type SlByVol, type DistanceRule, type SigmaRule, type ExitStep, type NoEntry, type NoEntryWindow, type SignalRule, type SignalTf, type Strategy, type StrategyConfig, type StrategyGroup, type StrikeBlock } from '../../strategy/types.js';
 import { journal as tradeJournal, tradingService, tradingServiceFor } from '../../trading/service.js';
 import { accountOf } from '../account-query.js';
 import { accountKey, accountSetting, groupKey } from '../../db/settings.js';
@@ -90,7 +90,8 @@ export function cleanConfig(raw: unknown): StrategyConfig {
       : c.strikeRule === 'oiWall' ? 'oiWall'
         : c.strikeRule === 'delta' ? 'delta'
           : c.strikeRule === 'distance' ? 'distance'
-            : 'premium',
+            : c.strikeRule === 'sigma' ? 'sigma'
+              : 'premium',
     strikeStep: Math.trunc(Number(c.strikeStep ?? DEFAULT_CONFIG.strikeStep)) || 0,
     premium: {
       mode: c.premium?.mode === 'atMost' ? 'atMost' : 'atLeast',
@@ -193,10 +194,13 @@ export function cleanBlocks(raw: unknown): StrikeBlock[] {
  * still there on the way back to it. A number that cannot be read is left for
  * validation to name, under the rule that reads it.
  */
-function cleanDeltaDistance(o: { delta?: unknown; distance?: unknown }): { delta?: DeltaRule; distance?: DistanceRule } {
+function cleanDeltaDistance(o: { delta?: unknown; distance?: unknown; sigma?: unknown }): { delta?: DeltaRule; distance?: DistanceRule; sigma?: SigmaRule } {
   const d = o.delta as Partial<DeltaRule> | null | undefined;
   const far = o.distance as Partial<DistanceRule> | null | undefined;
+  const sg = o.sigma as Partial<SigmaRule> | null | undefined;
   return {
+    // The sigma rule's number (2 Dec 2026), kept the same way: only when sent.
+    ...(sg && typeof sg === 'object' ? { sigma: { k: Number(sg.k) } } : {}),
     ...(d && typeof d === 'object' ? { delta: { max: Number(d.max), ...cleanMinOtm(d), ...cleanPremiumMax(d) } } : {}),
     ...(far && typeof far === 'object'
       ? { distance: { pct: Number(far.pct), scale: far.scale as unknown as DistanceRule['scale'] } }

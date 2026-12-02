@@ -1,4 +1,4 @@
-import { CHAIN_PTS, SKIP_SL_NEEDS_STOP, autoMethodsProblems, deltaByVolProblems, slByVolProblems, MAX_SCORE, MAX_SIGNAL_OPEN, MAX_SL_PTS, MAX_STRIKE_STEP, SIGNAL_TFS, deltaProblem, distanceProblem, ptsWhere, type PtsKey, type SignalTf, type StrategyConfig } from '@/types/strategy';
+import { CHAIN_PTS, SKIP_SL_NEEDS_STOP, autoMethodsProblems, deltaByVolProblems, slByVolProblems, MAX_SCORE, MAX_SIGNAL_OPEN, MAX_SL_PTS, MAX_STRIKE_STEP, SIGNAL_TFS, deltaProblem, distanceProblem, sigmaProblem, ptsWhere, type PtsKey, type SignalTf, type StrategyConfig } from '@/types/strategy';
 import { isHhmm, minutesForward, minutesOf, minutesToSettlement, time12 } from '@/lib/time';
 import { exitRuleProblems, exitRules, minOtmProblems, premiumFallbackProblem } from '@/lib/strategy-exits';
 import { strikeBlockProblems } from '@/lib/strategy-blocks';
@@ -21,7 +21,7 @@ const LAUNCH_AUCTION_MIN = 5;
 
 export type FormField =
   | 'name' | 'entryTime' | 'exitTime' | 'weekdays' | 'graceMin' | 'noEntry'
-  | 'legs' | 'strikeRule' | 'strikeStep' | 'premium' | 'premiumFallback' | 'premiumMinOtm' | 'delta' | 'distance' | 'strikeBlocks' | 'minPremium' | 'lots'
+  | 'legs' | 'strikeRule' | 'strikeStep' | 'premium' | 'premiumFallback' | 'premiumMinOtm' | 'delta' | 'distance' | 'sigma' | 'strikeBlocks' | 'minPremium' | 'lots'
   | 'entryLimit' | 'crossAfterSec' | 'maxCrossSpreadPct' | 'takeProfitPct' | 'stopLossPct'
   | 'signalMode' | 'signalTf' | 'signalSlPts' | 'signalScore' | 'signalMethods' | 'signalTarget' | 'maxOpen' | 'autoMethods' | 'deltaByVol' | 'slByVol' | 'skipPerp' | 'sides';
 
@@ -29,7 +29,7 @@ export type Problem = { field: FormField; tab: FormTab; message: string };
 
 const TAB: Record<FormField, FormTab> = {
   name: 'when', entryTime: 'when', exitTime: 'when', weekdays: 'when', graceMin: 'when', noEntry: 'when',
-  legs: 'sell', strikeRule: 'sell', strikeStep: 'sell', premium: 'sell', premiumFallback: 'sell', premiumMinOtm: 'sell', delta: 'sell', distance: 'sell', strikeBlocks: 'sell', minPremium: 'sell', lots: 'sell',
+  legs: 'sell', strikeRule: 'sell', strikeStep: 'sell', premium: 'sell', premiumFallback: 'sell', premiumMinOtm: 'sell', delta: 'sell', distance: 'sell', sigma: 'sell', strikeBlocks: 'sell', minPremium: 'sell', lots: 'sell',
   entryLimit: 'trade', crossAfterSec: 'trade', maxCrossSpreadPct: 'trade', takeProfitPct: 'trade', stopLossPct: 'trade',
   signalMode: 'signal', signalTf: 'signal', signalSlPts: 'signal', signalScore: 'signal', signalMethods: 'signal', signalTarget: 'trade', maxOpen: 'trade', autoMethods: 'signal', deltaByVol: 'sell', slByVol: 'trade', skipPerp: 'trade', sides: 'trade',
 };
@@ -69,6 +69,10 @@ export function strategyProblems(c: StrategyConfig, name: string): Problem[] {
   if (c.strikeRule === 'delta') {
     const d = deltaProblem(c.delta);
     if (d) say('delta', d);
+  }
+  if (c.strikeRule === 'sigma') {
+    const d = sigmaProblem(c.sigma);
+    if (d) say('sigma', d);
   }
   if (c.strikeRule === 'distance') {
     const d = distanceProblem(c.distance);

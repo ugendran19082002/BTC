@@ -347,7 +347,7 @@ describe('by delta and by distance', () => {
     expect(say({ ...byDelta('21:35', 0.1), delta: null })).toEqual(['Block 2: Delta must be between 0.01 and 0.50.']);
     expect(say(byDistance('21:35', 0.45, 'time'))).toEqual([]);
     expect(say(byDistance('21:35', 0, 'fixed'))).toEqual(['Block 2: The distance from BTC must be above 0% and at most 20%.']);
-    expect(say({ ...byDelta('21:35', 0.1), strikeRule: 'oiWall' as never })).toEqual(['Block 2: pick the strike by premium, by strike, by delta or by distance.']);
+    expect(say({ ...byDelta('21:35', 0.1), strikeRule: 'oiWall' as never })).toEqual(['Block 2: pick the strike by premium, by strike, by delta, by distance or by σ.']);
   });
 
   it('[critical] the form says a delta or a distance that cannot be saved, only under the rule that reads it', () => {
@@ -383,5 +383,40 @@ describe('by delta and by distance', () => {
     expect(describeStrategy(cfg({ strikeRule: 'delta', delta: { max: 0.1 } }))).toMatch(/nearest strike with a delta of 0\.10 or less/);
     expect(describeStrategy(cfg({ strikeRule: 'distance', distance: { pct: 0.45, scale: 'time' } }))).toMatch(/at least 0\.45% × √hours left from BTC/);
     expect(describeStrategy(cfg({ strikeRule: 'distance', distance: { pct: 1.5, scale: 'fixed' } }))).toMatch(/at least 1\.5% from BTC/);
+  });
+});
+
+describe('by σ (2 Dec 2026)', () => {
+  const bySigma = (at: string, k: number): StrikeBlock => ({ at, strikeRule: 'sigma', strikeStep: 0, premium: { mode: 'atMost', usd: 50, fallbackUsd: null }, sigma: { k } });
+  const cfg = (over: Partial<StrategyConfig>): StrategyConfig => ({ ...DEFAULT_CONFIG, trigger: 'signal', signal: { ...DEFAULT_SIGNAL_RULE, methods: ['breakout'] }, entryTime: '07:00', exitTime: '17:29', ...over });
+
+  it('[critical] a σ block is said in a few words, and the preview names the rule', () => {
+    expect(pickWords(bySigma('13:00', 1.75))).toBe('≥ 1.75σ from BTC');
+    expect(pickWords({ ...bySigma('13:00', 2), sigma: null })).toBe('σ not set');
+    expect(describeStrategy(cfg({ strikeRule: 'sigma', sigma: { k: 2 } }))).toMatch(/at least 2σ/);
+  });
+
+  it('[critical] a σ rule is held to 0.5–4, on the strategy and on a block, in the server\'s words', () => {
+    const BAD = 'σ must be between 0.5 and 4 expected moves.';
+    const said = (over: Partial<StrategyConfig>) => strategyProblems(cfg(over), 'x').filter((p) => p.field === 'sigma').map((p) => p.message);
+    expect(said({ strikeRule: 'sigma' })).toEqual([BAD]);
+    expect(said({ strikeRule: 'sigma', sigma: { k: 4.5 } })).toEqual([BAD]);
+    expect(said({ strikeRule: 'sigma', sigma: { k: 2 } })).toEqual([]);
+    expect(said({ strikeRule: 'premium', sigma: { k: 9 } })).toEqual([]);
+    const say = (b: StrikeBlock) => strikeBlockProblems([b], '07:00', '17:29').map((p) => p.message);
+    expect(say(bySigma('13:00', 0.4))).toEqual([`Block 2: ${BAD}`]);
+    expect(say(bySigma('13:00', 1.8))).toEqual([]);
+  });
+
+  it('[critical] splitting carries the σ on, and "Apply to all blocks" copies it whole', () => {
+    const c = cfg({ strikeRule: 'sigma', sigma: { k: 2 }, strikeBlocks: [] });
+    const cut = splitBlocks(c, 180);
+    expect(cut.length).toBeGreaterThan(0);
+    expect(cut.every((b) => b.strikeRule === 'sigma' && b.sigma?.k === 2)).toBe(true);
+    const mixed = cfg({ strikeRule: 'premium', strikeBlocks: [bySigma('13:00', 1.75), { ...bySigma('15:00', 1), strikeRule: 'delta', delta: { max: 0.09 } }] });
+    const all = applyToAllBlocks(mixed, 1)!;
+    expect([all.strikeRule, all.sigma]).toEqual(['sigma', { k: 1.75 }]);
+    expect(all.strikeBlocks!.map((b) => [b.strikeRule, b.sigma])).toEqual([['sigma', { k: 1.75 }], ['sigma', { k: 1.75 }]]);
+    expect(applyToAllBlocks(cfg({ strikeRule: 'premium', strikeBlocks: [bySigma('13:00', 9)] }), 1)).toBeNull();
   });
 });

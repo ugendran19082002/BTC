@@ -95,7 +95,7 @@ describe('StrikeBlocksEditor: by delta and by distance', () => {
   it('[critical] one rule all the time: "By delta" starts at 0.10, a quick pick sets the number, and the form holds what is saved', () => {
     render(<Form start={ONE_RULE} />);
     expect(within(screen.getByRole('radiogroup', { name: 'strike rule' })).getAllByRole('radio').map((r) => r.textContent))
-      .toEqual(['By premium', 'By strike', 'By delta', 'By distance']);
+      .toEqual(['By premium', 'By strike', 'By delta', 'By distance', 'By σ']);
     pick('strike rule', 'By delta');
     expect(latest.strikeRule).toBe('delta');
     expect(latest.delta).toEqual({ max: 0.1 });
@@ -169,5 +169,57 @@ describe('StrikeBlocksEditor: by delta and by distance', () => {
     render(<Form start={{ ...START, strikeBlocks: [{ ...block('21:35', 30), strikeRule: 'delta', delta: { max: 0.9 } }, block('01:35', 15)] }} />);
     expect(screen.getByRole('button', { name: 'apply block 2 to all 3 blocks' })).toBeDisabled();
     expect(screen.getByRole('listitem', { name: 'block 2' })).toHaveTextContent('Block 2: Delta must be between 0.01 and 0.50.');
+  });
+});
+
+/*
+ * By σ (owner, 2 Dec 2026: "σ -- a new tab beside By distance"): the strike nearest BTC at least k expected moves
+ * away, for the whole window or for a block of it.
+ */
+describe('StrikeBlocksEditor: by σ', () => {
+  it('[critical] one rule all the time: "By σ" starts at 2σ, a quick pick sets the number, and the premium is kept for the way back', () => {
+    render(<Form start={ONE_RULE} />);
+    pick('strike rule', 'By σ');
+    expect(latest.strikeRule).toBe('sigma');
+    expect(latest.sigma).toEqual({ k: 2 });
+    expect((screen.getByLabelText('sigma') as HTMLInputElement).value).toBe('2');
+    expect(screen.getByRole('button', { name: '2σ' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: '1.75σ' }));
+    expect(latest.sigma).toEqual({ k: 1.75 });
+    expect(screen.getByText(/at least 1\.75 expected moves away/)).toBeInTheDocument();
+    pick('strike rule', 'By premium');
+    expect(latest.premium).toEqual(START.premium);
+    expect(latest.sigma).toEqual({ k: 1.75 });
+  });
+
+  it('[critical] a block by σ: a tab beside "By distance", its own number, and the other blocks untouched', () => {
+    render(<Form />);
+    expect(within(screen.getByRole('radiogroup', { name: 'block 2 strike rule' })).getAllByRole('radio').map((r) => r.getAttribute('aria-label')))
+      .toEqual(['By premium', 'By strike', 'By delta', 'By distance', 'By σ']);
+    pick('block 2 strike rule', 'By σ');
+    expect(latest.strikeBlocks![0]).toMatchObject({ at: '21:35', strikeRule: 'sigma', sigma: { k: 2 } });
+    fireEvent.change(screen.getByLabelText('block 2 sigma'), { target: { value: '1.8' } });
+    expect(latest.strikeBlocks![0]!.sigma).toEqual({ k: 1.8 });
+    expect(screen.getByLabelText('block 2 sigma worked out')).toHaveTextContent('at least 1.8 expected moves away');
+    expect(latest.strikeRule).toBe('premium');
+    expect(latest.strikeBlocks![1]!.strikeRule).toBe('premium');
+    expect(latest.sigma).toBeUndefined();
+  });
+
+  it('[critical] block 1 by σ goes on every block with "Apply to all blocks", and comes back with Undo', () => {
+    render(<Form />);
+    pick('block 1 strike rule', 'By σ');
+    expect([latest.strikeRule, latest.sigma]).toEqual(['sigma', { k: 2 }]);
+    fireEvent.click(screen.getByRole('button', { name: 'apply block 1 to all 3 blocks' }));
+    expect(latest.strikeBlocks!.map((b) => [b.strikeRule, b.sigma])).toEqual([['sigma', { k: 2 }], ['sigma', { k: 2 }]]);
+    expect(screen.getByRole('status')).toHaveTextContent('Block 1\'s rule, ≥ 2σ from BTC, is now on all 3 blocks.');
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(latest.strikeBlocks!.map((b) => b.strikeRule)).toEqual(['premium', 'premium']);
+  });
+
+  it('a σ that cannot be saved is said under its block and greys "Apply to all blocks"', () => {
+    render(<Form start={{ ...START, strikeBlocks: [{ ...block('21:35', 30), strikeRule: 'sigma', sigma: { k: 9 } }, block('01:35', 15)] }} />);
+    expect(screen.getByRole('button', { name: 'apply block 2 to all 3 blocks' })).toBeDisabled();
+    expect(screen.getByRole('listitem', { name: 'block 2' })).toHaveTextContent('Block 2: σ must be between 0.5 and 4 expected moves.');
   });
 });

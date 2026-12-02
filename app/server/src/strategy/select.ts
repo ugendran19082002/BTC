@@ -18,7 +18,7 @@ import { DEFAULT_WALL_WITHIN_EM } from '../domain/structure.js';
  * Rs -1,241, atMost Rs +9,881 at Rs -721. Neither is the right answer in
  * general, which is why it is a setting.
  */
-import type { DeltaRule, DistanceRule, StrategyConfig } from './types.js';
+import type { DeltaRule, DistanceRule, SigmaRule, StrategyConfig } from './types.js';
 import { distanceNeeded, elseOtmOf, strikeLabel, type Strategy } from './types.js';
 
 /** Only the parts of a scored leg this decision needs. */
@@ -73,6 +73,9 @@ export type Chosen = {
   /** Set when a distance rule chose it: how far the strike sits from BTC, and how far the rule asked for, in percent. */
   distancePct?: number;
   distanceNeedPct?: number;
+  /** Set when a sigma rule chose it: how many expected moves the strike sits from BTC, and how many the rule asked for. */
+  sigmaAway?: number;
+  sigmaNeed?: number;
 };
 
 export type Selection = {
@@ -187,6 +190,7 @@ function pickStrikeHow(
     return { ...orElse, viaElse: true, premiumPick: first.pick };
   }
   if (cfg.strikeRule === 'distance') return own(pickByDistance(otm, cp, cfg.distance, opts));
+  if (cfg.strikeRule === 'sigma') return own(pickBySigma(otm, cp, cfg.sigma));
 
   /*
    * The wall: the strike on this side with the most open interest.
@@ -331,6 +335,17 @@ export function pickByDistance(
   return outwardOf(otm, cp).find((l) => distancePctOf(l.strike, spot) >= need) ?? null;
 }
 
+/**
+ * By sigma (2 Dec 2026): the strike nearest the money at least `k` expected moves from BTC. The board measures each
+ * strike's distance in expected moves (`emBuffer`: spot x ATM IV x the root of the time left); a strike whose distance
+ * is not known is passed over, never guessed -- with none known, nothing is sold.
+ */
+export function pickBySigma(otm: readonly Candidate[], cp: 'C' | 'P', rule: SigmaRule | null | undefined): Candidate | null {
+  const k = rule?.k;
+  if (typeof k !== 'number' || !(k > 0)) return null;
+  return outwardOf(otm, cp).find((l) => typeof l.emBuffer === 'number' && Number.isFinite(l.emBuffer) && l.emBuffer >= k - 1e-9) ?? null;
+}
+
 /** Why a leg found no strike, for the rules that have no else: one line for the run's record. */
 function noStrikeWords(leg: 'CE' | 'PE', cfg: StrategyConfig, opts: SelectOptions): string {
   if (cfg.strikeRule === 'strict') return `${leg}: no ${strikeLabel(cfg.strikeStep)} strike listed with a price`;
@@ -341,6 +356,10 @@ function noStrikeWords(leg: 'CE' | 'PE', cfg: StrategyConfig, opts: SelectOption
     return cfg.delta
       ? `${leg}: no strike out of the money with a delta at or under ${cfg.delta.max}`
       : `${leg}: the delta rule has no number set`;
+  }
+  if (cfg.strikeRule === 'sigma') {
+    if (!cfg.sigma) return `${leg}: the σ rule has no number set`;
+    return `${leg}: no strike listed with a price at least ${cfg.sigma.k}σ (expected moves) from BTC`;
   }
   if (cfg.strikeRule === 'distance') {
     if (!cfg.distance) return `${leg}: the distance rule has no number set`;
@@ -436,6 +455,7 @@ export function selectLegs(
           distancePct: distancePctOf(c.strike, opts.spot!),
           distanceNeedPct: distanceNeeded(cfg.distance, opts.hoursToExpiry) ?? undefined,
         } : {}),
+        ...(cfg.strikeRule === 'sigma' && cfg.sigma && typeof c.emBuffer === 'number' ? { sigmaAway: c.emBuffer, sigmaNeed: cfg.sigma.k } : {}),
       };
     }),
     refusals,
@@ -465,7 +485,7 @@ export function elseWords(l: Pick<Chosen, 'minOtm' | 'elseOtm' | 'premiumPick' |
  * " (1.92% from BTC, rule 1.85%)". Nothing for any other leg. Written into the
  * run's line beside the strike, as the else's words are.
  */
-export function ruleWords(l: Pick<Chosen, 'delta' | 'distancePct' | 'distanceNeedPct' | 'premiumMax' | 'capFrom'>): string {
+export function ruleWords(l: Pick<Chosen, 'delta' | 'distancePct' | 'distanceNeedPct' | 'premiumMax' | 'capFrom' | 'sigmaAway' | 'sigmaNeed'>): string {
   // The premium cap's move (30 Nov 2026): " (delta 0.09 · 61200 @ 52 over the $45 cap — went further out)".
   const moved = l.capFrom && l.premiumMax !== undefined
     ? ` · ${l.capFrom.strike} @ ${l.capFrom.price} over the $${l.premiumMax} cap — went further out`
@@ -475,6 +495,7 @@ export function ruleWords(l: Pick<Chosen, 'delta' | 'distancePct' | 'distanceNee
   if (l.distancePct !== undefined) {
     return ` (${l.distancePct.toFixed(2)}% from BTC${l.distanceNeedPct !== undefined ? `, rule ${l.distanceNeedPct.toFixed(2)}%` : ''})`;
   }
+  if (l.sigmaAway !== undefined) return ` (${l.sigmaAway.toFixed(2)}σ from BTC${l.sigmaNeed !== undefined ? `, rule ${l.sigmaNeed}σ` : ''})`;
   return '';
 }
 
