@@ -3,7 +3,7 @@ import { ChevronDown, Loader2 } from 'lucide-react';
 import { SheetFooter } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import {
-  DAY_NAMES, DEFAULT_DELTA, DEFAULT_DELTA_PREMIUM_CAP, DEFAULT_MAX_SPREAD_PCT, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, DEFAULT_MIN_OTM, DEFAULT_SIGMA, DELTA_PRESETS, SIGMA_PRESETS, MAX_NO_ENTRY_WINDOWS, MAX_STRIKE_STEP, PREMIUM_MODE_LABEL,
+  DAY_NAMES, DEFAULT_DELTA, DEFAULT_DELTA_PREMIUM_CAP, DEFAULT_MAX_SPREAD_PCT, DEFAULT_DISTANCE, DEFAULT_FIXED_DISTANCE_PCT, DEFAULT_MIN_OTM, DEFAULT_SIGMA, DEFAULT_SIGMA_ELSE_DELTA, DELTA_PRESETS, SIGMA_PRESETS, MAX_NO_ENTRY_WINDOWS, MAX_STRIKE_STEP, PREMIUM_MODE_LABEL,
   distanceNeeded, strikeLabel, type DeltaRule, type DistanceRule, type SigmaRule, type NoEntry, type NoEntryWindow, type StrategyConfig,
 } from '@/types/strategy';
 import { nextWindow, noEntryWords, pickerBounds, suggestedWindow } from '@/lib/strategy-no-entry';
@@ -528,11 +528,11 @@ export function SigmaFields({ rule, onChange, error }: { rule: SigmaRule; onChan
   return (
     <Stack label="σ from BTC — at least" error={error} className="mt-3" hint="higher is further from BTC: less premium, less risk">
       <div className="flex flex-wrap items-center gap-2">
-        <NumberField label="sigma" unit="σ" value={rule.k} onChange={(n) => onChange({ k: n })} invalid={Boolean(error)} className="w-24" />
+        <NumberField label="sigma" unit="σ" value={rule.k} onChange={(n) => onChange({ ...rule, k: n })} invalid={Boolean(error)} className="w-24" />
         <div role="group" aria-label="sigma quick picks" className="flex gap-1">
           {SIGMA_PRESETS.map((k) => (
             <button
-              key={k} type="button" aria-pressed={rule.k === k} onClick={() => onChange({ k })}
+              key={k} type="button" aria-pressed={rule.k === k} onClick={() => onChange({ ...rule, k })}
               className={cn('m-0 h-9 min-w-[2.75rem] appearance-none rounded-md border border-solid px-2 font-[inherit] text-[12px] font-medium tabular-nums',
                 rule.k === k ? 'border-[var(--accent)] bg-[var(--accent-fill)] text-white' : 'border-[var(--line)] bg-transparent text-muted-foreground')}
             >
@@ -549,7 +549,33 @@ export function SigmaFields({ rule, onChange, error }: { rule: SigmaRule; onChan
         Replayed 13 Oct – 2 Dec 2026 at 2 lots: 2σ (about delta 0.03) lost far less than delta 0.13 but made less too; after
         about 1 PM a 2σ strike rarely pays the minimum premium. The minimum premium still applies.
       </p>
+      <SigmaElseField rule={rule} onChange={onChange} />
     </Stack>
+  );
+}
+
+/**
+ * The σ rule's else (3 Dec 2026, owner): when no strike k expected moves out pays the minimum premium, sell the same
+ * side's strike nearest BTC at or under a delta instead of skipping that side. Off unless ticked; ticking starts it at 0.10.
+ */
+export function SigmaElseField({ rule, onChange, label = 'sigma else delta' }: { rule: SigmaRule; onChange: (d: SigmaRule) => void; label?: string }) {
+  const on = rule.elseDelta !== null && rule.elseDelta !== undefined;
+  return (
+    <div className="mt-2.5">
+      <label className="flex items-center gap-2 text-[12.5px]">
+        <input
+          type="checkbox" checked={on} aria-label={`${label} on`}
+          onChange={(e) => onChange({ ...rule, elseDelta: e.target.checked ? DEFAULT_SIGMA_ELSE_DELTA : null })}
+        />
+        If no σ strike pays the minimum premium, sell delta at most
+        {on && <NumberField label={label} value={rule.elseDelta as number} onChange={(n) => onChange({ ...rule, elseDelta: n })} className="w-20" />}
+      </label>
+      <p className="m-0 mt-1 text-[11px] leading-snug text-[var(--dim)]">
+        {on
+          ? 'That side\'s strike nearest BTC with a delta this low or lower that pays the minimum premium. Replayed 13 Oct – 3 Dec 2026 on High at 2σ with 0.10: about ₹14k more net, but about ₹20k more loss and bad days worse.'
+          : 'Off: a side with no σ strike paying the minimum premium is skipped.'}
+      </p>
+    </div>
   );
 }
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { describeSelection, elseWords, pickStrike, selectLegs, type Candidate } from '../../src/strategy/select.js';
-import { DEFAULT_CONFIG, deltaProblem, type Strategy, type StrategyConfig } from '../../src/strategy/types.js';
+import { DEFAULT_CONFIG, deltaProblem, sigmaProblem, type Strategy, type StrategyConfig } from '../../src/strategy/types.js';
 import { cleanConfig } from '../../src/http/routes/strategy.routes.js';
 
 /**
@@ -664,6 +664,57 @@ test('[critical] a σ rule is kept on save, and dropped when the strategy picks 
   assert.deepEqual(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'sigma', sigma: { k: 1.75 } }).sigma, { k: 1.75 });
   assert.equal(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'sigma', sigma: { k: 1.75 } }).strikeRule, 'sigma');
   assert.equal(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'premium' }).sigma ?? null, null);
+});
+
+/* ------------------------------------------------------- the σ rule's else delta (3 Dec 2026) --- */
+
+/*
+ * Owner, 3 Dec 2026: when σ finds no strike, or none paying the minimum premium, sell the same side's strike nearest
+ * the money at or under a delta instead of skipping the side. Off unless `elseDelta` is set.
+ */
+const eleg = (cp: 'C' | 'P', strike: number, sellPrice: number, emBuffer: number, delta: number): Candidate =>
+  ({ ...sleg(cp, strike, sellPrice, emBuffer), delta });
+/** The calls at 2σ pay $6; the 0.10-delta call pays $30; the puts at 2σ pay $14. */
+const ELSE_BOARD: Candidate[] = [
+  eleg('C', 85_500, 120, 1, 0.3),
+  eleg('C', 85_800, 30, 1.6, 0.1),
+  eleg('C', 86_000, 6, 2, 0.05),
+  eleg('C', 86_400, 3, 2.8, 0.02),
+  eleg('P', 84_600, 150, 0.8, -0.3),
+  eleg('P', 84_000, 14, 2, -0.06),
+];
+const sigmaElse = (elseDelta: number | null, minPremiumUsd = 10) => cfg({ strikeRule: 'sigma', sigma: { k: 2, elseDelta }, minPremiumUsd });
+
+test('[critical] the σ else is off unless set: σ picks exactly as before', () => {
+  assert.equal(pickStrike(ELSE_BOARD, 'C', cfg({ strikeRule: 'sigma', sigma: { k: 2 }, minPremiumUsd: 10 }), AT)?.strike, 86_000);
+  assert.equal(pickStrike(ELSE_BOARD, 'C', sigmaElse(null), AT)?.strike, 86_000, 'unticked (null): unchanged');
+});
+
+test('[critical] a σ strike under the minimum premium gives way to the same side\'s strike at or under the else delta', () => {
+  assert.equal(pickStrike(ELSE_BOARD, 'C', sigmaElse(0.1), AT)?.strike, 85_800, 'σ call pays $6 < $10: the 0.10 call');
+  assert.equal(pickStrike(ELSE_BOARD, 'P', sigmaElse(0.1), AT)?.strike, 84_000, 'σ put pays $14: σ stands');
+  assert.equal(pickStrike(ELSE_BOARD, 'C', sigmaElse(0.1, 5), AT)?.strike, 86_000, 'σ call pays the $5 floor: σ stands');
+  // σ finds nothing at all (3.5σ is past the board): the else still sells.
+  assert.equal(pickStrike(ELSE_BOARD, 'C', cfg({ strikeRule: 'sigma', sigma: { k: 3.5, elseDelta: 0.1 }, minPremiumUsd: 10 }), AT)?.strike, 85_800);
+  // Nothing at or under the delta pays the floor: σ's own answer, as before.
+  assert.equal(pickStrike(ELSE_BOARD, 'C', sigmaElse(0.04), AT)?.strike, 86_000);
+});
+
+test('the σ else says what it did, and refuses in words when it finds nothing', () => {
+  const sold = selectLegs(strat({ strikeRule: 'sigma', sigma: { k: 2, elseDelta: 0.1 }, minPremiumUsd: 10, legs: 'CE', lots: 2 }), ELSE_BOARD, AT);
+  assert.equal(describeSelection(sold), 'CE 85800 x2 @ 30 (no 2σ strike paying the floor — else delta 0.10, at most 0.1)');
+  const none = selectLegs(strat({ strikeRule: 'sigma', sigma: { k: 3.5, elseDelta: 0.04 }, minPremiumUsd: 10, legs: 'CE' }), ELSE_BOARD, AT);
+  assert.deepEqual(none.legs, []);
+  assert.match(none.refusals[0]!, /at least 3\.5σ \(expected moves\) from BTC, nor one at or under delta 0\.04 paying \$10/);
+});
+
+test('[critical] the σ else delta is kept on save, and checked', () => {
+  assert.deepEqual(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'sigma', sigma: { k: 2, elseDelta: 0.1 } }).sigma, { k: 2, elseDelta: 0.1 });
+  assert.deepEqual(cleanConfig({ ...DEFAULT_CONFIG, strikeRule: 'sigma', sigma: { k: 2, elseDelta: null } }).sigma, { k: 2 });
+  assert.equal(sigmaProblem({ k: 2, elseDelta: 0.1 }), null);
+  assert.equal(sigmaProblem({ k: 2, elseDelta: null }), null);
+  assert.match(sigmaProblem({ k: 2, elseDelta: 0 })!, /else delta/);
+  assert.match(sigmaProblem({ k: 2, elseDelta: 0.6 })!, /else delta/);
 });
 
 // ------------------------------------------------------------ the nearest strike a delta rule may sell (18 Oct 2026)

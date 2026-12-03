@@ -76,6 +76,8 @@ export type Chosen = {
   /** Set when a sigma rule chose it: how many expected moves the strike sits from BTC, and how many the rule asked for. */
   sigmaAway?: number;
   sigmaNeed?: number;
+  /** Set when the σ rule found none (or none paying the floor) and its else delta sold this: the else's delta (3 Dec 2026). */
+  sigmaElseDelta?: number;
 };
 
 export type Selection = {
@@ -157,7 +159,7 @@ function pickStrikeHow(
   cp: 'C' | 'P',
   cfg: StrategyConfig,
   opts: SelectOptions,
-): { pick: Candidate | null; viaElse: boolean; premiumPick: Candidate | null; capFrom?: Candidate } {
+): { pick: Candidate | null; viaElse: boolean; premiumPick: Candidate | null; capFrom?: Candidate; sigmaElse?: boolean } {
   const own = (pick: Candidate | null) => ({ pick, viaElse: false, premiumPick: pick });
   const priced = candidates.filter((l) => l.cp === cp && (l.sellPrice ?? 0) > 0);
   if (cfg.strikeRule === 'strict') return own(pickByPosition(priced, cp, cfg.strikeStep ?? 0));
@@ -190,7 +192,21 @@ function pickStrikeHow(
     return { ...orElse, viaElse: true, premiumPick: first.pick };
   }
   if (cfg.strikeRule === 'distance') return own(pickByDistance(otm, cp, cfg.distance, opts));
-  if (cfg.strikeRule === 'sigma') return own(pickBySigma(otm, cp, cfg.sigma));
+  if (cfg.strikeRule === 'sigma') {
+    /*
+     * The σ rule's else (3 Dec 2026, off unless set): where σ finds no strike, or its strike pays under the strategy's
+     * minimum premium (the floor the order would be refused at), the same side's strike nearest the money at or under
+     * `elseDelta` that pays the floor. Nothing there either: σ's own answer, refused as before. A strategy with no
+     * minimum premium of its own has no floor here (the desk's default still refuses an order under it).
+     */
+    const bySigma = pickBySigma(otm, cp, cfg.sigma);
+    const e = cfg.sigma?.elseDelta;
+    if (e === null || e === undefined || !(e > 0)) return own(bySigma);
+    const floor = cfg.minPremiumUsd ?? 0;
+    if (bySigma && (bySigma.sellPrice ?? 0) >= floor) return own(bySigma);
+    const orElse = pickByDelta(otm.filter((l) => (l.sellPrice ?? 0) >= floor), cp, { max: e });
+    return orElse ? { pick: orElse, viaElse: false, premiumPick: bySigma, sigmaElse: true } : own(bySigma);
+  }
 
   /*
    * The wall: the strike on this side with the most open interest.
@@ -359,7 +375,8 @@ function noStrikeWords(leg: 'CE' | 'PE', cfg: StrategyConfig, opts: SelectOption
   }
   if (cfg.strikeRule === 'sigma') {
     if (!cfg.sigma) return `${leg}: the σ rule has no number set`;
-    return `${leg}: no strike listed with a price at least ${cfg.sigma.k}σ (expected moves) from BTC`;
+    return `${leg}: no strike listed with a price at least ${cfg.sigma.k}σ (expected moves) from BTC`
+      + (cfg.sigma.elseDelta != null ? `, nor one at or under delta ${cfg.sigma.elseDelta}${cfg.minPremiumUsd != null ? ` paying $${cfg.minPremiumUsd}` : ''}` : '');
   }
   if (cfg.strikeRule === 'distance') {
     if (!cfg.distance) return `${leg}: the distance rule has no number set`;
@@ -390,12 +407,14 @@ export function selectLegs(
   const picked = new Map<'CE' | 'PE', Candidate>();
   const viaElse = new Map<'CE' | 'PE', Candidate | null>();
   const capFrom = new Map<'CE' | 'PE', Candidate>();
+  const sigmaElse = new Set<'CE' | 'PE'>();
   const cap = cfg.strikeRule === 'delta' ? cfg.delta?.premiumMax ?? null : null;
 
   for (const leg of wanted) {
     const how = pickStrikeHow(candidates, SIDE[leg], cfg, opts);
     const chosen = how.pick;
     if (how.viaElse) viaElse.set(leg, how.premiumPick);
+    if (how.sigmaElse) sigmaElse.add(leg);
     if (how.capFrom) capFrom.set(leg, how.capFrom);
     if (!chosen && how.capFrom) {
       // The premium cap found nothing further out: what it passed over, and that nothing beyond paid under it.
@@ -456,6 +475,9 @@ export function selectLegs(
           distanceNeedPct: distanceNeeded(cfg.distance, opts.hoursToExpiry) ?? undefined,
         } : {}),
         ...(cfg.strikeRule === 'sigma' && cfg.sigma && typeof c.emBuffer === 'number' ? { sigmaAway: c.emBuffer, sigmaNeed: cfg.sigma.k } : {}),
+        ...(sigmaElse.has(leg) && cfg.sigma?.elseDelta != null
+          ? { sigmaElseDelta: cfg.sigma.elseDelta, sigmaNeed: cfg.sigma.k, ...(c.delta != null ? { delta: Math.abs(c.delta) } : {}) }
+          : {}),
       };
     }),
     refusals,
@@ -485,7 +507,11 @@ export function elseWords(l: Pick<Chosen, 'minOtm' | 'elseOtm' | 'premiumPick' |
  * " (1.92% from BTC, rule 1.85%)". Nothing for any other leg. Written into the
  * run's line beside the strike, as the else's words are.
  */
-export function ruleWords(l: Pick<Chosen, 'delta' | 'distancePct' | 'distanceNeedPct' | 'premiumMax' | 'capFrom' | 'sigmaAway' | 'sigmaNeed'>): string {
+export function ruleWords(l: Pick<Chosen, 'delta' | 'distancePct' | 'distanceNeedPct' | 'premiumMax' | 'capFrom' | 'sigmaAway' | 'sigmaNeed' | 'sigmaElseDelta'>): string {
+  // The σ rule's else (3 Dec 2026): " (no 2σ strike paying the floor — else delta 0.08, at most 0.10)".
+  if (l.sigmaElseDelta !== undefined) {
+    return ` (no ${l.sigmaNeed ?? ''}σ strike paying the floor — else delta ${l.delta !== undefined ? l.delta.toFixed(2) : '?'}, at most ${l.sigmaElseDelta})`;
+  }
   // The premium cap's move (30 Nov 2026): " (delta 0.09 · 61200 @ 52 over the $45 cap — went further out)".
   const moved = l.capFrom && l.premiumMax !== undefined
     ? ` · ${l.capFrom.strike} @ ${l.capFrom.price} over the $${l.premiumMax} cap — went further out`

@@ -10,6 +10,7 @@ import {
 } from '@/types/strategy';
 import {
   FieldError, MinOtmFields, PremiumCapFields, QuickFix, StrikeFields, StrikeStepper, num, type ErrOf, type SetField,
+  SigmaElseField,
 } from '@/components/strategy/form-parts';
 import {
   appliedWords, applyToAllBlocks, blockHoursOf, blockRanges, hoursLabel, ownPick, splitBlocks, strikeBlockProblems, type BlockRange,
@@ -388,7 +389,7 @@ function RuleFields({ n, rule, onChange, start, range, spot }: {
         {rule.strikeRule === 'sigma' && (
           <span className="inline-flex flex-none items-center gap-1.5">
             <span className="text-[11.5px] text-muted-foreground">at least</span>
-            <NumberField label={`block ${n} sigma`} unit="σ" value={sigma.k} onChange={(v) => onChange({ sigma: { k: v } })} className="w-[5rem] flex-none" />
+            <NumberField label={`block ${n} sigma`} unit="σ" value={sigma.k} onChange={(v) => onChange({ sigma: { ...sigma, k: v } })} className="w-[5rem] flex-none" />
           </span>
         )}
       </div>
@@ -397,6 +398,7 @@ function RuleFields({ n, rule, onChange, start, range, spot }: {
           The strike nearest BTC at least {Number.isFinite(sigma.k) ? sigma.k : '—'} expected moves away — one move is BTC × ATM IV × √time to the 5:30 PM settlement.
         </p>
       )}
+      {rule.strikeRule === 'sigma' && <SigmaElseField rule={sigma} onChange={(d) => onChange({ sigma: d })} label={`block ${n} sigma else delta`} />}
       {rule.strikeRule === 'delta' && (
         <p className="m-0 mt-1 text-[11px] leading-snug text-[var(--dim)]">
           The strike nearest BTC with a delta of {Number.isFinite(delta.max) ? delta.max.toFixed(2) : '—'} or lower.

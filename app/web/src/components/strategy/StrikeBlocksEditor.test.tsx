@@ -222,4 +222,38 @@ describe('StrikeBlocksEditor: by σ', () => {
     expect(screen.getByRole('button', { name: 'apply block 2 to all 3 blocks' })).toBeDisabled();
     expect(screen.getByRole('listitem', { name: 'block 2' })).toHaveTextContent('Block 2: σ must be between 0.5 and 4 expected moves.');
   });
+
+  // Owner, 3 Dec 2026: "if no σ strike, take 0.10 -- a checkbox and a delta field, default".
+  it('[critical] the σ else: off at first, ticked it starts at delta 0.10, the field changes it, and a new σ keeps it', () => {
+    render(<Form start={ONE_RULE} />);
+    pick('strike rule', 'By σ');
+    const box = screen.getByLabelText('sigma else delta on') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.queryByLabelText('sigma else delta')).toBeNull();
+    fireEvent.click(box);
+    expect(latest.sigma).toEqual({ k: 2, elseDelta: 0.1 });
+    expect((screen.getByLabelText('sigma else delta') as HTMLInputElement).value).toBe('0.1');
+    fireEvent.change(screen.getByLabelText('sigma else delta'), { target: { value: '0.08' } });
+    expect(latest.sigma).toEqual({ k: 2, elseDelta: 0.08 });
+    fireEvent.click(screen.getByRole('button', { name: '1.75σ' }));
+    expect(latest.sigma).toEqual({ k: 1.75, elseDelta: 0.08 });
+    fireEvent.change(screen.getByLabelText('sigma'), { target: { value: '1.9' } });
+    expect(latest.sigma).toEqual({ k: 1.9, elseDelta: 0.08 });
+    fireEvent.click(screen.getByLabelText('sigma else delta on'));
+    expect(latest.sigma).toEqual({ k: 1.9, elseDelta: null });
+  });
+
+  it('a block by σ has its own else, and a new number keeps it', () => {
+    render(<Form />);
+    pick('block 2 strike rule', 'By σ');
+    fireEvent.click(screen.getByLabelText('block 2 sigma else delta on'));
+    expect(latest.strikeBlocks![0]!.sigma).toEqual({ k: 2, elseDelta: 0.1 });
+    fireEvent.change(screen.getByLabelText('block 2 sigma'), { target: { value: '1.8' } });
+    expect(latest.strikeBlocks![0]!.sigma).toEqual({ k: 1.8, elseDelta: 0.1 });
+  });
+
+  it('an else delta that cannot be saved is said under its block', () => {
+    render(<Form start={{ ...START, strikeBlocks: [{ ...block('21:35', 30), strikeRule: 'sigma', sigma: { k: 2, elseDelta: 0.9 } }, block('01:35', 15)] }} />);
+    expect(screen.getByRole('listitem', { name: 'block 2' })).toHaveTextContent("Block 2: The σ rule's else delta must be over 0 and at most 0.5.");
+  });
 });

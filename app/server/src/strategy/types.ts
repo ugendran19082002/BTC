@@ -118,17 +118,34 @@ export const DEFAULT_DELTA: DeltaRule = { max: 0.1 };
  *           can travel shrinks with the time it has, by that root
  */
 export type DistanceScale = 'fixed' | 'time';
-/** A sigma rule: sell the strike nearest the money at least `k` expected moves from BTC (`StrikeRule` 'sigma'). */
-export type SigmaRule = { k: number };
+/**
+ * A sigma rule: sell the strike nearest the money at least `k` expected moves from BTC (`StrikeRule` 'sigma').
+ *
+ * `elseDelta` (3 Dec 2026, owner: "σ -- where a side has none, take 0.10: a checkbox and a delta field with a default"):
+ * where σ finds no strike, or its strike pays under the strategy's minimum premium, the same side's strike nearest the
+ * money at or under this delta that pays it is sold instead. Absent or null: off -- nothing sold, as before. Replayed
+ * 13 Oct - 3 Dec at σ 2.0: 0.10 made about ₹15k more and was the better day on 34 of 52, but its bad days were far worse
+ * (2 Dec +682 -> -1,354; 4 Nov -105 -> -905) and the period's loss about 3x.
+ */
+export type SigmaRule = { k: number; elseDelta?: number | null };
 /** Under half an expected move is near the money; over four is further than a daily strike pays anything. */
 export const MIN_SIGMA = 0.5;
 export const MAX_SIGMA = 4;
 /** What the form starts a sigma rule at: the figure that was measured (2 Dec 2026). */
 export const DEFAULT_SIGMA: SigmaRule = { k: 2 };
+/** What the else delta starts at when its box is ticked, and the most it may be. */
+export const DEFAULT_SIGMA_ELSE_DELTA = 0.1;
+export const MAX_SIGMA_ELSE_DELTA = 0.5;
 /** What is wrong with a sigma rule, in words; null when right. Shared with the form, word for word. */
 export function sigmaProblem(d: unknown): string | null {
-  const k = (d as Partial<SigmaRule> | null | undefined)?.k;
-  return typeof k === 'number' && Number.isFinite(k) && k >= MIN_SIGMA && k <= MAX_SIGMA ? null : `σ must be between ${MIN_SIGMA} and ${MAX_SIGMA} expected moves.`;
+  const r = d as Partial<SigmaRule> | null | undefined;
+  const k = r?.k;
+  if (!(typeof k === 'number' && Number.isFinite(k) && k >= MIN_SIGMA && k <= MAX_SIGMA)) return `σ must be between ${MIN_SIGMA} and ${MAX_SIGMA} expected moves.`;
+  const e = r?.elseDelta;
+  if (e !== null && e !== undefined && !(typeof e === 'number' && Number.isFinite(e) && e > 0 && e <= MAX_SIGMA_ELSE_DELTA)) {
+    return `The σ rule's else delta must be over 0 and at most ${MAX_SIGMA_ELSE_DELTA}.`;
+  }
+  return null;
 }
 export type DistanceRule = { pct: number; scale: DistanceScale };
 /** Twenty percent from BTC is further than any daily strike is listed. */

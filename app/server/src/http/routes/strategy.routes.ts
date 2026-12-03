@@ -200,7 +200,11 @@ function cleanDeltaDistance(o: { delta?: unknown; distance?: unknown; sigma?: un
   const sg = o.sigma as Partial<SigmaRule> | null | undefined;
   return {
     // The sigma rule's number (2 Dec 2026), kept the same way: only when sent.
-    ...(sg && typeof sg === 'object' ? { sigma: { k: Number(sg.k) } } : {}),
+    // Its else delta (3 Dec 2026): kept when set (a number or text to read), else left off -- off, as every rule saved before it.
+    ...(sg && typeof sg === 'object' ? { sigma: {
+      k: Number(sg.k),
+      ...(sg.elseDelta !== null && sg.elseDelta !== undefined && (sg.elseDelta as unknown) !== '' ? { elseDelta: Number(sg.elseDelta) } : {}),
+    } } : {}),
     ...(d && typeof d === 'object' ? { delta: { max: Number(d.max), ...cleanMinOtm(d), ...cleanPremiumMax(d) } } : {}),
     ...(far && typeof far === 'object'
       ? { distance: { pct: Number(far.pct), scale: far.scale as unknown as DistanceRule['scale'] } }

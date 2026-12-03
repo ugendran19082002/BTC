@@ -117,17 +117,32 @@ export function distanceProblem(d: DistanceRule | null | undefined): string | nu
  * A σ rule (server: SigmaRule): sell the strike nearest the money at least `k` expected moves from BTC. One expected
  * move is spot x the at-the-money IV x the root of the time to the settlement -- the board's own "σ away" figure.
  */
-export type SigmaRule = { k: number };
+export type SigmaRule = {
+  k: number;
+  /**
+   * 3 Dec 2026 (owner): when no strike k expected moves out pays the minimum premium, sell instead the same side's
+   * strike nearest BTC with a delta at or under this. Null or absent: skip that side, as before.
+   */
+  elseDelta?: number | null;
+};
 export const MIN_SIGMA = 0.5;
 export const MAX_SIGMA = 4;
 export const DEFAULT_SIGMA: SigmaRule = { k: 2 };
+/** The else delta a ticked box starts at, and the highest one allowed. */
+export const DEFAULT_SIGMA_ELSE_DELTA = 0.1;
+export const MAX_SIGMA_ELSE_DELTA = 0.5;
 /** The quick picks beside the number: what the 2 Dec 2026 study measured. */
 export const SIGMA_PRESETS = [1.75, 1.8, 2, 2.5] as const;
 
 /** What is wrong with a σ rule -- the server's `sigmaProblem`, in its words. */
 export function sigmaProblem(d: SigmaRule | null | undefined): string | null {
   const k = d?.k;
-  return typeof k === 'number' && Number.isFinite(k) && k >= MIN_SIGMA && k <= MAX_SIGMA ? null : `σ must be between ${MIN_SIGMA} and ${MAX_SIGMA} expected moves.`;
+  if (!(typeof k === 'number' && Number.isFinite(k) && k >= MIN_SIGMA && k <= MAX_SIGMA)) return `σ must be between ${MIN_SIGMA} and ${MAX_SIGMA} expected moves.`;
+  const e = d?.elseDelta;
+  if (e !== null && e !== undefined && !(typeof e === 'number' && Number.isFinite(e) && e > 0 && e <= MAX_SIGMA_ELSE_DELTA)) {
+    return `The σ rule's else delta must be over 0 and at most ${MAX_SIGMA_ELSE_DELTA}.`;
+  }
+  return null;
 }
 
 /** How far from the money a strict rule may reach, either way. */
