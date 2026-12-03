@@ -42,7 +42,7 @@ export type ActualExit = 'option-tgt' | 'option-sl' | 'desk' | 'other';
 
 /** The timeframe a trade is filed under, as the P&L screen's filter names it: the signal's own, or `chain` for the timeframe chain. */
 export const CHAIN_KEY = 'chain';
-export const REPLAY_TFS: readonly string[] = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
+export const REPLAY_TFS: readonly string[] = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
 
 /**
  * At most this many expiry days in one ask: a year (owner, 4 Nov 2026: "from to evlo kudahtulum varunum" -- 31 until

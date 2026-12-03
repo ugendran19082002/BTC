@@ -321,7 +321,7 @@ export type ReportFilters = {
 /** The timeframe a cell is filtered and listed under: its own, or `chain` when read with the timeframe chain. */
 const tfKeyOf = (c: Pick<Cell, 'mode' | 'tf'>) => (c.mode === 'mtf' ? CHAIN_KEY : c.tf);
 const tfLabelOf = (c: Pick<Cell, 'mode' | 'tf'>) => (c.mode === 'mtf' ? `${c.tf} + TF chain` : c.tf);
-const TF_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
+const TF_ORDER = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
 const tfPlace = (k: string) => { const i = TF_ORDER.indexOf(k); return i === -1 ? TF_ORDER.length : i; };
 
 export type Row = Tot & { key: string; name: string; tf?: string };

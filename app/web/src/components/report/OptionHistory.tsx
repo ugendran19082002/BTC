@@ -29,7 +29,7 @@ import type { ActualExit, OptionReplay, OptionReplayRow, ReplayExit, ReplayGroup
 /** What the desk runs today: the perp's levels left out, a 250% option SL, a 90% option TGT (server: `LIVE_RULES`). */
 export const LIVE_RULES: ReplayRules = { skipPerpSl: true, skipPerpTgt: true, stopPct: 2.5, targetPct: 0.9 };
 export const TF_CHOICES: readonly { key: string; name: string }[] = [
-  { key: '3m', name: '3m' }, { key: '5m', name: '5m' }, { key: '15m', name: '15m' }, { key: '30m', name: '30m' },
+  { key: '3m', name: '3m' }, { key: '5m', name: '5m' }, { key: '10m', name: '10m' }, { key: '15m', name: '15m' }, { key: '30m', name: '30m' },
   { key: '1h', name: '1h' }, { key: '2h', name: '2h' }, { key: '4h', name: '4h' }, { key: 'chain', name: 'Chain' },
 ];
 /** The server's limits (`REPLAY_MAX_DAYS`, `MAX_STOP_PCT`, `MAX_TARGET_PCT`), said before asking. */

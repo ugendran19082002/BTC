@@ -314,7 +314,7 @@ test('the methods asked for in the address: only ids the desk has, each once, in
 });
 
 test('[critical] 2h is a timeframe like the rest: read each minute, kept in the history, filtered and ordered between 1h and 4h (6 Oct 2026)', async () => {
-  assert.deepEqual([...SINGLE_TFS], ['3m', '5m', '15m', '30m', '1h', '2h', '4h']);
+  assert.deepEqual([...SINGLE_TFS], ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h']);
   assert.equal(allReads(ctxOf()).filter((r) => r.mode === 'single' && r.tf === '2h').length, METHODS.length, 'every method, on 2h');
   assert.equal(entryBoard(ctxOf(), '2h').filter((r) => r.mode === 'single').length, METHODS.length);
   const at = T + 2_000_000;
@@ -329,4 +329,22 @@ test('[critical] 2h is a timeframe like the rest: read each minute, kept in the 
   // The bar it closed on is its own two hours.
   assert.equal(two.signals[0]!.barCloseAt, at + 7_200);
   assert.deepEqual((await signalPage({ since, sort: 'way', asc: true })).signals.map((x) => x.tf), ['1h', '2h', '4h']);
+});
+
+test('[critical] 10m is a timeframe like the rest: read each minute, kept in the history, filtered and ordered between 5m and 15m (3 Dec 2026)', async () => {
+  assert.ok(SINGLE_TFS.includes('10m'));
+  assert.equal(allReads(ctxOf()).filter((r) => r.mode === 'single' && r.tf === '10m').length, METHODS.length, 'every method, on 10m');
+  assert.equal(entryBoard(ctxOf(), '10m').filter((r) => r.mode === 'single').length, METHODS.length);
+  const at = T + 3_000_000;
+  const since = at * 1000;
+  await recordSignals([
+    read({ id: 'breakout', n: 1, name: 'Breakout', tf: '15m', triggerTime: at, state: 'TRADE', plan: PLAN }),
+    read({ id: 'breakout', n: 1, name: 'Breakout', tf: '10m', triggerTime: at, state: 'TRADE', plan: PLAN }),
+    read({ id: 'breakout', n: 1, name: 'Breakout', tf: '5m', triggerTime: at, state: 'TRADE', plan: PLAN }),
+  ], (at + 5) * 1000);
+  const ten = await signalPage({ since, tf: '10m' });
+  assert.deepEqual([ten.total, ten.signals.map((x) => x.tf)], [1, ['10m']]);
+  // The bar it closed on is its own ten minutes.
+  assert.equal(ten.signals[0]!.barCloseAt, at + 600);
+  assert.deepEqual((await signalPage({ since, sort: 'way', asc: true })).signals.map((x) => x.tf), ['5m', '10m', '15m']);
 });

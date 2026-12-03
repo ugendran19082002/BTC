@@ -101,7 +101,7 @@ export const ZONE_FILL_FRESH_MS = 90_000;
  * timeframe it is. Capped at ten minutes: past that the option board has moved on, whatever the perp did.
  */
 const ZONE_FILL_FRESH_BY_TF: Partial<Record<Tf, number>> = {
-  '15m': 150_000, '30m': 210_000, '1h': 300_000, '2h': 450_000, '4h': 600_000,
+  '10m': 120_000, '15m': 150_000, '30m': 210_000, '1h': 300_000, '2h': 450_000, '4h': 600_000,
 };
 /** The longest a zone fill of this timeframe's signal may have waited and still be entered (ms): the desk's default. */
 export const zoneFillFreshMs = (tf: Tf): number => ZONE_FILL_FRESH_BY_TF[tf] ?? ZONE_FILL_FRESH_MS;

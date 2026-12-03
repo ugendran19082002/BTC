@@ -9,7 +9,7 @@ import { ZONE_FRESH_DEFAULT_S, ZONE_FRESH_MAX_S, ZONE_FRESH_MIN_S, type SignalTf
  * "default", or how many are set -- opening to the seven figures, each with its default beside it. Saved, the next signal
  * is held to it; "Defaults" puts every time frame back.
  */
-const TFS: readonly SignalTf[] = ['3m', '5m', '15m', '30m', '1h', '2h', '4h'];
+const TFS: readonly SignalTf[] = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h'];
 
 /** "90 s", "2.5 min", "10 min": a window in words. */
 export function freshWords(s: number): string {

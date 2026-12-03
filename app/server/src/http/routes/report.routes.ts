@@ -80,7 +80,7 @@ const chosenOf = <T extends Parameters<typeof ofStrategies>[0][number]>(records:
     but === 'tf' ? null : timeframesOf(q),
   );
 /** The desk's timeframes in their own order, the chain last: how the timeframe list is sorted. */
-const TF_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
+const TF_ORDER = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
 
 /** `?skipPerpSl=0|1` and the like: absent is the desk's own setting. */
 const flagOf = (v: unknown, dflt: boolean) => (v === '1' || v === 'true' ? true : v === '0' || v === 'false' ? false : dflt);

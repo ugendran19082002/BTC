@@ -196,7 +196,7 @@ export type TimeframeSideGroup = {
   netUsd: number;
 };
 /** The timeframes in the order the desk lists them; one not here after them, by name. */
-export const TF_ORDER = ['3m', '5m', '15m', '30m', '1h', '2h', '4h', 'chain'];
+export const TF_ORDER = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', 'chain'];
 
 /** `breakout|single|15m`; `breakout|mtf|5m` for the read with the timeframe chain, which is its own pairing. */
 export const pairKey = (s: { method: string; mode: 'mtf' | 'single'; tf: string }) => `${s.method}|${s.mode}|${s.tf}`;

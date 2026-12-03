@@ -42,7 +42,7 @@ const RANGES: { key: RangeKey; label: string; spoken?: string; days: number }[] 
 const RANGE_WORDS: Record<Exclude<RangeKey, 'custom'>, string> = { today: 'Today', 7: 'Last 7 days', 30: 'Last 30 days', 90: 'Last 90 days' };
 /** A trade's signal time frame: its own, `chain` with the timeframe chain; null with no signal. */
 const tfOf = (o: ClosedTrade): string | null => (o.plan?.signal ? (o.plan.signal.mode === 'mtf' ? 'chain' : o.plan.signal.tf) : null);
-const TF_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', 'chain'];
+const TF_ORDER = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', 'chain'];
 const tfName = (k: string) => (k === 'chain' ? 'TF chain' : k);
 const entryAt = (o: ClosedTrade) => { const ts = o.fills.filter((f) => f.role === 'entry').map((f) => f.ts); return ts.length ? Math.min(...ts) : o.updatedAt; };
 const dayShift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);

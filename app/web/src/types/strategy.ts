@@ -273,9 +273,9 @@ export type NoEntry = { on: boolean; windows: NoEntryWindow[] };
 export const MAX_NO_ENTRY_WINDOWS = 6;
 
 /** Mirrors the server's SignalRule (app/server/src/strategy/types.ts). */
-export type SignalTf = '3m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h';
+export type SignalTf = '3m' | '5m' | '10m' | '15m' | '30m' | '1h' | '2h' | '4h';
 /** How late a zone fill may still be entered, seconds by time frame (server `ZONE_FRESH_DEFAULT_S`, 28 Oct 2026). */
-export const ZONE_FRESH_DEFAULT_S: Readonly<Record<SignalTf, number>> = { '3m': 90, '5m': 90, '15m': 150, '30m': 210, '1h': 300, '2h': 450, '4h': 600 };
+export const ZONE_FRESH_DEFAULT_S: Readonly<Record<SignalTf, number>> = { '3m': 90, '5m': 90, '10m': 120, '15m': 150, '30m': 210, '1h': 300, '2h': 450, '4h': 600 };
 export const ZONE_FRESH_MIN_S = 10;
 export const ZONE_FRESH_MAX_S = 1_800;
 /**
@@ -391,7 +391,7 @@ export const REENTRY_DEFAULT: Readonly<Reentry> = {
 };
 /** The most trades one exit opens at once (server: REENTRY_MAX_ENTRIES). */
 export const REENTRY_MAX_ENTRIES = 4;
-export const SIGNAL_TFS: readonly SignalTf[] = ['3m', '5m', '15m', '30m', '1h', '2h', '4h'];
+export const SIGNAL_TFS: readonly SignalTf[] = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h'];
 /** "At most open at once" is typed, 1 to this (server: MAX_SIGNAL_OPEN). */
 export const MAX_SIGNAL_OPEN = 200;
 /** The most the desk-wide cap may be set to; 0 takes it off (server: MAX_GLOBAL_OPEN). */

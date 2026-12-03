@@ -15,7 +15,7 @@ const DAY_MS = 86_400_000;
 const IST_MS = 5.5 * 3_600_000;
 const istDay = (ms: number) => new Date(ms + IST_MS).toISOString().slice(0, 10);
 const shift = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
-const TF_ORDER = ['3m', '5m', '15m', '30m', '1h', '2h', '4h'];
+const TF_ORDER = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h'];
 /** The desk's order: the time frames short to long, several together after their first, the chain, then the unknown. */
 const tfRank = (tf: string) => {
   if (tf === 'chain') return 100;

@@ -768,7 +768,7 @@ const withChase = (plan: DayPlan, p: Pick<BacktestParams, 'chase'>): DayPlan => 
 /** The chase guard in a cache key. */
 const chaseKey = (p: Pick<BacktestParams, 'chase'>) => (p.chase ? `|ch:${p.chase.from}-${p.chase.after}-${p.chase.pts}` : '');
 
-const TF_RANK: Record<string, number> = { '1m': 60, '3m': 180, '5m': 300, '15m': 900, '30m': 1_800, '1h': 3_600, '2h': 7_200, '4h': 14_400 };
+const TF_RANK: Record<string, number> = { '1m': 60, '3m': 180, '5m': 300, '10m': 600, '15m': 900, '30m': 1_800, '1h': 3_600, '2h': 7_200, '4h': 14_400 };
 /**
  * The order signals are taken in: as they filled; and those that filled in the same second -- many do, the graders
  * work a minute at a time -- in the live queue's order (strategy/runner.ts `goesBefore`): the longer timeframe
@@ -1441,7 +1441,7 @@ export type SignalBacktest = {
   choices: { timeframes: { key: string; name: string }[]; methods: { key: string; name: string; n: number; wins: number; net: number }[] };
 };
 
-const TF_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
+const TF_ORDER = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
 const tfPlace = (k: string) => { const i = TF_ORDER.indexOf(k); return i === -1 ? TF_ORDER.length : i; };
 const tfKeyOf = (c: Pick<BtCell, 'mode' | 'tf'>) => (c.mode === 'mtf' ? CHAIN_KEY : c.tf);
 

@@ -121,7 +121,7 @@ export function methodsOfReport(
   return [...by.values()].sort((a, b) => (a.n ?? Infinity) - (b.n ?? Infinity) || a.name.localeCompare(b.name));
 }
 
-const TF_ORDER = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h'];
+const TF_ORDER = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h'];
 
 /** The timeframes the report has without the chain, shortest first: the filter's chips. */
 export const timeframesOf = (report: MethodReportResponse): string[] =>

@@ -18,8 +18,8 @@ import { gatesOff } from './gates.js';
  * Every part is best-effort: a tape that is not recorded, a book that does not
  * answer, an option board that cannot be read -- each comes back empty or null,
  * and the engine says "not read" for the step that needed it rather than
- * inventing it. Only closed candles go in; 3m is folded from 1m, since Delta
- * does not serve it.
+ * inventing it. Only closed candles go in; 3m is folded from 1m and 10m from
+ * pairs of 5m, since Delta serves neither.
  */
 
 /** Only candles whose period has ended. */
@@ -111,6 +111,9 @@ export async function readEntryContext(now = Date.now(), early?: { minAskedAt: n
     }
   }
   frames['3m'] = resampleTf(frames['1m'] ?? [], 3);
+  // 10m (3 Dec 2026, owner: "10m build"): two closed 5m bars, not ten 1m -- the 1m series is ~220 bars, 22 of 10m,
+  // too short for the methods' lookbacks; the 5m one is ~600 (market/moves.ts). A 10m bar closes with its second 5m bar.
+  frames['10m'] = resampleTf(frames['5m'] ?? [], 2);
 
   const [flow, heat, book, snap, market, off, deriv, eth] = await Promise.all([
     flowMinutes(now - 3 * 3_600_000, now).catch(() => []),

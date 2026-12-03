@@ -543,8 +543,11 @@ export function entryBoard(ctx: EntryContext, tf: Tf = '5m'): MethodRead[] {
  * 2h joined on 6 Oct 2026 at the owner's request, between the two timeframes that did best in the paper log
  * and in the real trades (1h and 4h). It is read exactly as they are -- the same 81 methods, gates, stops and
  * targets on its own bars -- and is not a step of the chain, which stays 4H / 1H / 30m / 15m / 5m / 3m / 1m.
+ *
+ * 10m joined on 3 Dec 2026 (owner: "10m build") the same way: read and recorded on its own bars (two 5m bars,
+ * entry/read.ts), not a step of the chain. No strategy trades it until one is saved with it.
  */
-export const SINGLE_TFS: readonly Tf[] = ['3m', '5m', '15m', '30m', '1h', '2h', '4h'];
+export const SINGLE_TFS: readonly Tf[] = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h'];
 
 /** Timeframes the without-the-chain panel may show as a chart only: no reads, no signal, no alert. */
 export const VIEW_ONLY_TFS: readonly Tf[] = ['1m'];

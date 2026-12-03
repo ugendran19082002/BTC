@@ -98,7 +98,7 @@ export function useEntryFeed(desk: DeskFeed, shown: readonly EntryTf[]) {
         b = tf === '1m' ? live1m
           : tf === '3m' ? foldForChart(live1m, M1, 180)
           : tf === '5m' ? bars5m
-          : tf === '15m' || tf === '30m' ? foldForChart(bars5m, M5, TF_SECONDS[tf]!)
+          : tf === '10m' || tf === '15m' || tf === '30m' ? foldForChart(bars5m, M5, TF_SECONDS[tf]!)
           : tf === '1h' ? live1h
           // 2h and 4h: the hourly bars folded to the timeframe's own length (it was 4h for anything past 1h).
           : foldForChart(live1h, H1, TF_SECONDS[tf] ?? 14_400);

@@ -830,8 +830,8 @@ function ptsFor(mode: SignalRule['mode'], by: PtsBy | undefined, tf: string): nu
 }
 /** The default: enter "in the trade". */
 export const entersOn = (rule: Pick<SignalRule, 'enterOn'>): SignalEntry => rule.enterOn ?? 'zone';
-export type SignalTf = '3m' | '5m' | '15m' | '30m' | '1h' | '2h' | '4h';
-export const SIGNAL_TFS: readonly SignalTf[] = ['3m', '5m', '15m', '30m', '1h', '2h', '4h'];
+export type SignalTf = '3m' | '5m' | '10m' | '15m' | '30m' | '1h' | '2h' | '4h';
+export const SIGNAL_TFS: readonly SignalTf[] = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h'];
 /** "At most open at once" is typed, 1 to this (100 until 6 Nov 2026; owner: "change 1 to 200"). */
 export const MAX_SIGNAL_OPEN = 200;
 
@@ -989,7 +989,7 @@ export const strikeFullProblem = (v: unknown): string | null =>
  * each signal, so a change counts from the next one.
  */
 export const ZONE_FRESH_KEY = 'signal_zone_fresh_s';
-export const ZONE_FRESH_DEFAULT_S: Readonly<Record<SignalTf, number>> = { '3m': 90, '5m': 90, '15m': 150, '30m': 210, '1h': 300, '2h': 450, '4h': 600 };
+export const ZONE_FRESH_DEFAULT_S: Readonly<Record<SignalTf, number>> = { '3m': 90, '5m': 90, '10m': 120, '15m': 150, '30m': 210, '1h': 300, '2h': 450, '4h': 600 };
 export const ZONE_FRESH_MIN_S = 10;
 export const ZONE_FRESH_MAX_S = 1_800;
 const freshOk = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= ZONE_FRESH_MIN_S && n <= ZONE_FRESH_MAX_S;

@@ -36,6 +36,7 @@ export const TF_SECONDS: Record<string, number> = {
   '1m': 60,
   '3m': 180,
   '5m': 300,
+  '10m': 600,
   '15m': 900,
   '30m': 1_800,
   '1h': 3_600,

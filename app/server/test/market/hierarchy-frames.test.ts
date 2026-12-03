@@ -83,3 +83,18 @@ describe('the hierarchy list', () => {
     assert.deepEqual([...HIERARCHY_TIMEFRAMES], ['12h', '6h', '4h', '2h', '1h', '30m', '15m', '5m', '1m']);
   });
 });
+
+describe('folding 5m bars into 10m (3 Dec 2026, the signal timeframe 10m: entry/read.ts)', () => {
+  const fives = (from: number, n: number): Candle[] => Array.from({ length: n }, (_, i) => ({
+    time: from + i * 300, open: 100 + i, high: 110 + i, low: 90 - i, close: 101 + i, volume: 5,
+  }));
+  // 10:00 IST is 04:30 UTC: a ten-minute boundary, as every IST ten minutes is (the offset, 19,800 s, is a multiple of 600).
+  const TEN = 1_796_000_000 - (1_796_000_000 % 600);
+  test('[critical] two closed 5m bars make one 10m bar on the IST ten-minute grid; the lone 5m bar of a forming 10m is left out', () => {
+    // From a :05 bar: it is dropped (the 10m it belongs to began before the data), then :10+:15 and :20+:25, then :30 alone.
+    const out = resampleTf(fives(TEN + 300, 6), 2);
+    assert.deepEqual(out.map((b) => b.time), [TEN + 600, TEN + 1_200]);
+    assert.ok(out.every((b) => ((b.time + 19_800) % 600) === 0), 'on the IST grid');
+    assert.deepEqual(out[0], { time: TEN + 600, open: 101, high: 112, low: 88, close: 103, volume: 10 });
+  });
+});
