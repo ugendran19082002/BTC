@@ -6,6 +6,7 @@ import { Bar, Empty, Panel, Rupees, Stat, Stats } from '@/components/mobile/part
 import { SessionLossLimit } from '@/components/trade/SessionLossLimit';
 import { MoveExitCard } from '@/components/trade/MoveExitCard';
 import { DistanceDeltaCard } from '@/components/trade/DistanceDeltaCard';
+import { DistanceSkipCard } from '@/components/trade/DistanceSkipCard';
 
 /**
  * Account (6 Oct 2026): each broker account's money -- wallet, available, margin, open P&L, today -- and whether
@@ -44,7 +45,13 @@ export function AccountScreen() {
       {/* The BTC-move exit (22 Nov 2026): sales near BTC bought back when it runs against them; off by default. */}
       <Panel title="BTC-move exit">
         <MoveExitCard several={p.shown === 'all'} />
+      </Panel>
+
+      {/* The distance rules (30 Nov and 7 Dec 2026): a strike further out near BTC, and no sale too far from it. */}
+      <Panel title="Distance rules">
         <DistanceDeltaCard several={p.shown === 'all'} />
+        <div className="my-1 h-px bg-border" />
+        <DistanceSkipCard several={p.shown === 'all'} />
       </Panel>
 
       <Panel title="Status">

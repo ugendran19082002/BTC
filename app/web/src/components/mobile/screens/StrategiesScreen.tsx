@@ -52,7 +52,9 @@ export const REASON_WORDS: Record<SignalReason, string> = {
   'no-strike': 'No strike to sell', margin: 'Not enough margin', 'loss-limit': 'Daily loss limit', 'no-board': 'No option board',
   delta: 'Delta refused', 'stale-quote': 'Quote too old', momentum: 'Momentum guard',
   // The entry guards of 21 Nov 2026, each its own tab (owner: "phone strategy menu not taken new tab add").
-  'iv-spike': 'IV spike guard', 'thin-bid': 'Thin-bid guard', other: 'Other',
+  'iv-spike': 'IV spike guard', 'thin-bid': 'Thin-bid guard',
+  // 7 Dec 2026: the distance skip (Account tab), its own tab too.
+  'distance-skip': 'Distance skip', other: 'Other',
 };
 type Why = SignalReason | 'any';
 /**

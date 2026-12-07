@@ -2454,3 +2454,61 @@ test('swap with live orders off: skipped as ever, nothing bought back', async ()
     assert.equal((await c.trade(first.trade_id))!.position, -1);
   } finally { restoreStrikes(); await c.done(); }
 });
+
+test('[critical] the distance skip (7 Dec 2026, "csc"): a sale is not made while its own side sits at or over the session\'s line from BTC -- the other side still sells; off, it sells as ever', async () => {
+  await freshDesk();
+  const { optionSnapshotsSchema } = await import('../../src/market/option-snapshots.js');
+  const { resetDistanceCacheForTest } = await import('../../src/strategy/distance-delta.js');
+  const { DISTANCE_SKIP_DEFAULT } = await import('../../src/strategy/distance-skip.js');
+  await optionSnapshotsSchema();
+  // The minute record at 10:00 (line 3.5%), BTC 85,000, tomorrow's expiry: the put's 0.14 strike at 81,200 (4.47% out),
+  // the call's at 87,100 (2.47%).
+  const t = new Date(TEN + 86_400_000 + 330 * 60_000);
+  const exp = `${String(t.getUTCDate()).padStart(2, '0')}${String(t.getUTCMonth() + 1).padStart(2, '0')}${String(t.getUTCFullYear()).slice(2)}`;
+  const at = Math.floor(TEN / 60_000) * 60_000;
+  for (const [cp, strike, delta] of [['P', 81_300, -0.16], ['P', 81_100, -0.12], ['C', 87_000, 0.16], ['C', 87_200, 0.12]] as const) {
+    await query(`INSERT INTO option_snapshots_1m (at, symbol, expiry, cp, strike, spot, mark, bid, ask, delta) VALUES ($1, $2, $3, $4, $5, 85000, 10, 9, 11, $6)`,
+      [at, `${cp}-BTC-${strike}-${exp}`, exp, cp, strike, delta]);
+  }
+  const id = 'sig-dskip';
+  assert.equal((await api('POST', '/api/strategies', { id, name: 'Sig dskip', config: { ...config, signal: { ...config.signal, maxOpen: 5 } } })).status, 200);
+  await api('POST', `/api/strategies/${id}/enabled`, { enabled: true });
+  await tradingService().settings.set('scheduler_enabled', '1');
+  clock = TEN;
+  try {
+    // The screen's reading (the real clock's minute), the rule still off: each side, the session and what it would do.
+    resetDistanceCacheForTest();
+    const before = await api('GET', '/api/desk/distance-skip');
+    assert.deepEqual(before.body.setting, DISTANCE_SKIP_DEFAULT);
+    assert.deepEqual(Object.keys(before.body.reading).sort(), ['at', 'ce', 'pe', 'row', 'skipCe', 'skipPe']);
+    // Refused in words; then on with the replay's lines.
+    const bad = await api('POST', '/api/desk/distance-skip', { ...DISTANCE_SKIP_DEFAULT, on: true, rows: [{ from: '07:00', to: null, atLeast: 99 }] });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /0.5% to 10%/);
+    assert.equal((await api('POST', '/api/desk/distance-skip', { ...DISTANCE_SKIP_DEFAULT, on: true })).status, 200);
+    // A BUY sells the put: 4.47% at or over 3.5% -- skipped, said why, under its own tab.
+    quoteBoard();
+    await runner.onSignal(signal());
+    const put = (await runsOf(id)).at(-1)!;
+    assert.equal(put.status, 'skipped', put.detail);
+    assert.match(put.detail, /distance skip: the PE 0.14 delta strike is 4.4\d% from BTC, at or over 3.5% \(10:00–13:00\)/);
+    assert.deepEqual(signalReasons('skipped', put.detail), ['distance-skip']);
+    // A SELL sells the call: 2.47%, under the line -- sold as ever.
+    await runner.onSignal(signal({ dir: 'short', plan: { entryLo: 85_000, entryHi: 85_050, stop: 85_400, tp1: 84_500, tp2: 84_100, tp3: null, tpWhy: [], rr: 1.25 } }));
+    const call = (await runsOf(id)).at(-1)!;
+    assert.notEqual(call.status, 'skipped', call.detail);
+    assert.doesNotMatch(call.detail, /distance skip/);
+    assert.equal((await api('GET', '/api/desk/distance-skip')).body.setting.on, true);
+    // Off: the put sells again.
+    assert.equal((await api('POST', '/api/desk/distance-skip', DISTANCE_SKIP_DEFAULT)).status, 200);
+    await runner.onSignal(signal());
+    const again = (await runsOf(id)).at(-1)!;
+    assert.notEqual(again.status, 'skipped', again.detail);
+  } finally {
+    await api('POST', '/api/desk/distance-skip', DISTANCE_SKIP_DEFAULT);
+    await query('DELETE FROM option_snapshots_1m WHERE at = $1', [at]);
+    resetDistanceCacheForTest();
+    await api('POST', `/api/strategies/${id}/enabled`, { enabled: false });
+    await query('DELETE FROM strategy_signal_runs WHERE strategy_id = $1', [id]);
+  }
+});

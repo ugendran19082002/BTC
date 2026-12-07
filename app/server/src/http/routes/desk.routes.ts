@@ -17,6 +17,8 @@ import { appliedMigrations } from '../../db/migrate.js';
 import { lastOptionSnapshot } from '../../market/option-snapshots.js';
 import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, optionFlowSummary, perpOiChange } from '../../market/flow.js';
 import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/distance-delta.js';
+import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
+import { istMinutes } from '../../strategy/schedule.js';
 import { errorLog } from '../../observability/errors.js';
 import { config, STARTED_AT } from '../../config.js';
 import { judge, type GlanceReadings } from '../../observability/glance.js';
@@ -654,6 +656,27 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const res = await tradingService().setDistanceDelta(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.distanceDelta };
+  });
+
+  /*
+   * The distance skip of the account asked for (7 Dec 2026, strategy/distance-skip.ts): off until set. `POST` with
+   * `{ on, ref, rows: [{ from, to, atLeast }] }`, checked, then kept; refused (400) with the reason. `GET` says the reading
+   * now too -- each side's distance, the session in force and whether a sale on each side would be skipped -- whether the
+   * rule is on or not, so the screen can show what it would do.
+   */
+  app.get('/api/desk/distance-skip', async () => {
+    const setting = tradingService().distanceSkipSetting;
+    const at = Date.now();
+    const sides = await sideReadings(at, setting.ref);
+    const m = istMinutes(at);
+    const row = skipRowAt(setting, m);
+    const would = (side: 'CE' | 'PE', d: number | null) => distanceSkipWhy({ ...setting, on: true }, side, d, m) !== null;
+    return { setting, reading: { at, ce: sides.ce, pe: sides.pe, row, skipCe: would('CE', sides.ce), skipPe: would('PE', sides.pe) } };
+  });
+  app.post('/api/desk/distance-skip', async (req, reply) => {
+    const res = await tradingService().setDistanceSkip(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.distanceSkip };
   });
 
   /*

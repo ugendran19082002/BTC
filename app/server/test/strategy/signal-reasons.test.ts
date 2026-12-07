@@ -40,6 +40,8 @@ const cases: [string, string, string[]][] = [
   ['refused', 'sell PE 77200 x1 @ 23 (delta 0.09) · perp filled 110250 · perp SL skipped · TGT skipped -- refused: Last quote is 3.9s old.', ['stale-quote']],
   ['refused', 'sell CE 82400 x1 @ 13 (delta 0.1) · perp at 110250 · perp SL · TGT none (a re-entry: the option\'s own exits) -- refused: Last quote is 6.2s old.; Spread is 12.0%, limit is 10% for an order that crosses it.', ['stale-quote', 'spread']],
   ['skipped', 'the perp is up 312 pts in the last hour (109800 to 110112) -- the momentum guard sells no call after a rise of 250 or more', ['momentum']],
+  // The distance skip (7 Dec 2026): the side's strike too far from BTC for the session's line.
+  ['skipped', 'distance skip: the PE 0.14 delta strike is 3.80% from BTC, at or over 3.5% (10:00–13:00) -- too far out to sell now', ['distance-skip']],
   ['failed', 'something nobody wrote a kind for', ['other']],
 ];
 

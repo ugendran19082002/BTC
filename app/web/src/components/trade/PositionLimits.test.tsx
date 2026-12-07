@@ -11,6 +11,7 @@ vi.mock('@/api/desk', () => ({
   getSessionLoss: () => new Promise(() => {}),
   getMoveExit: () => new Promise(() => {}),
   getDistanceDelta: () => new Promise(() => {}),
+  getDistanceSkip: () => new Promise(() => {}),
   saveMoveExit: async () => ({ ok: true }),
 }));
 

@@ -268,6 +268,13 @@ export type DistanceReading = {
 };
 export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting; reading?: DistanceReading }>(withAccount('/api/desk/distance-delta'));
 export const saveDistanceDelta = (setting: DistanceDeltaSetting) => post<{ ok: true; setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'), setting);
+/** The distance skip (7 Dec 2026, server strategy/distance-skip.ts): no new sale while its own side sits at or over the session's line from BTC. */
+export type DistanceSkipRow = { from: string; to: string | null; atLeast: number };
+export type DistanceSkipSetting = { on: boolean; ref: number; rows: DistanceSkipRow[] };
+/** Each side's distance now (per cent), the session in force (null: none), and whether a sale on each side would be skipped now. */
+export type DistanceSkipReading = { at: number; ce: number | null; pe: number | null; row: DistanceSkipRow | null; skipCe: boolean; skipPe: boolean };
+export const getDistanceSkip = () => json<{ setting: DistanceSkipSetting; reading?: DistanceSkipReading }>(withAccount('/api/desk/distance-skip'));
+export const saveDistanceSkip = (setting: DistanceSkipSetting) => post<{ ok: true; setting: DistanceSkipSetting }>(withAccount('/api/desk/distance-skip'), setting);
 /**
  * The session's limit worked out again, by hand (20 Nov 2026): with lots changed after the session began, the limit is
  * still the one worked out at its start. `GET` what it would become -- or why it will not -- for the confirm box; `POST`

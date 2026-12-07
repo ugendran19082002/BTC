@@ -10,7 +10,7 @@
  */
 export const SIGNAL_REASONS = [
   'sl-min', 'sl-max', 'tgt-min', 'tgt-max', 'score-min', 'own-max', 'desk-max', 'side-max', 'strike-max', 'side-off', 'no-entry', 'late', 'over',
-  'premium', 'spread', 'no-strike', 'margin', 'loss-limit', 'no-board', 'delta', 'stale-quote', 'momentum', 'iv-spike', 'thin-bid', 'other',
+  'premium', 'spread', 'no-strike', 'margin', 'loss-limit', 'no-board', 'delta', 'stale-quote', 'momentum', 'iv-spike', 'thin-bid', 'distance-skip', 'other',
 ] as const;
 export type SignalReason = (typeof SIGNAL_REASONS)[number];
 
@@ -46,6 +46,8 @@ const KINDS: [SignalReason, RegExp][] = [
   // The entry guards of 21 Nov 2026, each its own tab: ATM IV up over the hour, and the strike's bid too thin.
   ['iv-spike', /the IV spike guard sells nothing/],
   ['thin-bid', /the thin-bid guard sells only where/],
+  // The distance skip (7 Dec 2026, strategy/distance-skip.ts): the side's strike too far from BTC for the session's line.
+  ['distance-skip', /^distance skip: /],
 ];
 
 /** The kinds of reason in a not-taken signal's sentence; none for one that was taken. */

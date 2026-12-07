@@ -1,5 +1,6 @@
 import { liveChain, WHOLE_BOARD } from '../market/chain.js';
-import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelta } from './distance-delta.js';
+import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelta, sideReadings } from './distance-delta.js';
+import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from './distance-skip.js';
 import { scoreLegs } from '../domain/score.js';
 import { wallWithinEm } from '../http/routes/desk.routes.js';
 import { runAsDesk, tradingService, tradingServiceFor, tradingServices, type TradingService } from '../trading/service.js';
@@ -925,6 +926,17 @@ export class StrategyRunner {
       if (r.on && r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords = ` · distance rule (${r.by}): ${r.why} → delta ${r.delta}`; }
     }
     const block = (at.block > 0 ? ` · block ${at.block + 1}, from ${time12(at.from)}` : '') + vol.words + distWords;
+    /*
+     * The distance skip (owner, 7 Dec 2026; strategy/distance-skip.ts): a sale is not made while its own side's reference
+     * strike sits at or over the session's line from BTC. Sales only; off until set; a side the minute record cannot read
+     * sells as before.
+     */
+    const skipRule = parseDistanceSkip(accountSetting(svc.settings, DISTANCE_SKIP_KEY, svc.accountId));
+    if (skipRule.on && action === 'sell' && skipRowAt(skipRule, istMinutes(now))) {
+      const sides = await sideReadings(now, skipRule.ref);
+      const why = distanceSkipWhy(skipRule, leg, leg === 'CE' ? sides.ce : sides.pe, istMinutes(now));
+      if (why) { await finish('skipped', `${why}${block}`); return; }
+    }
     /*
      * Several trades may share a contract (0011), and several strategies may trade one signal (owner, 14 Oct 2026:
      * "allow many trades on one strike; allow two strategies to take the same signal"). One trade per contract, from
