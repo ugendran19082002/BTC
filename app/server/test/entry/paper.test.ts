@@ -219,6 +219,18 @@ test('[critical] a gate switched off is stored, logged, and read back; Data fres
   assert.deepEqual(await gatesOff(), []);
 });
 
+test('[critical] the removed "HTF alignment" gate (7 Dec 2026): its old switch row is not read, not listed, not settable', async () => {
+  // The live database still holds `htf` switched off from before: left in place, it must change nothing.
+  await query(`INSERT INTO entry_gates (key, enabled, changed_at) VALUES ('htf', false, 3_000)
+               ON CONFLICT (key) DO UPDATE SET enabled = false, changed_at = 3_000`);
+  await setGate('rr', true, 3_001); // any change: the cache read again with the old row in the table
+  assert.deepEqual(await gatesOff(), [], 'the old row is dropped, never handed to the engine');
+  assert.equal((await gateSettings()).some((g) => (g.key as string) === 'htf'), false, 'and not on the settings list');
+  await assert.rejects(setGate('htf' as never, true), /no such gate: htf/);
+  assert.equal((await rows('SELECT 1 FROM entry_gates WHERE key = \'htf\'')).length, 1, 'the row itself is left as it was');
+  await query('DELETE FROM entry_gates WHERE key = \'htf\'');
+});
+
 test('[critical] a setup taken with a gate off is logged with it, and kept out of the record', async () => {
   await query('DELETE FROM entry_setups');
   const offRead = read({ id: 'fvg-retest', triggerTime: T + 900, gates: [

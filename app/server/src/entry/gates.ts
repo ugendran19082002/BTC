@@ -19,9 +19,16 @@ import { migrate, type Migration } from '../db/migrate.js';
  * turned off" has an answer.
  */
 
-export type GateKey = 'data' | 'plan' | 'spread' | 'mark' | 'stop' | 'rr' | 'htf' | 'big-move' | 'em' | 'settle' | 'method';
+export type GateKey = 'data' | 'plan' | 'spread' | 'mark' | 'stop' | 'rr' | 'big-move' | 'em' | 'settle' | 'method';
 
-/** The gates in the checklist's order, what each is called, and which cannot be switched off. */
+/**
+ * The gates in the checklist's order, what each is called, and which cannot be switched off.
+ *
+ * No "HTF alignment" (`htf`) since 7 Dec 2026 (owner: "4h + 1h check pandrathu remove ui backend db"): it only
+ * ever read 1H and 4H for the chain, and the chain no longer reads either (types.ts `CHAIN`). Its old switch
+ * row in `entry_gates` is left as it was and is not read -- `isGateKey` drops it -- and the history keeps it:
+ * `entry_gate_changes`, and the `gates_off` of the setups recorded before.
+ */
 export const GATES: readonly { key: GateKey; label: string; locked?: string }[] = [
   { key: 'data', label: 'Data fresh', locked: 'On stale candles every other reading describes a market that has moved on.' },
   { key: 'plan', label: 'Plan valid', locked: 'A stop on the wrong side, a price already through the stop, a TGT1 the price has already reached, or an entry the price has left far behind is not a trade.' },
@@ -29,7 +36,6 @@ export const GATES: readonly { key: GateKey; label: string; locked?: string }[] 
   { key: 'mark', label: 'Perp at mark' },
   { key: 'stop', label: 'Stop band' },
   { key: 'rr', label: 'R:R' },
-  { key: 'htf', label: 'HTF alignment' },
   { key: 'big-move', label: 'Big-move risk' },
   { key: 'em', label: 'Expected move' },
   { key: 'settle', label: 'Settlement' },

@@ -120,13 +120,13 @@ test('[critical] momentum that is already extended is not chased', () => {
  */
 const htf = (step: number, drift: number) => path(wave(80, 80_000, 40, 10, drift), { step });
 
-function withChain(o: { h1?: number; h4?: number; bull3m?: boolean } = {}): EntryContext {
+function withChain(o: { h1?: number; h4?: number; m30?: number; m15?: number; bull3m?: boolean } = {}): EntryContext {
   const five = breakoutBars();
   const nowSec = five[five.length - 1]!.time + 300 + 5;
   const one = path([84_180, 84_185, 84_190, 84_195], { step: 60, t0: nowSec - 5 - 4 * 60, w: 2 });
   const three = path(o.bull3m === false ? [84_200, 84_190] : [84_180, 84_195], { step: 180, t0: nowSec - 5 - 2 * 180, w: 2 });
   const frames: Frames = {
-    '4h': htf(14_400, o.h4 ?? 6), '1h': htf(3_600, o.h1 ?? 6), '30m': htf(1_800, 6), '15m': htf(900, 6),
+    '4h': htf(14_400, o.h4 ?? 6), '1h': htf(3_600, o.h1 ?? 6), '30m': htf(1_800, o.m30 ?? 6), '15m': htf(900, o.m15 ?? 6),
     '5m': five, '3m': three, '1m': one,
   };
   return ctxOf({ now: nowSec * 1000, frames, walls: [{ side: 'ask', price: 84_900, size: 5_000 }] });
@@ -136,14 +136,25 @@ test('[critical] with the timeframe chain: every timeframe agreeing is a TRADE, 
   const r = readMethod(BREAKOUT, 'mtf', '5m', withChain());
   assert.equal(r.state, 'TRADE', r.reason);
   assert.equal(r.tf, '5m', 'the entry is read on 5m with the chain');
-  assert.deepEqual([...new Set(r.steps.map((s) => s.tf))], ['4h', '1h', '30m', '15m', '5m', '3m', '1m']);
+  assert.deepEqual([...new Set(r.steps.map((s) => s.tf))], ['30m', '15m', '5m', '3m', '1m'], 'no 4H / 1H step since 7 Dec 2026');
   assert.equal(r.alignment, 100);
 });
 
-test('[critical] with the timeframe chain: 1H and 4H both against is NO TRADE', () => {
+test('[critical] with the timeframe chain: 1H and 4H both against no longer block it (owner, 7 Dec 2026)', () => {
   const r = readMethod(BREAKOUT, 'mtf', '5m', withChain({ h1: -6, h4: -6 }));
-  assert.equal(r.state, 'NO_TRADE');
-  assert.match(r.reason, /1H and 4H are both down/);
+  assert.equal(r.state, 'TRADE', r.reason);
+  assert.equal(r.steps.some((s) => s.tf === '4h' || s.tf === '1h'), false, 'neither is a step');
+  assert.equal(r.gates.some((g) => g.key === 'htf'), false, 'and no "HTF alignment" gate to refuse it');
+  assert.equal(r.alignment, 100, 'and neither weighs in the alignment');
+});
+
+test('[critical] with the timeframe chain: 30m or 15m against still holds it back -- WAIT, said which', () => {
+  const m30 = readMethod(BREAKOUT, 'mtf', '5m', withChain({ m30: -6 }));
+  assert.equal(m30.state, 'WAIT');
+  assert.match(m30.reason, /30m: regime: against it/);
+  const m15 = readMethod(BREAKOUT, 'mtf', '5m', withChain({ m15: -6 }));
+  assert.equal(m15.state, 'WAIT');
+  assert.match(m15.reason, /15m: setup structure: against it/);
 });
 
 test('with the timeframe chain: a 3m candle the wrong way is WAIT for the confirmation', () => {
@@ -155,7 +166,7 @@ test('with the timeframe chain: a 3m candle the wrong way is WAIT for the confir
 test('[critical] without the chain the higher timeframes are not read: the same 1H/4H downtrend does not block it', () => {
   const ctx = withChain({ h1: -6, h4: -6 });
   const r = readMethod(BREAKOUT, 'single', '5m', ctx);
-  assert.notEqual(r.gates.find((g) => g.key === 'htf')?.ok, false);
+  assert.equal(r.state, 'TRADE', r.reason);
   assert.equal(r.steps.every((s) => s.tf === '5m'), true);
 });
 
@@ -185,20 +196,20 @@ test('[critical] R:R is the points to the target over the points to the stop -- 
   assert.equal(rrOf(100, 100, 102), 0, 'no risk, no R:R');
 });
 
-test('the timeframe rows: each of the chain\'s seven, its trend and what its swings did', () => {
-  const rows = timeframeRows(withChain({ h1: -6 }));
-  assert.deepEqual(rows.map((r) => r.tf), ['4h', '1h', '30m', '15m', '5m', '3m', '1m']);
+test('the timeframe rows: each of the chain\'s five (no 4H / 1H since 7 Dec 2026), its trend and what its swings did', () => {
+  const rows = timeframeRows(withChain({ m15: -6 }));
+  assert.deepEqual(rows.map((r) => r.tf), ['30m', '15m', '5m', '3m', '1m']);
   assert.deepEqual([rows[0]!.label, rows[0]!.structure], ['Bullish', 'HH / HL']);
   assert.deepEqual([rows[1]!.label, rows[1]!.structure], ['Bearish', 'LH / LL']);
-  assert.equal(rows[6]!.label, 'Not read', 'four 1m candles are not enough to read');
+  assert.equal(rows[4]!.label, 'Not read', 'four 1m candles are not enough to read');
 });
 
 test('[critical] every read with a setup carries the whole hard-gate checklist: rule, value, verdict', () => {
   const r = readMethod(BREAKOUT, 'single', '5m', single({}));
-  assert.deepEqual(r.gates.map((g) => g.key), ['data', 'plan', 'spread', 'mark', 'stop', 'rr', 'htf', 'big-move', 'em', 'settle']);
+  assert.deepEqual(r.gates.map((g) => g.key), ['data', 'plan', 'spread', 'mark', 'stop', 'rr', 'big-move', 'em', 'settle'], 'no "HTF alignment" since 7 Dec 2026');
   for (const g of r.gates) assert.ok(g.rule.length > 0 && g.value !== undefined, `${g.key} says its rule and what it read`);
-  const htf = r.gates.find((g) => g.key === 'htf')!;
-  assert.equal(htf.ok, null, 'without the chain the HTF gate is not part of the read -- listed, never "passed"');
+  const chained = readMethod(BREAKOUT, 'mtf', '5m', withChain());
+  assert.deepEqual(chained.gates.map((g) => g.key), r.gates.map((g) => g.key), 'the chain carries the same checklist -- nothing of its own on 1H / 4H');
   assert.match(r.gates.find((g) => g.key === 'rr')!.value!, /^\d+\.\d\d$/);
 });
 

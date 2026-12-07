@@ -22,7 +22,8 @@ import { usePersisted } from '@/hooks/usePersisted';
  * setups are paper-logged and never ordered (docs/decisions/0013).
  */
 
-const CHAIN_TFS: readonly EntryTf[] = ['4h', '1h', '30m', '15m', '5m', '3m', '1m'];
+/** The chain's steps, coarsest first -- no 4H / 1H since 7 Dec 2026 (the server's `CHAIN`). */
+const CHAIN_TFS: readonly EntryTf[] = ['30m', '15m', '5m', '3m', '1m'];
 /** The timeframes the methods are read on without the chain -- signalled, alerted, kept. Not 1m (the server's SINGLE_TFS). */
 export const SINGLE_TFS: readonly EntryTf[] = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h'];
 /** 1m is a chart to look at only (owner, 1 Oct 2026): no reads, no signal, no alert, no history. */

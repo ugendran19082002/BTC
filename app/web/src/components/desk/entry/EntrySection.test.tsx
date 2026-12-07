@@ -69,7 +69,7 @@ function read(n: number, mode: 'mtf' | 'single', over: Partial<MethodRead> = {})
 const gate = (key: string, label: string, value: string, ok: boolean | null, enabled = true) => ({ key, label, rule: `${label} rule`, value, ok, why: ok === false ? `${label} refused` : null, enabled });
 const PASSING = [
   gate('data', 'Data fresh', '0.4 min old', true), gate('spread', 'Spread', '0.001%', true), gate('stop', 'Stop band', '1.10 ATR', true),
-  gate('rr', 'R:R', '1.90', true), gate('htf', 'HTF alignment', '1H up · 4H up', true), gate('big-move', 'Big-move risk', 'normal', true),
+  gate('rr', 'R:R', '1.90', true), gate('big-move', 'Big-move risk', 'normal', true),
   gate('em', 'Expected move', 'no option board', null), gate('settle', 'Settlement', 'no option board', null),
 ];
 
@@ -77,10 +77,10 @@ const TRADE = read(3, 'mtf', {
   gates: PASSING,
   state: 'TRADE', dir: 'long', score: 72, alignment: 100, reason: 'long -- Liquidity sweep with the timeframe chain', triggerTime: 1,
   plan: { entryLo: 84_120, entryHi: 84_160, stop: 83_980, tp1: 84_300, tp2: 84_500, tp3: null, tpWhy: ['5m swing high 84,300', 'ask wall 84,500'], rr: 1.9 },
-  steps: [{ tf: '4h', label: 'macro context: with it', ok: true }, { tf: '5m', label: 'swept a swing low', ok: true }, { tf: '1m', label: 'execution: at the entry', ok: true }],
+  steps: [{ tf: '30m', label: 'regime: with it', ok: true }, { tf: '5m', label: 'swept a swing low', ok: true }, { tf: '1m', label: 'execution: at the entry', ok: true }],
 });
 const WAITING = read(7, 'single', {
-  gates: PASSING.map((g) => (g.key === 'rr' ? gate('rr', 'R:R', '1.20', false) : g.key === 'htf' ? gate('htf', 'HTF alignment', 'not part of this mode', null) : g)),
+  gates: PASSING.map((g) => (g.key === 'rr' ? gate('rr', 'R:R', '1.20', false) : g)),
   state: 'WAIT', dir: 'short', score: 40, reason: 'waiting for 5m: liquidity swept first',
   steps: [{ tf: '5m', label: 'the trend was up', ok: true }, { tf: '5m', label: 'liquidity swept first', ok: false }, { tf: '5m', label: 'delta turned', ok: null }],
 });
@@ -93,8 +93,8 @@ function board(): EntryBoard {
       ...Array.from({ length: 12 }, (_, i) => (i + 1 === 7 ? WAITING : read(i + 1, 'single'))),
     ],
     timeframes: [
-      { tf: '4h', role: 'macro context', trend: 1, label: 'Bullish', structure: 'HH / HL' },
-      { tf: '1h', role: 'major structure', trend: -1, label: 'Bearish', structure: 'LH / LL' },
+      { tf: '30m', role: 'regime', trend: 1, label: 'Bullish', structure: 'HH / HL' },
+      { tf: '15m', role: 'setup', trend: -1, label: 'Bearish', structure: 'LH / LL' },
     ],
   };
 }
@@ -252,10 +252,10 @@ describe('the pieces', () => {
     expect(signalOf({ state: 'NO_TRADE', dir: null })).toBe('NO');
   });
   it('✓ passed, ✗ failed, ? not read, · not part of the read', () => {
-    expect(tickOf(TRADE, '4h')).toBe('✓');
+    expect(tickOf(TRADE, '30m')).toBe('✓');
     expect(tickOf(WAITING, '5m')).toBe('✗');
     expect(tickOf(read(1, 'mtf', { steps: [{ tf: '3m', label: 'x', ok: null }] }), '3m')).toBe('?');
-    expect(tickOf(TRADE, '30m')).toBe('·');
+    expect(tickOf(TRADE, '15m')).toBe('·');
   });
   it('a record says what it is, including that there is none yet', () => {
     expect(recordText(null)).toBe('no record yet');
@@ -308,12 +308,12 @@ describe('the method table: names once, numbers on both sides', () => {
 });
 
 describe('the hard gates', () => {
-  it('[critical] the methods table has a gates column for each way: "✓ 6/6" when none refuses, the refusing gate when one does', async () => {
+  it('[critical] the methods table has a gates column for each way: "✓ 5/5" when none refuses, the refusing gate when one does', async () => {
     render(<EntrySection desk={desk} />);
     const legend = await screen.findByRole('table', { name: 'entry methods by number' });
     expect(within(legend).getByRole('columnheader', { name: 'Gates · without' })).toBeInTheDocument();
     expect(within(legend).getByRole('columnheader', { name: 'Gates · with' })).toBeInTheDocument();
-    expect(within(legend).getByLabelText('Liquidity sweep gates with timeframe')).toHaveTextContent('✓ 6/6');
+    expect(within(legend).getByLabelText('Liquidity sweep gates with timeframe')).toHaveTextContent('✓ 5/5');
     expect(within(legend).getByLabelText('MSS / CHoCH gates without timeframe')).toHaveTextContent('✗ R:R');
     expect(within(legend).getByLabelText('Breakout gates with timeframe')).toHaveTextContent('–');
   });
@@ -325,7 +325,7 @@ describe('the hard gates', () => {
     // With the chain by default: #3 Liquidity sweep, the TRADE.
     await waitFor(() => expect(list).toHaveTextContent('#3 Liquidity sweep'));
     const rows = within(list).getAllByRole('row');
-    expect(rows).toHaveLength(8);
+    expect(rows).toHaveLength(7); // no "HTF alignment" row since 7 Dec 2026
     expect(within(rows[3]!).getByText('R:R')).toBeInTheDocument();
     expect(within(rows[3]!).getByText('1.90')).toBeInTheDocument();
     expect(within(rows[3]!).getByLabelText('passed')).toHaveTextContent('✓');
@@ -369,7 +369,7 @@ describe('switching gates on and off', () => {
     await waitFor(() => expect(within(list).getByLabelText('off, would refuse')).toBeInTheDocument());
     expect(within(list).getByText('would refuse')).toBeInTheDocument();
     const legend = screen.getByRole('table', { name: 'entry methods by number' });
-    expect(within(legend).getByLabelText('Liquidity sweep gates with timeframe')).toHaveTextContent('✓ 5/5');
+    expect(within(legend).getByLabelText('Liquidity sweep gates with timeframe')).toHaveTextContent('✓ 4/4');
   });
 
 });

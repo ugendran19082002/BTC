@@ -340,15 +340,7 @@ function gatesOf(i: {
   g('rr', 'R:R', `≥ ${MIN_RR} to TP1`, plan.rr.toFixed(2), plan.rr >= MIN_RR,
     `R:R to ${plan.tpWhy[0] ?? 'TP1'} is ${plan.rr.toFixed(2)} -- no room`);
 
-  if (mode === 'mtf') {
-    const h1 = trendOf(ctx.frames['1h'] ?? []);
-    const h4 = trendOf(ctx.frames['4h'] ?? []);
-    const word = (t: -1 | 0 | 1) => (t === 1 ? 'up' : t === -1 ? 'down' : 'flat');
-    g('htf', 'HTF alignment', '1H and 4H not both against', `1H ${word(h1)} · 4H ${word(h4)}`,
-      !(h1 === -dir && h4 === -dir), `1H and 4H are both ${dir === 1 ? 'down' : 'up'}`);
-  } else {
-    g('htf', 'HTF alignment', '1H and 4H not both against', 'not part of this mode', null, null);
-  }
+  // No "HTF alignment" gate since 7 Dec 2026 (owner: no 4H / 1H check on the chain; gates.ts `GATES`, types.ts `CHAIN`).
 
   const bm = ctx.bigMove;
   g('big-move', 'Big-move risk', 'not high / sudden pointing the other way',
@@ -394,9 +386,8 @@ function chainSteps(setup: Setup, ctx: EntryContext, a5: number): Step[] {
     const t = trendOf(bars);
     return { tf, label: `${role}: ${t === dir ? 'with it' : t === 0 ? 'neutral' : 'against it'}`, ok: t !== -dir };
   };
+  // No 4H / 1H step since 7 Dec 2026 (types.ts `CHAIN`): 30m and 15m are the coarsest the chain asks.
   const steps: Step[] = [
-    notAgainst('4h', 'macro context'),
-    notAgainst('1h', 'major structure'),
     notAgainst('30m', 'regime'),
     notAgainst('15m', 'setup structure'),
   ];
@@ -467,7 +458,7 @@ export function readMethod(m: MethodDef, mode: Mode, tf: Tf, ctx: EntryContext):
   const own: Step[] = setup.steps.map((s) => ({ tf: entryTf, ...s }));
   const chain = mode === 'mtf' ? chainSteps(setup, ctx, a) : [];
   const steps = mode === 'mtf'
-    ? [...chain.filter((s) => s.tf === '4h' || s.tf === '1h' || s.tf === '30m' || s.tf === '15m'), ...own, ...chain.filter((s) => s.tf === '3m' || s.tf === '1m')]
+    ? [...chain.filter((s) => s.tf === '30m' || s.tf === '15m'), ...own, ...chain.filter((s) => s.tf === '3m' || s.tf === '1m')]
     : own;
   const plan = planOf(setup, m.targets, m.sl, a, bars, ctx);
   const gates = gatesOf({ setup, plan, a, mode, tf: entryTf, ctx, bars, methodRule: m.gate });

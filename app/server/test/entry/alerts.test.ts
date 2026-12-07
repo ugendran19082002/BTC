@@ -25,7 +25,7 @@ test('[critical] alerts are off until switched on, each way on its own, and ever
 });
 
 test('[critical] the message, in sections: signal, entry, stop loss, targets, then R:R and why -- every distance from the fill', () => {
-  const r = trade({ steps: [{ tf: '4h', label: 'macro context: with it', ok: true }, { tf: '5m', label: 'swept a swing low', ok: true }, { tf: '5m', label: 'MSS', ok: true }] });
+  const r = trade({ steps: [{ tf: '30m', label: 'regime: with it', ok: true }, { tf: '5m', label: 'swept a swing low', ok: true }, { tf: '5m', label: 'MSS', ok: true }] });
   const a = entryAlertFor(r, { ltp: 84_205, at: Date.UTC(2026, 8, 30, 14, 33) })!;
   const lines = a.text.split('\n');
   assert.equal(lines[0], '🟢 <b>BUY SIGNAL</b> · BTCUSD');

@@ -252,7 +252,7 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
         </div>
         <p className="m-0 mt-1 text-[11.5px] leading-snug text-muted-foreground">
           {rule.mode === 'mtf'
-            ? 'Entry on 5m, agreed by 4h / 1h / 30m / 15m, confirmed on 3m — fewer signals, each one checked across the chain.'
+            ? 'Entry on 5m, agreed by 30m / 15m, confirmed on 3m — fewer signals, each one checked across the chain.'
             : 'One timeframe on its own — more signals, no higher-timeframe check.'}
         </p>
         {errors.mode && <p role="alert" className="m-0 mt-1 text-[11.5px] text-[var(--down)]">{errors.mode}</p>}

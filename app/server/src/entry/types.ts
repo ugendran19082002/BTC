@@ -5,8 +5,8 @@ import type { DerivHistory } from './deriv.js';
 /**
  * The shapes of the entry engine (docs/features/entry-setups.md).
  *
- * Twelve entry methods, each read two ways: with the timeframe chain (4H/1H
- * context, 30m/15m setup, 5m entry, 3m confirmation, 1m execution) and
+ * Twelve entry methods, each read two ways: with the timeframe chain (30m/15m
+ * setup, 5m entry, 3m confirmation, 1m execution) and
  * without it (the chart's own timeframe alone). Each read ends in one of three
  * states, and only TRADE carries an entry, a stop and targets.
  */
@@ -15,10 +15,15 @@ export type Tf = '1m' | '3m' | '5m' | '10m' | '15m' | '30m' | '1h' | '2h' | '4h'
 export const TF_SEC: Record<Tf, number> = {
   '1m': 60, '3m': 180, '5m': 300, '10m': 600, '15m': 900, '30m': 1_800, '1h': 3_600, '2h': 7_200, '4h': 14_400,
 };
-/** The chain, coarsest first, with each timeframe's job and its weight in the alignment figure (TEST.md). */
+/**
+ * The chain, coarsest first, with each timeframe's job and its weight in the alignment figure (TEST.md).
+ *
+ * No 4H or 1H (owner, 7 Dec 2026: "inimel vara signal 4h + 1h check pana venaa chain signal"): the
+ * chain no longer asks either not to point against the trade. Replay 13 Oct-2 Dec, live settings, the
+ * chain setups those two held back added (the 26 methods the rebuild matches): +889 net on the four
+ * accounts, 137 more loss, the worst day unchanged. Their swings are still TGT2 levels (`levelsOf`).
+ */
 export const CHAIN: readonly { tf: Tf; role: string; weight: number }[] = [
-  { tf: '4h', role: 'macro context', weight: 5 },
-  { tf: '1h', role: 'major structure', weight: 10 },
   { tf: '30m', role: 'regime', weight: 10 },
   { tf: '15m', role: 'setup', weight: 15 },
   { tf: '5m', role: 'entry', weight: 30 },

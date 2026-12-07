@@ -1,6 +1,6 @@
 How every method works
 Read the perp's closed candles on the timeframe.
-With the chain: entry on 5m; 4H, 1H, 30m and 15m must not point against the trade; then a 3m confirmation candle and a 1m execution check against the perp's live last trade.
+With the chain: entry on 5m; 30m and 15m must not point against the trade (no 4H / 1H check since 7 Dec 2026); then a 3m confirmation candle and a 1m execution check against the perp's live last trade.
 The method's own trigger says long or short, which steps have happened, the entry zone, and a structural stop level.
 The plan:
 Entry: the zone is at most 0.5 ATR wide, and the fill is the edge price reaches first (top of the zone for a long, bottom for a short).
