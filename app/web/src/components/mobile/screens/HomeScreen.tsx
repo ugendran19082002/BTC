@@ -137,8 +137,9 @@ export function HomeScreen() {
         {/* Switched off, it says nothing here (owner, 22 Nov 2026: "remove the daily loss limit Off line"); the P&L screen still says Off. */}
       </Panel>
 
-      {/* Under Today's P&L: Margin used, Available and the 0.14 distance, one row of three (owner, 20 / 30 Nov 2026), then the positions. */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* Under Today's P&L: Margin used, Available and the 0.14 distance, one row of three (owner, 20 / 30 Nov 2026), then the positions.
+          The distance a little wider since 7 Dec 2026, for its CE and PE rows. */}
+      <div className="grid grid-cols-[1fr_1fr_1.25fr] gap-2">
         <button type="button" onClick={() => p.go({ tab: 'more', sub: 'account' })} className="min-w-0 rounded-lg border border-border bg-background px-3 py-3 text-left font-[inherit] text-foreground">
           <span className="block text-[12px] text-muted-foreground">Margin used</span>
           <span className="block text-[18px] font-semibold tabular-nums">{marginShare !== null ? pct(marginShare, 0) : '—'}</span>
@@ -271,6 +272,9 @@ function Tile({ label, value, tone }: { label: string; value: string; tone?: 'up
  * The 0.14 delta strike's distance from BTC now, beside Margin used and Available (owner, 30 Nov 2026: "one row, three
  * columns, distance simple"): the per cent, green "Safe" while strikes are sold as usual, amber "Zone" / "Fall" while the
  * distance rule moves them further out. The points, the hour before and the rule are in its title.
+ *
+ * Under it the call's and the put's own distance (owner, 7 Dec 2026: "CE distance, PE distance separately, mobile friendly"),
+ * amber when that side is inside the danger zone. The big number stays the average, which is what the rule reads.
  */
 export function DistanceTile({ d, oneAccount }: { d: { setting: import('@/api/desk').DistanceDeltaSetting; reading?: import('@/api/desk').DistanceReading }; oneAccount: boolean }) {
   const r = d.reading!;
@@ -279,12 +283,30 @@ export function DistanceTile({ d, oneAccount }: { d: { setting: import('@/api/de
   const state = r.now === null ? '—' : r.by === 'zone' ? `Zone · Δ${r.delta!.toFixed(2)}` : r.by === 'fall' ? `Fall · Δ${r.delta!.toFixed(2)}` : 'Safe';
   const tone = r.now === null ? 'var(--muted)' : danger ? 'var(--warn)' : 'var(--up)';
   const rule = !oneAccount ? 'the rule is each account\'s own' : s.on ? 'rule on' : 'rule off';
-  const title = `0.14 delta strike ${r.now === null ? 'no reading' : `${r.now.toFixed(2)}% from BTC`}${r.pts !== null ? `, ${r.pts.toLocaleString('en-IN')} pts` : ''}${r.hourAgo !== null ? `, ${r.hourAgo.toFixed(2)}% an hour ago` : ''}. Danger zone ${s.zoneLo.toFixed(2)}–${s.zoneHi.toFixed(2)}%; ${rule}.`;
+  const sideText = (name: string, v: number | null | undefined, pts: number | null | undefined) =>
+    `${name} ${v == null ? 'no reading' : `${v.toFixed(2)}% from BTC`}${pts != null ? `, ${pts.toLocaleString('en-IN')} pts` : ''}`;
+  // Sides only from a server that sends them (7 Dec 2026 on).
+  const sides = r.ce !== undefined || r.pe !== undefined
+    ? ([['CE', r.ce ?? null, r.cePts ?? null], ['PE', r.pe ?? null, r.pePts ?? null]] as const) : null;
+  const title = `0.14 delta strike ${r.now === null ? 'no reading' : `${r.now.toFixed(2)}% from BTC`}${r.pts !== null ? `, ${r.pts.toLocaleString('en-IN')} pts` : ''}${r.hourAgo !== null ? `, ${r.hourAgo.toFixed(2)}% an hour ago` : ''}${sides ? `; ${sides.map(([n, v, p]) => sideText(n, v, p)).join('; ')}` : ''}. Danger zone ${s.zoneLo.toFixed(2)}–${s.zoneHi.toFixed(2)}%; ${rule}.`;
   return (
     <div className="min-w-0 rounded-lg border bg-background px-3 py-3" style={{ borderColor: `color-mix(in srgb, ${tone} 40%, transparent)` }} title={title} aria-label={`0.14 delta distance: ${title}`}>
       <span className="block text-[12px] text-muted-foreground">0.14 Δ distance</span>
       <span className="block text-[18px] font-semibold tabular-nums" style={{ color: tone }}>{r.now === null ? '—' : `${r.now.toFixed(2)}%`}</span>
-      <span className="mt-0.5 block truncate text-[12px] font-semibold" style={{ color: tone }}>{state}</span>
+      {sides && (
+        <span className="mt-1 block space-y-0.5">
+          {sides.map(([name, v]) => {
+            const near = v !== null && v < s.zoneHi;
+            return (
+              <span key={name} data-side={name} className="flex items-baseline justify-between gap-1.5 text-[13px] leading-tight">
+                <span className="text-[11px] font-medium text-muted-foreground">{name}</span>
+                <span className="font-semibold tabular-nums" style={near ? { color: 'var(--warn)' } : undefined}>{v === null ? '—' : `${v.toFixed(2)}%`}</span>
+              </span>
+            );
+          })}
+        </span>
+      )}
+      <span className="mt-1 block truncate text-[12px] font-semibold" style={{ color: tone }}>{state}</span>
     </div>
   );
 }

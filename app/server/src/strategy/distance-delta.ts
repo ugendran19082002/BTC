@@ -90,18 +90,42 @@ export function distanceRuleOn(s: DistanceDelta, now: number | null, hourAgo: nu
 /** How old the minute record may be for a reading to count. */
 const READING_FRESH_MS = 3 * 60_000;
 type Row = { at: string; expiry: string; cp: 'C' | 'P'; strike: number; delta: number; spot: number };
-/** The reference delta's distance at the newest recorded minute at or before `ms` (fresh enough), the nearest expiry still to come. */
-export async function distanceAt(ms: number, ref: number): Promise<number | null> {
+/** The newest recorded minute at or before `ms` (fresh enough), the nearest expiry still to come: its strikes, both sides. */
+async function readingRowsAt(ms: number): Promise<{ cp: 'C' | 'P'; strike: number; delta: number; spot: number }[]> {
   const r = await rows<Row>(
     `SELECT at, expiry, cp, strike, delta, spot FROM option_snapshots_1m
       WHERE at = (SELECT max(at) FROM option_snapshots_1m WHERE at <= $1 AND at > $2)
         AND abs(delta) BETWEEN 0.001 AND 0.7 AND spot > 0`,
     [ms, ms - READING_FRESH_MS]);
-  if (!r.length) return null;
+  if (!r.length) return [];
   const at = Number(r[0]!.at);
   const next = [...new Set(r.map((x) => x.expiry))].filter((e) => expiryTsOf(e) * 1000 > at).sort((a, b) => expiryTsOf(a) - expiryTsOf(b))[0];
-  if (!next) return null;
-  return readingDistance(r.filter((x) => x.expiry === next).map((x) => ({ cp: x.cp, strike: Number(x.strike), delta: Number(x.delta), spot: Number(x.spot) })), ref);
+  if (!next) return [];
+  return r.filter((x) => x.expiry === next).map((x) => ({ cp: x.cp, strike: Number(x.strike), delta: Number(x.delta), spot: Number(x.spot) }));
+}
+/** The reference delta's distance at the newest recorded minute at or before `ms` (fresh enough), the nearest expiry still to come. */
+export async function distanceAt(ms: number, ref: number): Promise<number | null> {
+  return readingDistance(await readingRowsAt(ms), ref);
+}
+/**
+ * The same reading, the call's and the put's each on its own (owner, 7 Dec 2026: "CE distance, PE distance separately" -- the
+ * 7 Dec study found the two sides stop out at different distances). For the screens only: the rule still reads the average.
+ */
+export async function sideDistancesAt(ms: number, ref: number): Promise<{ ce: number | null; pe: number | null }> {
+  const xs = await readingRowsAt(ms);
+  return { ce: sideDistance(xs.filter((x) => x.cp === 'C'), ref), pe: sideDistance(xs.filter((x) => x.cp === 'P'), ref) };
+}
+/** `sideDistancesAt`, asked once a minute however many screens poll it; a failed read is no reading. */
+const sideCache = new Map<string, Promise<{ ce: number | null; pe: number | null }>>();
+export function sideReadings(ms: number, ref: number): Promise<{ ce: number | null; pe: number | null }> {
+  const key = `${Math.floor(ms / 60_000)}|${ref}`;
+  let p = sideCache.get(key);
+  if (!p) {
+    p = sideDistancesAt(ms, ref).catch(() => ({ ce: null, pe: null }));
+    sideCache.set(key, p);
+    if (sideCache.size > 30) sideCache.delete(sideCache.keys().next().value!);
+  }
+  return p;
 }
 
 /** The rule's two readings for a moment, asked once a minute whatever the number of signals in it. */
@@ -117,4 +141,4 @@ export function distanceReadings(ms: number, ref: number, read: (ms: number, ref
   return p;
 }
 /** For a test: the readings forgotten. */
-export function resetDistanceCacheForTest(): void { cache.clear(); }
+export function resetDistanceCacheForTest(): void { cache.clear(); sideCache.clear(); }

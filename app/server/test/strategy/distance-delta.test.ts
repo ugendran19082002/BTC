@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  DISTANCE_DELTA_DEFAULT, distanceAt, distanceDeltaProblems, distanceReadings, distanceRuleOn, parseDistanceDelta, readingDistance,
+  DISTANCE_DELTA_DEFAULT, distanceAt, distanceDeltaProblems, distanceReadings, distanceRuleOn, parseDistanceDelta, readingDistance, sideDistancesAt, sideReadings,
   resetDistanceCacheForTest, sideDistance, type DistanceDelta,
 } from '../../src/strategy/distance-delta.js';
 import { selectLegs, type Candidate } from '../../src/strategy/select.js';
@@ -103,6 +103,36 @@ test('[critical] read off the desk\'s minute record: the nearest expiry still to
   assert.ok(a.hourAgo !== null && Math.abs(a.hourAgo - (760 / 60_000) * 100) < 1e-6);
   // 0.97% now, 1.27% an hour ago: under 1.1% and 0.30 closer -- on.
   assert.equal(distanceRuleOn(ON, a.now, a.hourAgo).on, true);
+});
+
+test('[critical] the call\'s and the put\'s distance each on its own (7 Dec 2026), the rule\'s average unchanged; once a minute', async () => {
+  resetDistanceCacheForTest();
+  // Two hours on: calls 0.14 halfway between 60,800 (0.12) and 60,600 (0.16) = 60,700 (1.1667%); puts 59,420 (0.9667%).
+  const T2 = T + 2 * 3_600_000;
+  const put = (strike: number, delta: number) => query(
+    `INSERT INTO option_snapshots_1m (at, symbol, expiry, cp, strike, spot, mark, bid, ask, delta) VALUES ($1, $2, '301126', 'P', $3, 60000, 10, 9, 11, $4)`,
+    [T2, `P-BTC-${strike}-301126`, strike, delta]);
+  const call = (strike: number, delta: number) => query(
+    `INSERT INTO option_snapshots_1m (at, symbol, expiry, cp, strike, spot, mark, bid, ask, delta) VALUES ($1, $2, '301126', 'C', $3, 60000, 10, 9, 11, $4)`,
+    [T2, `C-BTC-${strike}-301126`, strike, delta]);
+  await put(59_520, -0.16); await put(59_320, -0.12); await call(60_600, 0.16); await call(60_800, 0.12);
+  try {
+    const s = await sideDistancesAt(T2 + 30_000, 0.14);
+    assert.ok(s.ce !== null && Math.abs(s.ce - (700 / 60_000) * 100) < 1e-6, String(s.ce));
+    assert.ok(s.pe !== null && Math.abs(s.pe - (580 / 60_000) * 100) < 1e-6, String(s.pe));
+    const avg = await distanceAt(T2 + 30_000, 0.14);
+    assert.ok(avg !== null && Math.abs(avg - (s.ce! + s.pe!) / 2) < 1e-9, 'the rule still reads the two averaged');
+    assert.deepEqual(await sideDistancesAt(T2 + 10 * 60_000, 0.14), { ce: null, pe: null }, 'nothing fresh: no reading');
+    // Only puts at a minute: the call's side is no reading, the put's still read.
+    assert.deepEqual(await sideDistancesAt(T + 30_000, 0.14), { ce: null, pe: (580 / 60_000) * 100 });
+    // Screens polling: one read a minute.
+    const a = await sideReadings(T2 + 5_000, 0.14);
+    await query('DELETE FROM option_snapshots_1m WHERE at = $1', [T2]);
+    assert.deepEqual(await sideReadings(T2 + 50_000, 0.14), a, 'the same minute: the first read kept');
+  } finally {
+    await query('DELETE FROM option_snapshots_1m WHERE at = $1', [T2]);
+    resetDistanceCacheForTest();
+  }
 });
 
 test('the desk keeps the setting per account, refused in words when it will not read', async () => {

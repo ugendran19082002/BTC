@@ -258,7 +258,14 @@ export const saveMoveExit = (setting: MoveExitSetting) => post<{ ok: true; setti
 /** The distance rule (30 Nov 2026, server strategy/distance-delta.ts): a smaller delta while the reference strike is near BTC or closing in. */
 export type DistanceDeltaSetting = { on: boolean; ref: number; zoneLo: number; zoneHi: number; near: number; fall: number; zoneDelta: number; fallDelta: number };
 /** The reference strike's distance now (per cent), an hour before, in points of BTC, and which of the rule's two holds (null: neither). */
-export type DistanceReading = { at: number; now: number | null; hourAgo: number | null; pts: number | null; by: 'zone' | 'fall' | null; delta: number | null };
+/**
+ * `ce` / `pe`: the call's and the put's own distance (per cent) and `cePts` / `pePts` in points (7 Dec 2026, for the screens;
+ * the rule reads `now`, the two averaged). Missing from a server older than that.
+ */
+export type DistanceReading = {
+  at: number; now: number | null; hourAgo: number | null; pts: number | null; by: 'zone' | 'fall' | null; delta: number | null;
+  ce?: number | null; pe?: number | null; cePts?: number | null; pePts?: number | null;
+};
 export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting; reading?: DistanceReading }>(withAccount('/api/desk/distance-delta'));
 export const saveDistanceDelta = (setting: DistanceDeltaSetting) => post<{ ok: true; setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'), setting);
 /**

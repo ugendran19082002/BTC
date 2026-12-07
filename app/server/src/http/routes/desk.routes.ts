@@ -16,7 +16,7 @@ import { tradingService, tradingServices, LOSS_LIMIT_KEY, LOSS_LIMIT_ON_KEY, SHO
 import { appliedMigrations } from '../../db/migrate.js';
 import { lastOptionSnapshot } from '../../market/option-snapshots.js';
 import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, optionFlowSummary, perpOiChange } from '../../market/flow.js';
-import { distanceReadings, distanceRuleOn } from '../../strategy/distance-delta.js';
+import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/distance-delta.js';
 import { errorLog } from '../../observability/errors.js';
 import { config, STARTED_AT } from '../../config.js';
 import { judge, type GlanceReadings } from '../../observability/glance.js';
@@ -639,10 +639,16 @@ export function registerDeskRoutes(app: FastifyInstance) {
   app.get('/api/desk/distance-delta', async () => {
     const setting = tradingService().distanceDeltaSetting;
     const at = Date.now();
-    const rd = await distanceReadings(at, setting.ref).catch(() => ({ now: null, hourAgo: null }));
+    const [rd, sides] = await Promise.all([
+      distanceReadings(at, setting.ref).catch(() => ({ now: null, hourAgo: null })),
+      sideReadings(at, setting.ref),
+    ]);
     const r = distanceRuleOn({ ...setting, on: true }, rd.now, rd.hourAgo);
     const spot = lastPerp()?.price ?? null;
-    return { setting, reading: { at, now: rd.now, hourAgo: rd.hourAgo, pts: rd.now !== null && spot ? Math.round((rd.now / 100) * spot) : null, by: r.by, delta: r.delta } };
+    const pts = (d: number | null) => (d !== null && spot ? Math.round((d / 100) * spot) : null);
+    // 7 Dec 2026 (owner: "CE distance, PE distance separately"): each side's own too, for the screens; the rule reads `now`.
+    return { setting, reading: { at, now: rd.now, hourAgo: rd.hourAgo, pts: pts(rd.now), by: r.by, delta: r.delta,
+      ce: sides.ce, pe: sides.pe, cePts: pts(sides.ce), pePts: pts(sides.pe) } };
   });
   app.post('/api/desk/distance-delta', async (req, reply) => {
     const res = await tradingService().setDistanceDelta(req.body ?? null);
