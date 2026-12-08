@@ -2,7 +2,11 @@
  * The distance skip (owner, 7 Dec 2026: "csc ... ui backend db, user-friendly ui, build"): a new sale is not made while the
  * side it sells sits too far from BTC -- the call's own reference-delta strike (0.14) for a call, the put's for a put --
  * at or over the line of the session the clock is in. The line tightens through the day, as the distances shrink toward
- * expiry: 07:00–10:00 4%, 10:00–13:00 3.5%, 13:00–15:00 3%, 15:00–close 2.5%.
+ * expiry: 07:00–10:00 4.3%, 10:00–13:00 3.5%, 13:00–15:00 3%, 15:00–close 2.5%.
+ *
+ * 8 Dec 2026 (owner: "4.3% update ui backend db"): the first line 4% -> 4.3%, live on all 4 accounts from 11:18 IST. Line sweep
+ * on the live set, 13 Oct – 7 Dec: 4.1% +₹400, 4.2% +₹701, 4.3% +₹827 (profit +1,406, loss +579), 4.4% +₹1,004, 4.5% −₹149
+ * (the 4 Dec crash gets through: −₹1,313); worst day and losing days unchanged up to 4.4%.
  *
  * Replayed 13 Oct – 6 Dec 2026 on every live setting (the 7 Dec session study's "csc", best of 48 distance variants):
  * net +₹2,644, losses ₹5,836 fewer, profit ₹3,192 less, SL hits 5,464 → 4,964, losing days' sum −₹7,249 → −₹5,073, worst
@@ -17,7 +21,7 @@ export const DISTANCE_SKIP_KEY = 'signal_distance_skip';
 /** The replay's sessions and lines, offered when it is switched on. */
 export const DISTANCE_SKIP_DEFAULT: DistanceSkip = {
   on: false, ref: 0.14,
-  rows: [{ from: '07:00', to: '10:00', atLeast: 4 }, { from: '10:00', to: '13:00', atLeast: 3.5 }, { from: '13:00', to: '15:00', atLeast: 3 }, { from: '15:00', to: null, atLeast: 2.5 }],
+  rows: [{ from: '07:00', to: '10:00', atLeast: 4.3 }, { from: '10:00', to: '13:00', atLeast: 3.5 }, { from: '13:00', to: '15:00', atLeast: 3 }, { from: '15:00', to: null, atLeast: 2.5 }],
 };
 
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;

@@ -43,6 +43,7 @@ describe('Distance skip', () => {
     fireEvent.click(await screen.findByRole('switch', { name: /^Distance skip/ }));
     expect(within(screen.getByRole('group', { name: '07:00–10:00' })).getByRole('button', { name: '≥ 4%' })).toHaveAttribute('aria-pressed', 'true');
     expect(within(screen.getByRole('group', { name: '15:00–close' })).getByRole('button', { name: '≥ 2.5%' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: '07:00–10:00' })).getByRole('button', { name: '≥ 4.3%' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getByText(/07:00–10:00 4%, 10:00–13:00 3.5%, 13:00–15:00 3%, 15:00–close 2.5%/)).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole('group', { name: '13:00–15:00' })).getByRole('button', { name: '≥ 2.5%' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

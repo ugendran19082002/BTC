@@ -15,7 +15,7 @@ after(async () => { await closePool(); });
 test('[critical] the setting: off until set, with the replay\'s sessions; refused in words; unreadable reads as off', () => {
   assert.deepEqual(DISTANCE_SKIP_DEFAULT, {
     on: false, ref: 0.14,
-    rows: [{ from: '07:00', to: '10:00', atLeast: 4 }, { from: '10:00', to: '13:00', atLeast: 3.5 }, { from: '13:00', to: '15:00', atLeast: 3 }, { from: '15:00', to: null, atLeast: 2.5 }],
+    rows: [{ from: '07:00', to: '10:00', atLeast: 4.3 }, { from: '10:00', to: '13:00', atLeast: 3.5 }, { from: '13:00', to: '15:00', atLeast: 3 }, { from: '15:00', to: null, atLeast: 2.5 }],
   });
   assert.deepEqual(distanceSkipProblems(ON), []);
   assert.match(distanceSkipProblems({ ...ON, on: 1 }).join(' '), /on or off/);
@@ -37,8 +37,8 @@ test('[critical] the setting: off until set, with the replay\'s sessions; refuse
 
 test('[critical] the session the clock is in: from its start up to (not at) its end; the last to the close; none before 07:00', () => {
   assert.equal(skipRowAt(ON, m('06:59')), null);
-  assert.equal(skipRowAt(ON, m('07:00'))!.atLeast, 4);
-  assert.equal(skipRowAt(ON, m('09:59'))!.atLeast, 4);
+  assert.equal(skipRowAt(ON, m('07:00'))!.atLeast, 4.3);
+  assert.equal(skipRowAt(ON, m('09:59'))!.atLeast, 4.3);
   assert.equal(skipRowAt(ON, m('10:00'))!.atLeast, 3.5);
   assert.equal(skipRowAt(ON, m('13:00'))!.atLeast, 3);
   assert.equal(skipRowAt(ON, m('15:00'))!.atLeast, 2.5);
@@ -52,8 +52,10 @@ test('[critical] a side at or over its session\'s line is not sold -- each side 
   assert.equal(distanceSkipWhy(ON, 'CE', 2.1, m('11:00')), null);
   // At the line exactly: skipped (the replay's "d >= line").
   assert.notEqual(distanceSkipWhy(ON, 'CE', 3.5, m('11:00')), null);
-  // The same 3.8% before 10:00 (line 4%): sold; after 15:00 (2.5%) even 2.6% is skipped.
+  // The same 3.8% before 10:00 (line 4.3%, 4% until 8 Dec 2026): sold; 4.2% then is sold too, 4.3% is not; after 15:00 (2.5%) even 2.6% is skipped.
   assert.equal(distanceSkipWhy(ON, 'PE', 3.8, m('09:30')), null);
+  assert.equal(distanceSkipWhy(ON, 'PE', 4.2, m('08:00')), null);
+  assert.match(distanceSkipWhy(ON, 'PE', 4.3, m('08:00'))!, /at or over 4.3% \(07:00–10:00\)/);
   assert.match(distanceSkipWhy(ON, 'PE', 2.6, m('16:00'))!, /at or over 2.5% \(15:00–close\)/);
   assert.equal(distanceSkipWhy({ ...ON, on: false }, 'PE', 9, m('11:00')), null, 'off');
   assert.equal(distanceSkipWhy(ON, 'PE', 9, m('06:00')), null, 'no session');

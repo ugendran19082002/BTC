@@ -8,13 +8,13 @@ import { cn } from '@/lib/utils';
 /**
  * The distance skip of the account shown (owner, 7 Dec 2026: "csc ... ui backend db, user-friendly ui, build"): no new sale
  * while the side it sells -- the call's own 0.14-delta strike for a call, the put's for a put -- is at or over the line of
- * the session the clock is in. The lines tighten through the day as distances shrink toward expiry: 07:00–10:00 4%,
+ * the session the clock is in. The lines tighten through the day as distances shrink toward expiry: 07:00–10:00 4.3% (4% until 8 Dec 2026),
  * 10:00–13:00 3.5%, 13:00–15:00 3%, 15:00–close 2.5%. Off by default; kept with Save. Open trades are not touched.
  *
  * Replayed 13 Oct – 6 Dec 2026 on every live setting: net +₹2,644, losses ₹5,836 fewer, profit ₹3,192 less, losing days'
  * sum −₹7,249 → −₹5,073; it fired on 4 days (4–5 Dec crash +₹3,301, 21 Nov +₹206, 6 Dec −₹862).
  */
-const LINES = [2, 2.5, 3, 3.5, 4, 5];
+const LINES = [2, 2.5, 3, 3.5, 4, 4.3, 5];
 const LINE_CUSTOM = { min: 0.5, max: 10, unit: '%' };
 const span = (r: DistanceSkipRow) => `${r.from}–${r.to ?? 'close'}`;
 export const distanceSkipWords = (x: DistanceSkipSetting) =>
