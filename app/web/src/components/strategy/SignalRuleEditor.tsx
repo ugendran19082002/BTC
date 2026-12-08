@@ -37,11 +37,8 @@ import { MethodList, type MethodRecord } from '@/components/strategy/MethodList'
  * seconds; nothing here is typed.
  */
 
-/**
- * What a method's record is of: the option this strategy would have sold (`options`), the option the Backtest
- * screen's own settings sell (`screen`), or the signal's own trade on the perp.
- */
-export type RecordBasis = 'options' | 'screen' | 'perp';
+/** What a method's record is of: the option this strategy would have sold (`options`), or the signal's own trade on the perp. */
+export type RecordBasis = 'options' | 'perp';
 export type { MethodRecord };
 
 /** Enough trades that a record means something; fewer and "profitable" is a coin's opinion. */
@@ -99,7 +96,7 @@ const sourceWords = (s: Strategy) => {
   return `${n} method${n === 1 ? '' : 's'} · ${r.mode === 'mtf' ? 'with the chain' : ruleTfs(r).join(' + ')}${s.enabled ? '' : ' · off'}`;
 };
 
-export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], optionRecord, savedBacktests = [], pickNow, walkNow }: {
+export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], optionRecord, pickNow, walkNow }: {
   rule: SignalRule;
   onChange: (r: SignalRule) => void;
   errors: { mode?: string | null; tf?: string | null; methods?: string | null; slPts?: string | null; score?: string | null; auto?: string | null };
@@ -115,13 +112,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
   copyFrom?: readonly Strategy[];
   /** Every method's record as options under the rules on the form (`useOptionRecord`). Absent: the perp's points only. */
   optionRecord?: OptionRecordState;
-  /**
-   * The Backtest screen's saved backtests that have methods ticked: their pick can be taken in one step (owner, 13
-   * Oct 2026: "the backtest's methods do not match the signal strategy's"). A list ticked there and a list ticked
-   * here drift apart -- the in-profit list moves with every new signal -- so the way to have them the same is to
-   * take one from the other, not to tick both by hand.
-   */
-  savedBacktests?: readonly { id: string; name: string; methods: readonly string[]; tfs: readonly string[] }[];
 }) {
   // What the last copy replaced, so it can be undone; cleared by any other change to the pick.
   const [copy, setCopy] = useState<{ name: string; took: string[]; before: string[] } | null>(null);
@@ -146,22 +136,12 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
     return combineRows(tfs.map((tf) => report.singleByTf[tf]).filter((x): x is NonNullable<typeof x> => Boolean(x)));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [report, rule.mode, tfKey]);
-  /*
-   * The Backtest screen's own list to begin with (owner, 13 Oct 2026, twice: "the backtest's profit and loss list
-   * is right and the strategy form's does not match it"): the owner works a strategy out on the Backtest screen
-   * -- its strike rule, lots, exits and distances there -- and comes here to tick the methods it found, so the
-   * list here must be that one. The strategy's own stored rules are the second choice: they differ from the
-   * Backtest's until the strategy is changed to match. The choice is kept in this browser (under a new name, so
-   * the first default -- the strategy's rules, for a few hours -- is not what anyone is left on).
-   */
-  const [basisPick, setBasisPick] = usePersisted<RecordBasis>('signal-rule:record-by', 'screen');
+  // The record the filters read, kept in this browser: the strategy's own as options where it can be had, else the perp's.
+  // A browser that still remembers the retired Backtest-screen basis ('screen', 8 Dec 2026) reads as options.
+  const [basisPick, setBasisPick] = usePersisted<RecordBasis>('signal-rule:record-by', 'options');
   const own = optionRecord?.data ?? null;
-  const screen = optionRecord?.screen?.data ?? null;
-  // The one asked for where it can be had; else the other record as options; else the perp's.
-  const basis: RecordBasis = basisPick === 'perp' ? 'perp'
-    : basisPick === 'screen' ? (screen ? 'screen' : own ? 'options' : 'perp')
-      : own ? 'options' : screen ? 'screen' : 'perp';
-  const options = basis === 'screen' ? screen : basis === 'options' ? own : null;
+  const basis: RecordBasis = basisPick === 'perp' || !own ? 'perp' : 'options';
+  const options = basis === 'options' ? own : null;
   const asOptions = options !== null;
   const recordOf = useMemo((): Map<string, MethodRecord> => (options
     ? new Map(options.methods.map((m) => [m.method, { trades: m.trades, wins: m.wins, winPct: m.trades ? (m.wins / m.trades) * 100 : null, net: m.net }]))
@@ -184,8 +164,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
   }, [report, rule.mode, tfKey, basis, options]);
   /** A net in the basis's own words: rupees as options, points on the perp. */
   const netWords = (n: number, unit = true) => (asOptions ? moneyText(n) : `${pts(n)}${unit ? ' pts' : ''}`);
-  /** How many methods a record has in profit and in loss: the two records as options, said side by side. */
-  const tally = (r: typeof own) => (r ? { up: r.methods.filter((m) => m.trades > 0 && m.net > 0).length, down: r.methods.filter((m) => m.trades > 0 && m.net < 0).length } : null);
   const board = boards?.[0] ?? null;
   const reads = useMemo(() => (boards ?? []).flatMap((b, i) => b.reads.filter((r) => (rule.mode === 'mtf' ? r.mode === 'mtf' : r.mode === 'single' && r.tf === boardTfs[i]))),
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -209,14 +187,7 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
     setCopy({ name: from.name, took: ids, before: rule.methods });
     set('methods', ids);
   };
-  const copyBacktest = (id: string) => {
-    const from = savedBacktests.find((b) => b.id === id);
-    if (!from) return;
-    const ids = [...new Set(from.methods)].filter((m) => !known.size || known.has(m));
-    setCopy({ name: `the saved backtest “${from.name}”`, took: ids, before: rule.methods });
-    set('methods', ids);
-  };
-  /** The pick made exactly the list shown -- no more, no fewer: what "Only the N in profit" is on the Backtest screen. */
+  /** The pick made exactly the list shown -- no more, no fewer. */
   const pickOnly = (ids: string[], what: string) => { setCopy({ name: what, took: ids, before: rule.methods }); set('methods', ids); };
   // Said, with its Undo, only while the pick is still the copied one: a change made after it is the owner's own.
   const copied = copy && copy.took.join(',') === rule.methods.join(',') ? copy : null;
@@ -417,15 +388,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
                 {copyFrom.map((s) => <option key={s.id} value={s.id}>{s.name} — {sourceWords(s)}</option>)}
               </select>
             )}
-            {/* A saved backtest's pick, the same way: the methods ticked on the Backtest screen, here. */}
-            {savedBacktests.length > 0 && (
-              <select aria-label="copy methods from a saved backtest" value="" onChange={(e) => copyBacktest(e.target.value)}
-                      title="Take the methods ticked in a saved backtest -- they replace the ones picked here"
-                      className="h-8 max-w-[min(100%,20rem)] rounded-md border border-solid border-border bg-background px-2 text-[12px] text-foreground">
-                <option value="" disabled>Copy methods from a saved backtest…</option>
-                {savedBacktests.map((b) => <option key={b.id} value={b.id}>{b.name} — {b.methods.length} method{b.methods.length === 1 ? '' : 's'}{b.tfs.length ? ` · ${b.tfs.map((t) => (t === 'chain' ? 'with the chain' : t)).join(' + ')}` : ''}</option>)}
-              </select>
-            )}
           </span>
           <span className="text-[11.5px] tabular-nums text-foreground" aria-live="polite">
             {rule.methods.length} of {methods.length || 81} picked
@@ -456,13 +418,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
                 <div className="mt-1.5">
                   <div role="radiogroup" aria-label="profit and loss by" className="flex flex-wrap items-center gap-1">
                     <span className="mr-1 text-[11.5px] text-muted-foreground">Profit and loss by</span>
-                    {optionRecord.screen && (
-                      <button type="button" role="radio" aria-checked={basis === 'screen'} disabled={!screen} onClick={() => setBasisPick('screen')}
-                              title="Each method as an option under the Backtest screen's own settings: the list its Method filter shows"
-                              className={cn(chip(basis === 'screen'), 'disabled:opacity-50')}>
-                        As options · Backtest
-                      </button>
-                    )}
                     <button type="button" role="radio" aria-checked={basis === 'options'} disabled={!own} onClick={() => setBasisPick('options')}
                             title="Each method as an option under this strategy's own strike rule, lots, hours and exits"
                             className={cn(chip(basis === 'options'), 'disabled:opacity-50')}>
@@ -471,35 +426,17 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
                     <button type="button" role="radio" aria-checked={basis === 'perp'} onClick={() => setBasisPick('perp')} className={chip(basis === 'perp')}>
                       Perp points
                     </button>
-                    {(optionRecord.busy || optionRecord.screen?.busy) && <span aria-live="polite" className="text-[11.5px] text-muted-foreground">working out…</span>}
+                    {optionRecord.busy && <span aria-live="polite" className="text-[11.5px] text-muted-foreground">working out…</span>}
                   </div>
                   <p className="m-0 mt-1 text-[11px] leading-snug text-[var(--dim)]">
                     {basis === 'options'
                       ? `Each method sold as this strategy would sell it and bought back at its option TGT or SL, or when the perp reaches the signal's SL or TGT -- money after charges, ${dayLabel(own!.from)} to ${dayLabel(own!.to)}. Every method on all its signals: "at most open" is not counted.`
-                      : basis === 'screen'
-                        ? `The same list as the Backtest screen's Method filter: each method by the Backtest's settings as you last left them (${optionRecord.screen!.words}), on this strategy's timeframes, ${dayLabel(screen!.from)} to ${dayLabel(screen!.to)}.`
-                        : !own && optionRecord.error
-                          ? `As options cannot be shown: ${optionRecord.error} Showing the perp's points.`
-                          : !own
-                            ? (optionRecord.busy ? "Working out each method's record as options; the perp's points until it arrives." : "The perp's points: the signal's own trade to its SL or TGT, as the Methods tab counts it.")
-                            : "The perp's points: the signal's own trade to its SL or TGT -- not what the option made."}
+                      : !own && optionRecord.error
+                        ? `As options cannot be shown: ${optionRecord.error} Showing the perp's points.`
+                        : !own
+                          ? (optionRecord.busy ? "Working out each method's record as options; the perp's points until it arrives." : "The perp's points: the signal's own trade to its SL or TGT, as the Methods tab counts it.")
+                          : "The perp's points: the signal's own trade to its SL or TGT -- not what the option made."}
                   </p>
-                  {/* Both records as options beside each other, where both are had: the two lists differ wherever the rules do, and that is said in numbers. */}
-                  {own && screen && (
-                    <p className="m-0 mt-0.5 text-[11px] leading-snug text-muted-foreground" aria-label="the two records as options">
-                      By the Backtest: <b className="font-medium text-[var(--up)]">{tally(screen)!.up} in profit</b>, <b className="font-medium text-[var(--down)]">{tally(screen)!.down} in loss</b>.
-                      {' '}By this strategy&apos;s rules as saved: <b className="font-medium text-[var(--up)]">{tally(own)!.up} in profit</b>, <b className="font-medium text-[var(--down)]">{tally(own)!.down} in loss</b>.
-                      {optionRecord.screen!.apart.length === 0
-                        ? ' The strategy is set as the Backtest is: one list.'
-                        : ` Not the same settings -- ${optionRecord.screen!.apart.length} differ${optionRecord.screen!.apart.length === 1 ? 's' : ''}:`}
-                    </p>
-                  )}
-                  {/* Each setting that is not the Backtest's, by name: what to change for the two lists to be one. */}
-                  {own && screen && optionRecord.screen!.apart.length > 0 && (
-                    <ul aria-label="settings that differ from the Backtest" className="m-0 mt-0.5 list-disc pl-4 text-[11px] leading-snug text-[var(--warn)]">
-                      {optionRecord.screen!.apart.map((d) => <li key={d}>{d}</li>)}
-                    </ul>
-                  )}
                   {basis === 'options' && own!.caveats.map((c) => <p key={c} className="m-0 mt-0.5 text-[11px] leading-snug text-[var(--warn)]">{c}</p>)}
                 </div>
               )}
@@ -565,8 +502,7 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
         />
         <p className="m-0 mt-1 text-[10.5px] text-[var(--dim)]">
           {basis === 'options'
-            ? `Record: win rate · trades · net as options after charges, ${way}, by this strategy's own strike, lots and exits (the Backtest).`
-            : basis === 'screen' ? `Record: win rate · trades · net as options after charges, ${way}, by the Backtest screen's settings (its Method list).`
+            ? `Record: win rate · trades · net as options after charges, ${way}, by this strategy's own strike, lots and exits.`
             : `Record: win rate · trades · net BTC points, every signal so far ${way} (the Methods tab).`}
         </p>
       </div>

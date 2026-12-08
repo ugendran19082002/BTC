@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { SignalStrategyForm } from '@/components/strategy/SignalStrategyForm';
 import { copySources } from '@/components/strategy/SignalRuleEditor';
-import { rulesApart } from '@/components/strategy/useOptionRecord';
 import { combineRows, matchingSignals, profitableIds } from '@/components/strategy/SignalRuleEditor';
 import { DEFAULT_CONFIG, DEFAULT_SIGNAL_RULE, type SignalRule, type Strategy } from '@/types/strategy';
 import type { MethodRead, MethodReportRow } from '@/types/entry';
@@ -21,17 +20,10 @@ vi.mock('@/api/entry', () => ({
 }));
 
 const getMethodOptionRecord = vi.fn();
-const getSignalBacktest = vi.fn();
 const pickMethodsNow = vi.fn();
 vi.mock('@/api/signal-backtest', () => ({
   getMethodOptionRecord: (...a: unknown[]) => getMethodOptionRecord(...a),
-  getSignalBacktest: (...a: unknown[]) => getSignalBacktest(...a),
   pickMethodsNow: (...a: unknown[]) => pickMethodsNow(...a),
-}));
-
-const getBacktestSaves = vi.fn();
-vi.mock('@/api/backtest-saves', () => ({
-  getBacktestSaves: (...a: unknown[]) => getBacktestSaves(...a),
 }));
 
 /**
@@ -104,8 +96,6 @@ beforeEach(() => {
   getEntryBoard.mockResolvedValue(BOARD);
   // No record as options unless a test gives one: the list is then the perp's points, as it was before 13 Oct 2026.
   getMethodOptionRecord.mockRejectedValue(new Error('No record as options on this desk.'));
-  getSignalBacktest.mockRejectedValue(new Error('No backtest on this desk.'));
-  getBacktestSaves.mockResolvedValue({ saves: [], portfolios: [] });
 });
 
 describe('a form of its own: only what a signal strategy has', () => {
@@ -1482,89 +1472,6 @@ describe('the method list by the option, not the perp (13 Oct 2026)', () => {
     expect(boxes()).toEqual(['#6 BOS']);
   });
 
-  it('[critical] "Backtest settings" is the Backtest screen\'s own method list -- its settings, this strategy\'s timeframes -- beside the strategy\'s, with both counts said', async () => {
-    // the Backtest screen was left on delta 0.10 at 16 lots; by those settings the breakout is in profit, where by this strategy's premium rule it loses
-    window.localStorage.setItem('btc-desk:signalBacktest.params', JSON.stringify({ rule: 'delta', value: 0.1, lots: 16, targetPct: 0.9, stopPct: 3, window: 'desk', deskMax: 58, cePct: 80, pePct: 80 }));
-    const pair = (method: string, n: number, wins: number, net: number) => ({ key: `${method}|mtf|5m`, name: method, n, wins, net });
-    // its Method list's own figures (`choices.methods`) are what the form reads: that list, to the rupee
-    const listed = (key: string, n: number, wins: number, net: number) => ({ key, name: key, n, wins, net });
-    getSignalBacktest.mockResolvedValue({
-      from: '2026-10-01', to: '2026-10-13', signals: 40, total: { n: 24 },
-      pairs: [pair('breakout', 12, 9, 3.1), pair('bos', 9, 6, 2.2), pair('liquidity-sweep', 3, 1, -0.4)],
-      choices: { timeframes: [], methods: [listed('breakout', 12, 9, 3.1), listed('bos', 9, 6, 2.2), listed('liquidity-sweep', 3, 1, -0.4), listed('order-flow', 0, 0, 0)] },
-    });
-    show(signalStrategy({ methods: [] }));
-    tab('Signals');
-    // the Backtest's list is the one the form opens on
-    await waitFor(() => expect(basis('As options · Backtest')).toHaveAttribute('aria-checked', 'true'), { timeout: 4_000 });
-    await waitFor(() => expect(basis("As options · this strategy's rules")).toBeEnabled(), { timeout: 4_000 });
-    expect(within(screen.getByRole('radiogroup', { name: 'profit and loss by' })).getAllByRole('radio').map((r) => r.textContent)).toEqual(['As options · Backtest', "As options · this strategy's rules", 'Perp points']);
-    // asked as the Backtest screen asks: its settings, since 1 Oct, the chain's signals, every method
-    const asked = getSignalBacktest.mock.calls.at(-1)![0] as { from: string; params: { lots: number; deskMax: number }; tfs: string[]; methods: string[]; strategy: null };
-    expect([asked.from, asked.params.lots, asked.params.deskMax, asked.tfs, asked.methods, asked.strategy]).toEqual(['2026-10-01', 16, 58, ['chain'], [], null]);
-    // both counts, side by side; the same counts here, though of different methods
-    expect(screen.getByLabelText('the two records as options')).toHaveTextContent(/^By the Backtest: 2 in profit, 1 in loss\. By this strategy's rules as saved: 2 in profit, 1 in loss\. Not the same settings -- \d+ differ:$/);
-    // and each setting that is not the Backtest's is named: this strategy sells by premium, the Backtest by delta
-    const apart = within(screen.getByRole('list', { name: 'settings that differ from the Backtest' })).getAllByRole('listitem').map((x) => x.textContent);
-    expect(apart[0]).toBe('the strike (strategy: premium ≥ $15; Backtest: delta ≤ 0.10)');
-
-    const by = await results();
-    expect(labels(by)).toEqual(['All 4', 'Profit 2', 'Loss 1', 'No trades 1', 'Win ≥30% 3']);
-    fireEvent.click(within(by).getByRole('button', { name: /^Loss/ }));
-    expect(boxes()).toEqual(['#3 Liquidity sweep']);                             // by the Backtest
-    fireEvent.click(within(by).getByRole('button', { name: /^Profit/ }));
-    expect(boxes()).toEqual(['#1 Breakout', '#6 BOS']);
-    expect(screen.getByLabelText('#1 Breakout').closest('label')!.textContent).toMatch(/75% win · 12t · \+₹[\d,.]+/);
-    expect(screen.getByText(/The same list as the Backtest screen's Method filter: each method by the Backtest's settings as you last left them \(delta ≤ 0\.10 · 16 lots · TGT 90% · SL \+300% · 9:30 PM → 3:59 PM · at most 58 open · CE 80% · PE 80%\), on this strategy's timeframes, Thu 1 Oct to Tue 13 Oct\./)).toBeInTheDocument();
-    // the strategy's own saved rules are the second choice: there the breakout is the one in loss
-    fireEvent.click(basis("As options · this strategy's rules"));
-    fireEvent.click(within(by).getByRole('button', { name: /^Loss/ }));
-    expect(boxes()).toEqual(['#1 Breakout']);
-    fireEvent.click(basis('As options · Backtest'));
-    fireEvent.click(within(by).getByRole('button', { name: /^Profit/ }));
-    // "Pick profitable" follows the list shown
-    fireEvent.click(screen.getByRole('button', { name: /^Pick profitable with the chain \(2\)/ }));
-    expect(screen.getByLabelText('#1 Breakout')).toBeChecked();
-  });
-
-  it('[critical] rulesApart: each setting of a strategy that is not the Backtest\'s, by name -- and none when it is set as the Backtest is', () => {
-    // the owner's own, the evening it was asked: every strategy set to the Backtest's delta, lots, target and stop --
-    // and still with a target by the clock and nearer SL and TGT distances
-    const BACKTEST = { rule: 'delta' as const, value: 0.1, lots: 2, targetPct: 0.7, stopPct: 1.6, window: 'desk' as const, deskMax: 120, cePct: 80, pePct: 80, slMin: 250, slMax: 0, tgtMin: 250, tgtMax: 0, vol: 'off' as const, minPremium: 10 };
-    const steps = ['23:30', '01:30', '03:30', '05:30', '07:30', '09:30', '11:30', '13:30', '15:30'].map((at, i) => ({ at, value: 0.73 + i * 0.03 }));
-    const fourHour = signalStrategy(
-      { mode: 'single', tf: '4h', tfs: ['4h'], minSlPts: { '4h': 150 }, minTgtPts: { '4h': 150 }, maxOpen: 100 },
-      { strikeRule: 'delta', delta: { max: 0.1 }, lots: 2, takeProfitPct: 0.7, stopLossPct: 1.6, targetSteps: steps, entryTime: '21:30', exitTime: '17:29', minPremiumUsd: 10, noEntry: { on: true, windows: [{ from: '15:59', to: '17:29' }] } },
-    ).config;
-    expect(rulesApart(fourHour, BACKTEST)).toEqual([
-      'the target by time (strategy: 9 steps, to 97% from 3:30 PM; Backtest: fixed at 70%)',
-      'the SL distance (strategy: ≥ 150 pts; Backtest: ≥ 250 pts)',
-      'the TGT distance (strategy: ≥ 150 pts; Backtest: ≥ 250 pts)',
-    ]);
-    // made the same: nothing apart -- the two lists are one (checked on the owner's data: all eight matched to the trade)
-    const same = { ...fourHour, targetSteps: [], signal: { ...fourHour.signal!, minSlPts: { '4h': 250 }, minTgtPts: { '4h': 250 } } };
-    expect(rulesApart(same, BACKTEST)).toEqual([]);
-    // the lots change the money, not which methods are in profit: not named
-    expect(rulesApart({ ...same, lots: 16 }, BACKTEST)).toEqual([]);
-
-    // the rest, each by name: the strike and its blocks, the target, the stop, the least premium, the hours, TGT2, the chain's own distances
-    const other = {
-      ...same, strikeRule: 'premium' as const, premium: { mode: 'atMost' as const, usd: 50, fallbackUsd: 75 }, strikeBlocks: [{ at: '00:30' }, { at: '03:30' }] as never,
-      takeProfitPct: 0.9, stopLossPct: 3, minPremiumUsd: 15, entryTime: '05:30', noEntry: null,
-      signal: { ...same.signal!, mode: 'mtf' as const, target: 'tp2' as const, minSlPts: { chain: 250 }, minTgtPts: { chain: 250 }, maxSlPts: { chain: 900 } },
-    };
-    expect(rulesApart(other, BACKTEST)).toEqual([
-      'the strike (strategy: premium ≤ $50; Backtest: delta ≤ 0.10)',
-      'the strike changes by time here (2 blocks); the Backtest has one rule all day',
-      'the option target (strategy: 90%; Backtest: 70%)',
-      'the option stop (strategy: +300%; Backtest: +160%)',
-      'the SL distance (strategy: 250 to 900 pts; Backtest: ≥ 250 pts)',
-      'the perp target (strategy: TGT2; Backtest: TGT1)',
-      'the minimum premium (strategy: $15; Backtest: $10)',
-      'the hours (strategy: 05:30–17:29; Backtest: 21:30–15:59)',
-    ]);
-  });
-
   it('[critical] the pick against the record: how many of the ticked are in profit, in loss and without a trade, and the ones in profit left out -- then "Pick only these" makes the pick exactly the list', async () => {
     // as options under this strategy: BOS and the sweep in profit, the breakout in loss, order flow without a trade.
     // Ticked: the breakout (in loss) and order flow (no trade) -- a pick that has drifted from the list.
@@ -1594,20 +1501,6 @@ describe('the method list by the option, not the perp (13 Oct 2026)', () => {
     expect([...saved().config.signal!.methods].sort()).toEqual(['bos', 'liquidity-sweep']);
   });
 
-  it('[critical] the methods ticked in a saved backtest are taken in one step -- only those that have any -- and can be undone', async () => {
-    const save = (id: string, name: string, methods: string[], tfs: string[]) => ({ id, name, query: { params: {}, tfs, methods, strategy: null }, createdAt: 1, updatedAt: 1 });
-    getBacktestSaves.mockResolvedValue({ saves: [save('s1', '1h time', ['bos', 'order-flow', 'a-method-since-retired'], ['1h']), save('s2', 'Desk rules', [], []), save('s3', 'All frame', ['breakout'], ['chain'])], portfolios: [] });
-    show(signalStrategy({ methods: ['breakout'] }));
-    tab('Signals');
-    const pick = await screen.findByRole('combobox', { name: 'copy methods from a saved backtest' });
-    expect(within(pick).getAllByRole('option').map((o) => o.textContent)).toEqual(['Copy methods from a saved backtest…', '1h time — 3 methods · 1h', 'All frame — 1 method · with the chain']);
-    fireEvent.change(pick, { target: { value: 's1' } });
-    // the ones the desk still has: a method retired since is left behind
-    expect(screen.getAllByRole('checkbox').filter((c) => (c as HTMLInputElement).checked).map((c) => c.getAttribute('aria-label'))).toEqual(['#6 BOS', '#11 Order flow']);
-    expect(screen.getByRole('status')).toHaveTextContent('Took the 2 methods of the saved backtest “1h time”, in place of the 1 picked before.');
-    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(screen.getAllByRole('checkbox').filter((c) => (c as HTMLInputElement).checked).map((c) => c.getAttribute('aria-label'))).toEqual(['#1 Breakout']);
-  });
 });
 
 describe('delta by volatility (17 Oct 2026): the backtest\'s logic on the form', () => {

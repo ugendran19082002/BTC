@@ -12,7 +12,7 @@ export function DeltaTag({ delta, approx = false, className = '' }: { delta: num
     <span
       aria-label={words} title={`${words} · ${delta.toFixed(3)}`}
       className={`inline-flex shrink-0 items-center whitespace-nowrap rounded border border-solid px-1.5 py-px text-[11px] font-semibold tabular-nums ${className}`}
-      style={{ color: 'var(--accent, #60a5fa)', borderColor: 'color-mix(in srgb, var(--accent, #60a5fa) 40%, transparent)', background: 'color-mix(in srgb, var(--accent, #60a5fa) 10%, transparent)' }}
+      style={{ color: 'var(--accent)', borderColor: 'color-mix(in srgb, var(--accent) 40%, transparent)', background: 'color-mix(in srgb, var(--accent) 10%, transparent)' }}
     >
       Δ{deltaLabel(delta)}
     </span>

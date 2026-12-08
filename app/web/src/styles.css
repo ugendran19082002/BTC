@@ -32,6 +32,8 @@
   /* A time or a date on the phone (6 Oct 2026): its own soft blue, so a time is never read as a price or a P&L. */
   --time: #8ab4f8;
   --warn: #f0b90b;
+  /* the desk's fallback stop beside the stop on the phone's position card */
+  --guard: #f97316;
   --accent: #fcd535;
   /*
    * One accent for everything chosen, focused or linked (owner, 5 Oct 2026). Selected tabs, toggles and pills
@@ -130,6 +132,7 @@
   --buy: #1a5fd0;
   --time: #2459b8;
   --warn: #9c5d00;
+  --guard: #c2410c;
   --accent: #8f6500;
   --accent-fill: #fcd535;
   --accent-ink: #1e2329;

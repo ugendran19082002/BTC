@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReportPanel } from '@/components/report/ReportPanel';
 import type { DaysReport, MtmReport } from '@/types/report';
@@ -44,11 +44,16 @@ const mtm = (over: Partial<MtmReport> = {}): MtmReport => ({
 });
 
 beforeEach(() => {
+  // The data is 1-14 Sep 2026 and the screen shows the 90 days to today: today is the data's own, 14 Sep, so the days
+  // stay on the calendar whatever day the suite runs (8 Dec 2026: 5 Sep had fallen out of the range). Only the clock.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(T);
   vi.clearAllMocks();
   try { localStorage.clear(); } catch { /* no storage */ }
   getDays.mockResolvedValue(days());
   getMtm.mockResolvedValue(mtm());
 });
+afterEach(() => { vi.useRealTimers(); });
 
 describe('the calendar', () => {
   it('[critical] colours a day by its sign and says its number on the square', async () => {

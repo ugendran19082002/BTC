@@ -1,7 +1,7 @@
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange, FlaskConical,
+  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange,
 } from 'lucide-react';
 import { NotSignedIn } from '@/api/client';
 import { getCandles, getChain, getExpiries, getHealth, getSpot } from '@/api/desk';
@@ -61,7 +61,6 @@ const screenChunks = {
   OrdersPanel: () => import('@/components/trade/OrdersPanel'),
   ReportPanel: () => import('@/components/report/ReportPanel'),
   MethodReport: () => import('@/components/report/MethodReport'),
-  SignalBacktest: () => import('@/components/report/SignalBacktest'),
   MarketReport: () => import('@/components/report/MarketReport'),
   SignalHistory: () => import('@/components/desk/entry/SignalHistory'),
   OptionHistory: () => import('@/components/report/OptionHistory'),
@@ -76,7 +75,6 @@ const OrdersPanel = memo(lazy(() => screenChunks.OrdersPanel().then((m) => ({ de
 const SignalStrategiesCard = lazy(() => import('@/components/strategy/SignalStrategiesCard').then((m) => ({ default: m.SignalStrategiesCard })));
 const ReportPanel = memo(lazy(() => screenChunks.ReportPanel().then((m) => ({ default: m.ReportPanel }))));
 const MethodReport = memo(lazy(() => screenChunks.MethodReport().then((m) => ({ default: m.MethodReport }))));
-const SignalBacktest = memo(lazy(() => screenChunks.SignalBacktest().then((m) => ({ default: m.SignalBacktest }))));
 const MarketReport = memo(lazy(() => screenChunks.MarketReport().then((m) => ({ default: m.MarketReport }))));
 const SignalHistory = memo(lazy(() => screenChunks.SignalHistory().then((m) => ({ default: m.SignalHistory }))));
 const OptionHistory = memo(lazy(() => screenChunks.OptionHistory().then((m) => ({ default: m.OptionHistory }))));
@@ -103,7 +101,7 @@ const Board = memo(ChainTable);
 /** One empty list, so "no bars yet" is the same prop every render. */
 const NO_BARS: never[] = [];
 
-type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'backtest' | 'errors';
+type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'errors';
 
 /** Of two answers to the same question, the one that arrived last; either may be missing. */
 function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | null): T | null {
@@ -120,7 +118,7 @@ function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | nu
  * that exists in three places and not in the fourth is invisible.
  */
 // In the menu's own order. Strategy is first (4 Oct 2026): the signal strategies are what the desk trades.
-export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'backtest', 'errors'];
+export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'errors'];
 /** The screen a browser that remembers none opens on. */
 export const FIRST_TAB: Tab = 'strategy';
 export const asTab = (v: string): Tab => (TABS as readonly string[]).includes(v) ? (v as Tab) : 'desk';
@@ -671,9 +669,6 @@ export default function App() {
         <button className={tab === 'market' ? 'on' : ''} onClick={() => openTab('market')}>
           <CalendarRange aria-hidden /> <span>Market report</span>
         </button>
-        <button className={tab === 'backtest' ? 'on' : ''} onClick={() => openTab('backtest')}>
-          <FlaskConical aria-hidden /> <span>Backtest</span>
-        </button>
         <button className={tab === 'errors' ? 'on' : ''} onClick={() => openTab('errors')}>
           <AlertTriangle aria-hidden /> <span>Logs</span>
           {errors && errors.summary.unresolved > 0 && (
@@ -927,11 +922,6 @@ export default function App() {
         // The kind of market each expiry day had, and what the methods made on it -- for the account shown.
         <ErrorBoundary where="Market report">
           <MarketReport key={`market-${shown}`} account={shownId} wide />
-        </ErrorBoundary>
-      ) : tab === 'backtest' ? (
-        // The signals sold as options on the prices the contracts really had.
-        <ErrorBoundary where="Backtest">
-          <SignalBacktest wide />
         </ErrorBoundary>
       ) : (
         <ErrorBoundary where="Logs">

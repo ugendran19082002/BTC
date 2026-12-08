@@ -60,11 +60,11 @@ it('the light theme gives its own value to every ground and every colour that is
 
 /*
  * No colour of its own on a screen. Allowed: the token blocks themselves; white text on a solid badge; black shadows;
- * Bitcoin's own orange; the chart's palette (a canvas reads no CSS); the four strategy families' badges (solid, white
- * text, the same in both themes).
+ * Bitcoin's own orange; the chart's palette and the heat table's image (a canvas reads no CSS -- the image reads the
+ * tokens and keeps a fallback for each); the four strategy families' badges (solid, white text, the same in both themes).
  */
 const ALLOWED = [/^#fff(fff)?$/i, /^#000000[0-9a-f]{2}$/i, /^rgba\(0, ?0, ?0, ?[\d.]+\)$/, /^#f7931a$/i, /^#c86800$/i, /^rgba\(247, ?147, ?26, ?[\d.]+\)$/];
-const FREE_FILES = new Set(['styles.css', 'lib/theme.ts', 'components/desk/chart/scene.ts']);
+const FREE_FILES = new Set(['styles.css', 'lib/theme.ts', 'components/desk/chart/scene.ts', 'lib/heat-table-image.ts']);
 const FAMILIES = new Set(['#475569', '#7c3aed', '#db2777']);
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => {

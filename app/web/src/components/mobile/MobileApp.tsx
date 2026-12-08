@@ -37,7 +37,6 @@ const HistoryScreen = lazy(() => import('@/components/mobile/screens/HistoryScre
 const SignalPairsScreen = lazy(() => import('@/components/mobile/screens/SignalPairsScreen').then((m) => ({ default: m.SignalPairsScreen })));
 const LedgerScreen = lazy(() => import('@/components/mobile/screens/LedgerScreen').then((m) => ({ default: m.LedgerScreen })));
 const MarketReportScreen = lazy(() => import('@/components/mobile/screens/MarketReportScreen').then((m) => ({ default: m.MarketReportScreen })));
-const BacktestScreen = lazy(() => import('@/components/mobile/screens/BacktestScreen').then((m) => ({ default: m.BacktestScreen })));
 const MethodLogScreen = lazy(() => import('@/components/mobile/screens/MethodLogScreen').then((m) => ({ default: m.MethodLogScreen })));
 const PriceChangeScreen = lazy(() => import('@/components/mobile/screens/PriceChangeScreen').then((m) => ({ default: m.PriceChangeScreen })));
 const PressureScreen = lazy(() => import('@/components/mobile/screens/PressureScreen').then((m) => ({ default: m.PressureScreen })));
@@ -282,7 +281,6 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
                   : route.sub === 'pairs' ? <SignalPairsScreen />
                     : route.sub === 'report' ? <MarketReportScreen />
                     : route.sub === 'ledger' ? <LedgerScreen />
-                    : route.sub === 'backtest' ? <BacktestScreen />
                     : route.sub === 'price' ? <PriceChangeScreen />
                       : route.sub === 'pressure' ? <PressureScreen />
                   : route.sub === 'account' ? <AccountScreen />

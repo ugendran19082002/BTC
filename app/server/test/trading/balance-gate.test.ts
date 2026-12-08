@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { BALANCE_HOLD_MS } from '../../src/trading/engine.js';
 import { failureCodes } from '../../src/trading/precheck.js';
-import { liveWhy } from '../../src/report/signal-backtest.js';
 import { ceProduct, planFor, quote, rig } from './harness.js';
 
 /*
@@ -48,10 +47,4 @@ test('[critical] the last balance is held five minutes, not for ever', async () 
   r.advance(1);
   r.ex.tick(quote(CE, 19, 20, { ts: r.now() }));
   assert.deepEqual(failureCodes(await r.engine.previewOpen(plan())), ['BALANCE_UNREAD'], 'past it: unknown again');
-});
-
-test('[critical] the strategy screen names the premium floor as the floor, and an unread balance as unread -- not "not enough margin"', () => {
-  assert.equal(liveWhy('This one pays 6.00 and the desk will not sell below 10.00 — the same margin is at risk either way, so a cheaper option is the same risk for less pay.'), 'the premium floor');
-  assert.equal(liveWhy('Delta did not say the balance just now (needs $0.37 at 200x): asked again at the next signal.'), 'the balance could not be read');
-  assert.equal(liveWhy('Needs $0.37 at 200x, have $0.10.'), 'not enough margin');
 });

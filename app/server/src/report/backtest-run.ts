@@ -1,8 +1,5 @@
 import { Worker } from 'node:worker_threads';
-import {
-  clearSignalBacktestCache as clearHere, liveCheckHere, portfolioBacktestHere, portfolioTradesHere, signalBacktestHere, signalBacktestTradesHere, volStudyHere, portfolioVolStudyHere, volStudyTradesHere, portfolioVolStudyTradesHere, winSweepHere, winSweepTradesHere, sessionStudyHere, portfolioSessionStudyHere, sessionStudyTradesHere, portfolioSessionStudyTradesHere,
-  type Ask, type BacktestPortfolioResult, type BtDayTrades, type LiveCheck, type LiveCheckAsk, type PortfolioAsk, type SignalBacktest, type TradePick, type VolStudy, type VolStudyAsk, type PortfolioVolStudyAsk, type VolTradesPick, type WinSweep, type WinSweepAsk, type WinSweepCellPick, type SessionStudy, type SessionStudyAsk, type PortfolioSessionStudyAsk, type SessionTradesPick,
-} from './signal-backtest.js';
+import { clearSignalBacktestCache as clearHere, signalBacktestHere, type Ask, type SignalBacktest } from './signal-backtest.js';
 import { clearOptionReplayCache, optionReplay as optionReplayHere, type OptionReplay, type OptionReplayAsk } from './option-replay.js';
 import { clearMarketReportCache, marketBreakdown as marketBreakdownHere, marketReport as marketReportHere, type MarketBreakdownAsk, type MarketReportAsk } from './market-report.js';
 import type { BacktestAnswer, BacktestAsk } from './backtest-worker.js';
@@ -19,11 +16,8 @@ import type { BacktestAnswer, BacktestAsk } from './backtest-worker.js';
 
 /** A backtest that has not answered in this long is given up on, and its thread with it. */
 export const BACKTEST_TIMEOUT_MS = 120_000;
-/** What the thread is asked to work: a backtest, a portfolio, a live check, the volatility study, the win % sweep, or one day of a backtest or a portfolio. */
-type Work = { kind: 'run'; ask: Ask } | { kind: 'vol-study'; ask: VolStudyAsk } | { kind: 'portfolio-vol-study'; ask: PortfolioVolStudyAsk } | { kind: 'vol-trades'; ask: VolStudyAsk; pick: VolTradesPick } | { kind: 'portfolio-vol-trades'; ask: PortfolioVolStudyAsk; pick: VolTradesPick } | { kind: 'portfolio'; ask: PortfolioAsk } | { kind: 'live'; ask: LiveCheckAsk } | { kind: 'win-sweep'; ask: WinSweepAsk } | { kind: 'win-sweep-trades'; ask: WinSweepAsk; at: WinSweepCellPick } | { kind: 'trades'; ask: Ask; pick: TradePick } | { kind: 'portfolio-trades'; ask: PortfolioAsk; pick: TradePick }
-  | { kind: 'session-study'; ask: SessionStudyAsk } | { kind: 'portfolio-session-study'; ask: PortfolioSessionStudyAsk }
-  | { kind: 'session-trades'; ask: SessionStudyAsk; pick: SessionTradesPick } | { kind: 'portfolio-session-trades'; ask: PortfolioSessionStudyAsk; pick: SessionTradesPick }
-  | { kind: 'option-replay'; ask: OptionReplayAsk }
+/** What the thread is asked to work: a backtest (the methods' record and their daily pick), the option replay, or the market report and one day of it. */
+type Work = { kind: 'run'; ask: Ask } | { kind: 'option-replay'; ask: OptionReplayAsk }
   | { kind: 'market-report'; ask: MarketReportAsk } | { kind: 'market-breakdown'; ask: MarketBreakdownAsk };
 /** After a thread fails to start, none is tried again for this long. */
 const GIVE_UP_MS = 10 * 60_000;
@@ -124,52 +118,6 @@ async function workedNow<T>(m: Work, here: () => Promise<T>, timeoutMs = BACKTES
 
 /** One backtest. */
 export const signalBacktest = (o: Ask): Promise<SignalBacktest> => worked({ kind: 'run', ask: o }, () => signalBacktestHere(o));
-
-/** Several over the same days, and their total: each is a whole backtest, so it is given a whole backtest's time each. */
-export const portfolioBacktest = (o: PortfolioAsk): Promise<BacktestPortfolioResult> =>
-  worked({ kind: 'portfolio', ask: o }, () => portfolioBacktestHere(o), BACKTEST_TIMEOUT_MS * Math.max(1, o.members.length));
-
-/** Forget every day worked so far, wherever they are kept. */
-/** A backtest's trades, by day, session and method (`signalBacktestTradesHere`). */
-export const signalBacktestTrades = (o: Ask, pick: TradePick): Promise<BtDayTrades> =>
-  worked({ kind: 'trades', ask: o, pick }, () => signalBacktestTradesHere(o, pick), BACKTEST_TIMEOUT_MS * (pick.day ? 1 : 3));
-/** A portfolio run's trades, by day, session and method (`portfolioTradesHere`). */
-export const portfolioTrades = (o: PortfolioAsk, pick: TradePick): Promise<BtDayTrades> =>
-  worked({ kind: 'portfolio-trades', ask: o, pick }, () => portfolioTradesHere(o, pick), BACKTEST_TIMEOUT_MS * Math.max(1, o.members.length) * (pick.day ? 1 : 3));
-
-/** The option's fixed stop against one by volatility, on the same trades (`volStudyHere`): three backtests' work, so three backtests' time. */
-export const volStudy = (o: VolStudyAsk): Promise<VolStudy> => worked({ kind: 'vol-study', ask: o }, () => volStudyHere(o), BACKTEST_TIMEOUT_MS * 3);
-/** The same over saved backtests run together: three backtests' time for each of them. */
-export const portfolioVolStudy = (o: PortfolioVolStudyAsk): Promise<VolStudy> =>
-  worked({ kind: 'portfolio-vol-study', ask: o }, () => portfolioVolStudyHere(o), BACKTEST_TIMEOUT_MS * 3 * Math.max(1, o.members.length));
-/** One expiry day of the study, trade by trade: one side, one way of reading the level. */
-export const volStudyTrades = (o: VolStudyAsk, pick: VolTradesPick): Promise<BtDayTrades> => worked({ kind: 'vol-trades', ask: o, pick }, () => volStudyTradesHere(o, pick));
-export const portfolioVolStudyTrades = (o: PortfolioVolStudyAsk, pick: VolTradesPick): Promise<BtDayTrades> =>
-  worked({ kind: 'portfolio-vol-trades', ask: o, pick }, () => portfolioVolStudyTradesHere(o, pick), BACKTEST_TIMEOUT_MS * Math.max(1, o.members.length));
-
-/** The option's SL, the strike's delta and win % by session against as set (`sessionStudyHere`): two backtests' work and a record. */
-export const sessionStudy = (o: SessionStudyAsk): Promise<SessionStudy> => worked({ kind: 'session-study', ask: o }, () => sessionStudyHere(o), BACKTEST_TIMEOUT_MS * 3);
-export const portfolioSessionStudy = (o: PortfolioSessionStudyAsk): Promise<SessionStudy> =>
-  worked({ kind: 'portfolio-session-study', ask: o }, () => portfolioSessionStudyHere(o), BACKTEST_TIMEOUT_MS * 3 * Math.max(1, o.members.length));
-/** The study's trades of one side, by session and day: the study worked again, so as long as it. */
-export const sessionStudyTrades = (o: SessionStudyAsk, pick: SessionTradesPick): Promise<BtDayTrades> =>
-  worked({ kind: 'session-trades', ask: o, pick }, () => sessionStudyTradesHere(o, pick), BACKTEST_TIMEOUT_MS * 3);
-export const portfolioSessionStudyTrades = (o: PortfolioSessionStudyAsk, pick: SessionTradesPick): Promise<BtDayTrades> =>
-  worked({ kind: 'portfolio-session-trades', ask: o, pick }, () => portfolioSessionStudyTradesHere(o, pick), BACKTEST_TIMEOUT_MS * 3 * Math.max(1, o.members.length));
-
-/**
- * Methods by win % at several bars (`winSweepHere`): a record and a run a list for each of them, the same list worked
- * once -- a whole backtest's time for each list there could be, and the record.
- */
-export const winSweep = (o: WinSweepAsk): Promise<WinSweep> =>
-  worked({ kind: 'win-sweep', ask: o }, () => winSweepHere(o), BACKTEST_TIMEOUT_MS * Math.max(1, o.members.length) * Math.min(4, 1 + o.pcts.length * o.minTrades.length));
-
-/** One cell of a sweep, trade by trade (`winSweepTradesHere`): the record again, then the row's trades with that cell's list. */
-export const winSweepTrades = (o: WinSweepAsk, at: WinSweepCellPick): Promise<BtDayTrades & { methods: string[] | null }> =>
-  worked({ kind: 'win-sweep-trades', ask: o, at }, () => winSweepTradesHere(o, at), BACKTEST_TIMEOUT_MS * 4);
-
-/** The backtest of each strategy's own rules against what the desk did with the same signals (`liveCheckHere`). */
-export const liveCheck = (o: LiveCheckAsk): Promise<LiveCheck> => worked({ kind: 'live', ask: o }, () => liveCheckHere(o), BACKTEST_TIMEOUT_MS * 2);
 
 /** The desk's own trades, their exits worked again under other rules beside what they did (`optionReplay`). */
 export const optionReplay = (o: OptionReplayAsk): Promise<OptionReplay> =>

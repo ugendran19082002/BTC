@@ -317,7 +317,7 @@ export function SignalSwap({ swap, busy, onSave }: { swap: SignalSwapSetting; bu
           + Add row
         </button>
         {gaps.length > 0 && (
-          <p aria-label="Not covered" className="m-0 mb-1.5 text-[11.5px] text-[var(--warn,#d4a017)]">
+          <p aria-label="Not covered" className="m-0 mb-1.5 text-[11.5px] text-[var(--warn)]">
             No row for {gaps.join(', ')}: no swap then -- the signal is sold as usual.
           </p>
         )}

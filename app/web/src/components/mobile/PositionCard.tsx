@@ -211,7 +211,7 @@ function StopLadder({ trade, stop, liquidation, now, nearLiq }: {
   const levels: { key: string; label: string; hint: string; level: number; dot: string }[] = [];
   if (stop !== null) levels.push({ key: 'sl', label: 'Stop loss', hint: stopAtDelta ? 'rests at Delta · fires on the mark' : 'the desk buys back at the ask', level: stop, dot: 'bg-[var(--warn)]' });
   if (backstop !== null && (stop === null || backstop > stop + 0.005)) {
-    levels.push({ key: 'guard', label: stopAtDelta ? 'Desk fallback, at most' : 'Backstop at Delta', hint: 'kept inside the close-out', level: backstop, dot: 'bg-[#f97316]' });
+    levels.push({ key: 'guard', label: stopAtDelta ? 'Desk fallback, at most' : 'Backstop at Delta', hint: 'kept inside the close-out', level: backstop, dot: 'bg-[var(--guard)]' });
   }
   if (liquidation !== null) levels.push({ key: 'liq', label: 'Liquidation', hint: 'Delta closes it out', level: liquidation, dot: 'bg-[var(--down)]' });
   if (levels.length === 0) return null;

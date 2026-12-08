@@ -11,7 +11,6 @@ import { CHAIN_KEY } from '../trading/pnl-history.js';
 import { FAMILIES, PATTERNS, candles, familyOf, sessionDayOf, sessionOf, type MinuteBar, type PatternKey } from './market-day.js';
 import { marketDays, marketReport, zeroTot, type Tot } from './market-report.js';
 import { selectLegs, type Candidate } from '../strategy/select.js';
-import { pickMethods } from '../strategy/pick-methods.js';
 import { exitMomentFor, istMinutes, istWeekday } from '../strategy/schedule.js';
 import {
   DEFAULT_CONFIG, SIGNAL_TFS, actionOf, legOfSignal, sideOn, exitRules, exitValueAt, sideCaps, strikeMostOf, maxSlPtsFor, maxTgtPtsFor, minSlPtsFor, minTgtPtsFor, minutesForward, minutesOf, noEntryWindowAt, ruleTfs, strikePickAt,
@@ -51,7 +50,7 @@ import {
  * Pure in `simulateDay`: a day's signals, perp minutes and board in, trades out. The rest reads and adds up.
  */
 
-export type StrikeRule = 'delta' | 'premium';
+type StrikeRule = 'delta' | 'premium';
 export type BacktestParams = {
   /** How the strike is picked: the nearest with a delta at most `value` (0.10), or the dearest with a bid at most `value` dollars (50). */
   rule: StrikeRule; value: number;
@@ -157,13 +156,10 @@ export type BacktestParams = {
    */
   chase?: Chase;
 };
-export type Chase = { from: string; after: string; pts: number };
-export type WidenMode = 'widest' | 'calm';
-export const WIDEN_MODES: readonly WidenMode[] = ['widest', 'calm'];
-/** The most the perp's widening may ask for, in ATRs of the 1m candles: a 1m ATR is a few tens of points. */
-export const WIDEN_ATR_MAX = 100;
+type Chase = { from: string; after: string; pts: number };
+type WidenMode = 'widest' | 'calm';
 /** The ATR the widening reads: Wilder's, 14 one-minute candles. */
-export const WIDEN_ATR_BARS = 14;
+const WIDEN_ATR_BARS = 14;
 /**
  * Wilder's ATR of minute bars, each bar's from that bar and the ones before it (NaN until there are enough). The
  * minutes are the day's own, as the desk would have had them at each close.
@@ -196,11 +192,8 @@ export function widenAfter(lv: { stop: number; target: number }, o: {
     target: o.tgtAtr > 0 && tgWant > Math.abs(lv.target - o.entry) ? o.entry + o.dir * tgWant : lv.target,
   };
 }
-export type TslUnit = 'pts' | 'pct';
-export const TSL_UNITS: readonly TslUnit[] = ['pts', 'pct'];
-export type Tsl = { move: number; moveUnit: TslUnit; by: number; byUnit: TslUnit };
-/** The most a TSL step may be: points of premium, or a per cent of the price sold. */
-export const TSL_MAX: Record<TslUnit, number> = { pts: 1_000, pct: 100 };
+type TslUnit = 'pts' | 'pct';
+type Tsl = { move: number; moveUnit: TslUnit; by: number; byUnit: TslUnit };
 /** One step in dollars of premium, for an option sold at `entry`. */
 const tslAmount = (v: number, unit: TslUnit, entry: number) => (unit === 'pts' ? v : (v / 100) * entry);
 /**
@@ -213,27 +206,11 @@ export function tslTrail(t: Tsl, entry: number, best: number): number {
   const steps = Math.floor((entry - best) / move + 1e-9);
   return steps > 0 ? steps * tslAmount(t.by, t.byUnit, entry) : 0;
 }
-/** A TSL's settings checked, in the words the screen says them; [] when right. */
-export function tslProblems(t: Tsl, stopPct: number): string[] {
-  const bad: string[] = [];
-  for (const [v, u, what] of [[t.move, t.moveUnit, 'The price move'], [t.by, t.byUnit, 'The SL move']] as const) {
-    if (!TSL_UNITS.includes(u)) bad.push(`${what} is in points or per cent.`);
-    else if (!(Number.isFinite(v) && v > 0 && v <= TSL_MAX[u])) bad.push(`${what} is more than 0 and at most ${u === 'pts' ? `${TSL_MAX.pts} points` : '100%'}.`);
-  }
-  if (!bad.length && t.moveUnit === t.byUnit && t.by > t.move) bad.push('The SL cannot move further than the price did: the SL move must be at most the price move.');
-  if (!(stopPct > 0)) bad.push('A trailing SL needs an option stop to move: set the option stop.');
-  return bad;
-}
 /** Whether the best offer since the sale has fallen far enough from it for the stop to go to the price sold. */
 export const breakEvenReached = (be: { move: number; unit: TslUnit }, entry: number, best: number): boolean =>
   be.move > 0 && entry - best >= tslAmount(be.move, be.unit, entry) - 1e-9;
-/** A break-even's setting checked, in the screen's words; [] when right. */
-export function breakEvenProblems(be: { move: number; unit: TslUnit }): string[] {
-  if (!TSL_UNITS.includes(be.unit)) return ['The move to break-even is in points or per cent.'];
-  return Number.isFinite(be.move) && be.move > 0 && be.move <= TSL_MAX[be.unit] ? [] : [`The move to break-even is more than 0 and at most ${be.unit === 'pts' ? `${TSL_MAX.pts} points` : '100%'}.`];
-}
 /** "every 5 pts, SL 5 pts" -- the setting as a query (`?tsl=5pts:5pts`) and back. */
-export const tslQueryOf = (t: Tsl) => `${t.move}${t.moveUnit}:${t.by}${t.byUnit}`;
+const tslQueryOf = (t: Tsl) => `${t.move}${t.moveUnit}:${t.by}${t.byUnit}`;
 
 /**
  * How volatile the market was at a moment (owner, 13 Oct 2026: "a volatility filter: off, low, medium, high --
@@ -244,11 +221,11 @@ export const tslQueryOf = (t: Tsl) => `${t.move}${t.moveUnit}:${t.by}${t.byUnit}
  * a filter that can be asked of a live signal, not a label put on the day afterwards.
  */
 export type VolLevel = 'low' | 'medium' | 'high';
-export const VOL_LEVELS: readonly VolLevel[] = ['low', 'medium', 'high'];
+const VOL_LEVELS: readonly VolLevel[] = ['low', 'medium', 'high'];
 export const VOL_LOW = 0.8;
 export const VOL_HIGH = 1.3;
 /** The candles looked back over, and the fewest of them that say anything. */
-export const VOL_CANDLES = 8;
+const VOL_CANDLES = 8;
 const VOL_MIN_CANDLES = 4;
 
 /**
@@ -279,13 +256,12 @@ export function volReader(bars: readonly MinuteBar[], baseline: number | null): 
  * to expiry taken out.
  */
 export type VolBy = 'atr' | 'iv';
-export const VOL_BYS: readonly VolBy[] = ['atr', 'iv'];
 /** The ATM implied volatility at one reading of the board: the call's and the put's nearest the money, averaged. */
-export type AtmIv = { at: number; iv: number };
+type AtmIv = { at: number; iv: number };
 /** A reading older than this at a signal's fill says nothing about it (the five-minute record, and a minute's grace). */
 export const IV_STALE_MS = 6 * 60_000;
 /** The expiry days before that a day's levels are cut from. */
-export const IV_DAYS = 5;
+const IV_DAYS = 5;
 /** The fewest readings an hour (or, failing that, the whole of the days before) must have to cut levels from. */
 export const IV_MIN_READINGS = 30;
 const hourOfDay = (at: number) => Math.floor(slotOf(at) / 4);
@@ -336,10 +312,10 @@ export function ivReader(today: readonly AtmIv[], prior: readonly AtmIv[]): (at:
   };
 }
 /** The start of an expiry day on the IST clock: what a backtest's own time steps are read forward from. */
-export const DAY_START_IST = '17:30';
+const DAY_START_IST = '17:30';
 export const DEFAULT_PARAMS: BacktestParams = { rule: 'delta', value: 0.1, lots: 10, targetPct: 0.9, stopPct: 3, window: 'desk', deskMax: 0, cePct: 100, pePct: 100 };
 /** The desk's limits of a set of settings: null with none. */
-export type DeskCaps = {
+type DeskCaps = {
   max: number; side: { CE: number; PE: number } | null;
   /** The most open on one strike (`strikePct` of `max`); null, none. And what a signal does at it. */
   strike: number | null; strikeFull: 'next' | 'skip';
@@ -353,29 +329,23 @@ export function deskCapsOf(p: Pick<BacktestParams, 'deskMax' | 'cePct' | 'pePct'
   };
 }
 /** An option is not sold for less than this, as the strategies' own floor; a backtest may set its own (`minPremium`). */
-export const MIN_PREMIUM = 10;
+const MIN_PREMIUM = 10;
 const CONTRACT_VALUE = 0.001;
 const MIN = 60_000;
 /** The board reading a fill is priced on is at most this far from it. */
 const BOARD_NEAR_MS = 5 * MIN;
 
 /** `option-tsl`: the option's stop, after a trailing stop had moved it; `option-be` at the price sold (break-even) */
-export type BtExit = 'perp-tgt' | 'perp-sl' | 'option-tgt' | 'option-sl' | 'option-tsl' | 'option-be' | 'window-end';
-export const BT_EXITS: readonly BtExit[] = ['perp-tgt', 'perp-sl', 'option-tgt', 'option-sl', 'option-tsl', 'option-be', 'window-end'];
-export type BtSkip = 'outside-window' | 'no-entry-window' | 'distance' | 'chase' | 'volatility' | 'at-limit' | 'desk-limit' | 'side-limit' | 'strike-limit' | 'no-board' | 'no-strike' | 'no-exit-price';
-export const BT_SKIPS: readonly BtSkip[] = ['outside-window', 'no-entry-window', 'distance', 'chase', 'volatility', 'at-limit', 'desk-limit', 'side-limit', 'strike-limit', 'no-board', 'no-strike', 'no-exit-price'];
+type BtExit = 'perp-tgt' | 'perp-sl' | 'option-tgt' | 'option-sl' | 'option-tsl' | 'option-be' | 'window-end';
+const BT_EXITS: readonly BtExit[] = ['perp-tgt', 'perp-sl', 'option-tgt', 'option-sl', 'option-tsl', 'option-be', 'window-end'];
+type BtSkip = 'outside-window' | 'no-entry-window' | 'distance' | 'chase' | 'volatility' | 'at-limit' | 'desk-limit' | 'side-limit' | 'strike-limit' | 'no-board' | 'no-strike' | 'no-exit-price';
+const BT_SKIPS: readonly BtSkip[] = ['outside-window', 'no-entry-window', 'distance', 'chase', 'volatility', 'at-limit', 'desk-limit', 'side-limit', 'strike-limit', 'no-board', 'no-strike', 'no-exit-price'];
 const noSkips = (): Record<BtSkip, number> => ({ 'outside-window': 0, 'no-entry-window': 0, distance: 0, chase: 0, volatility: 0, 'at-limit': 0, 'desk-limit': 0, 'side-limit': 0, 'strike-limit': 0, 'no-board': 0, 'no-strike': 0, 'no-exit-price': 0 });
 
 export type BtSignal = {
   method: string; mode: 'single' | 'mtf'; tf: string; dir: 1 | -1; filledAt: number; fillPrice: number; stop: number;
   /** TGT1, and the further targets where the signal has them: a strategy may be set to exit at TGT2 or TGT3. */
   target: number; tp2?: number | null; tp3?: number | null;
-  /**
-   * The bar the setup triggered on, epoch seconds: with the method, the way, the time frame and the direction it is
-   * what the live desk keys a signal by (`strategy_signal_runs.signal_key`), so a backtested trade can be matched
-   * with the order the desk did or did not place for it (`liveCheckHere`). Plays no part in the backtest itself.
-   */
-  triggerAt?: number;
 };
 export type BoardRow = {
   at: number; cp: 'C' | 'P'; strike: number; spot: number | null; bid: number | null; ask: number | null; mark: number | null; delta: number | null; oi?: number | null;
@@ -386,10 +356,10 @@ export type BoardRow = {
 };
 
 /** One contract's minute from Delta's mark candles: its mark as the minute opened, which is when the desk's own record reads a minute. */
-export type MarkMinute = { cp: 'C' | 'P'; strike: number; at: number; open: number };
+type MarkMinute = { cp: 'C' | 'P'; strike: number; at: number; open: number };
 /** What a day's options were priced on: the desk's own minutes, Delta's mark a minute at a time, or the five-minute record alone. */
-export type BoardGrain = 'own-1m' | 'mark-1m' | '5m';
-export const BOARD_GRAINS: readonly BoardGrain[] = ['own-1m', 'mark-1m', '5m'];
+type BoardGrain = 'own-1m' | 'mark-1m' | '5m';
+const BOARD_GRAINS: readonly BoardGrain[] = ['own-1m', 'mark-1m', '5m'];
 /** A spread is carried from a reading no older than this: two five-minute readings, so one missed does not leave a hole. */
 const SPREAD_KEEP_MS = 10 * 60_000;
 /** A day is "a minute at a time" when this share of its minutes has a reading. */
@@ -439,7 +409,7 @@ export function minuteBoard(o: { five: readonly BoardRow[]; own: readonly BoardR
   const grain: BoardGrain = span > 0 && ownTimes.size >= MINUTE_SHARE * span ? 'own-1m' : span > 0 && times.size >= MINUTE_SHARE * span ? 'mark-1m' : '5m';
   return { board, grain };
 }
-export type BtTrade = {
+type BtTrade = {
   signal: BtSignal; cp: 'C' | 'P'; strike: number; lots: number;
   entryAt: number; entry: number; exitAt: number; exit: number; by: BtExit;
   /** Dollars after charges. */
@@ -464,29 +434,13 @@ export type BtTrade = {
   fwdFrom?: number;
 };
 
-/** The strike a rule picks from one side of one reading of the board: out of the money, with a bid worth selling. Null with none. */
-export function pickStrike(board: readonly BoardRow[], cp: 'C' | 'P', p: Pick<BacktestParams, 'rule' | 'value' | 'minPremium'>): BoardRow | null {
-  const floor = p.minPremium ?? MIN_PREMIUM;
-  const otm = board.filter((r) => r.cp === cp && r.spot !== null && (cp === 'P' ? r.strike < r.spot : r.strike > r.spot)
-    && r.bid !== null && r.bid > 0 && r.bid >= floor && r.ask !== null && r.ask > 0);
-  // Two strikes level on the rule (the same bid, far out, is common): the nearer the money, as the desk walks the
-  // board outward -- never whichever the database happened to return first (13 Oct 2026).
-  const nearer = (a: BoardRow, b: BoardRow) => Math.abs(a.strike - a.spot!) - Math.abs(b.strike - b.spot!);
-  if (p.rule === 'delta') {
-    // The nearest to the money whose delta is still inside the limit.
-    const ok = otm.filter((r) => r.delta !== null && Math.abs(r.delta) <= p.value + 1e-9);
-    return ok.sort((a, b) => Math.abs(b.delta!) - Math.abs(a.delta!) || nearer(a, b))[0] ?? null;
-  }
-  // The dearest that is still at or under the price.
-  return otm.filter((r) => r.bid! <= p.value + 1e-9).sort((a, b) => b.bid! - a.bid! || nearer(a, b))[0] ?? null;
-}
 
 /**
  * What a backtest does with a signal: whether it is taken, which strike and how many lots, where the perp's
  * target is, the option's own exits, and how many may be open at once. Made from the screen's own settings
  * (`planOfParams`) or from a saved strategy's rules (`planOfStrategy`).
  */
-export type DayPlan = {
+type DayPlan = {
   /** Why this signal is not traded, or null: it is. */
   refuses: (sig: BtSignal) => BtSkip | null;
   /**
@@ -520,12 +474,6 @@ export type DayPlan = {
   pickByVol?: Record<VolLevel, DayPlan['pick']> | null;
   /** The lots by the same level ("fewer lots when it is volatile"), in place of the pick's own. A level not known keeps them. */
   lotsByVol?: Record<VolLevel, number> | null;
-  /**
-   * The option's stop and the strike by the session of the day the signal filled in (the session study, 23 Oct 2026):
-   * `at` the session of a moment (-1: none of them), and each session's stop (a share of the premium) and pick, in
-   * place of the plan's own -- and of a level's -- for that trade. A null keeps the plan's own; so does no session.
-   */
-  bySession?: { at: (ms: number) => number; stopPct: readonly (number | null)[]; pick: readonly (DayPlan['pick'] | null)[] } | null;
   /**
    * When a trade still open is closed by the rules (18 Oct 2026): a strategy closes what it opened at its exit time
    * (strategy/runner.ts `considerExit`, `exitMomentFor`), not at the settlement. Absent: held to the end of the day.
@@ -589,29 +537,11 @@ export function strategyCaveats(s: Strategy): string[] {
 }
 
 /**
- * A saved signal strategy as a plan (owner, 13 Oct 2026: "a strategy list in the backtest: choose one, and
- * backtest by it"). Its own rules, read by the same functions the runner trades by: its days and hours, its
- * no-entry window, its nearest and furthest SL and TGT, the strike rule in force at that minute -- picked by the
- * runner's own `selectLegs` from the board as it stood -- its lots, its target (TGT1, 2 or 3), the option's own
- * target and stop, and its "at most N open". Other strategies' trades, the desk-wide limit and margin are not in it.
- */
-/**
- * A backtest's settings as the strategy the live desk would run with them (owner, 14 Oct 2026: "the live check is
- * the live logic with the backtest's settings; the backtest a copy of the live logic"). The same hours, strike
- * rule, lots, option target (by the clock where it moves) and stop, premium floor and SL / TGT range, on the same
- * time frames and methods -- so the live rules (`planOfStrategy`, the path checked against the desk's own records)
- * can be asked what they do with these settings, signal for signal. No "at most open" of its own: the settings'
- * limit is the account's, laid over it as the backtest lays it.
- *
- * Checked on 1-14 Oct 2026, every saved backtest: 26,040 signals, the same decision on every one, and on all
- * 4,340 traded the same strike and the same money.
- */
-/**
  * A strategy as a backtest is asked about it: with its methods' history (18 Oct 2026, `strategy_method_updates`) where
  * the route had it to give. A strategy whose methods are picked again every day traded each day on that day's list;
  * backtested on today's list for every day, it was another strategy than the one that traded.
  */
-export type BacktestStrategy = Strategy & { methodHistory?: readonly { at: number; before: readonly string[]; after: readonly string[] }[] };
+type BacktestStrategy = Strategy & { methodHistory?: readonly { at: number; before: readonly string[]; after: readonly string[] }[] };
 /**
  * The methods a strategy took signals of at a moment, as the desk had them then: the list after the last change at or
  * before it; before the first change, the list that change replaced; with no history, its list as it stands.
@@ -642,7 +572,7 @@ export function ownSignal(st: Strategy | null | undefined): (sig: BtSignal) => b
  * the rest stand as they are -- blocks inside the hours, which is every single backtest's, are unchanged. Hours that
  * run over 5:30 PM span two expiry days and have no one order of the day: their blocks are left as they are.
  */
-export function blocksForHours(blocks: readonly StrikeBlock[], entryTime: string, exitTime: string): StrikeBlock[] {
+function blocksForHours(blocks: readonly StrikeBlock[], entryTime: string, exitTime: string): StrikeBlock[] {
   const copy = (b: StrikeBlock, at = b.at): StrikeBlock => ({ ...b, at, premium: { ...b.premium } });
   const start = minutesOf(DAY_START_IST);
   const day = (hhmm: string) => minutesForward(start, minutesOf(hhmm));
@@ -654,6 +584,17 @@ export function blocksForHours(blocks: readonly StrikeBlock[], entryTime: string
   return before ? [copy(before, entryTime), ...inside] : inside;
 }
 
+/**
+ * A backtest's settings as the strategy the live desk would run with them (owner, 14 Oct 2026: "the live check is
+ * the live logic with the backtest's settings; the backtest a copy of the live logic"). The same hours, strike
+ * rule, lots, option target (by the clock where it moves) and stop, premium floor and SL / TGT range, on the same
+ * time frames and methods -- so the live rules (`planOfStrategy`, the path checked against the desk's own records)
+ * can be asked what they do with these settings, signal for signal. No "at most open" of its own: the settings'
+ * limit is the account's, laid over it as the backtest lays it.
+ *
+ * Checked on 1-14 Oct 2026, every saved backtest: 26,040 signals, the same decision on every one, and on all
+ * 4,340 traded the same strike and the same money.
+ */
 export function strategyOfParams(p: BacktestParams, tfs: readonly string[] | null, methods: readonly string[] | null): Strategy {
   const chain = !tfs || tfs.length === 0 ? false : tfs.includes(CHAIN_KEY) && tfs.every((t) => t === CHAIN_KEY);
   const single = (tfs && tfs.length ? tfs.filter((t) => t !== CHAIN_KEY) : [...SIGNAL_TFS]) as SignalTf[];
@@ -674,6 +615,13 @@ export function strategyOfParams(p: BacktestParams, tfs: readonly string[] | nul
   return { id: 'settings', name: 'These settings', enabled: true, accountId: null, config } as unknown as Strategy;
 }
 
+/**
+ * A saved signal strategy as a plan (owner, 13 Oct 2026: "a strategy list in the backtest: choose one, and
+ * backtest by it"). Its own rules, read by the same functions the runner trades by: its days and hours, its
+ * no-entry window, its nearest and furthest SL and TGT, the strike rule in force at that minute -- picked by the
+ * runner's own `selectLegs` from the board as it stood -- its lots, its target (TGT1, 2 or 3), the option's own
+ * target and stop, and its "at most N open". Other strategies' trades, the desk-wide limit and margin are not in it.
+ */
 export function planOfStrategy(s: Strategy, span: { from: number; to: number }, desk: DayPlan['desk'] = null): DayPlan {
   const c = s.config;
   const rule = c.signal!;
@@ -791,7 +739,7 @@ type Series = { cp: 'C' | 'P'; strike: number; n: number; at: Float64Array; spot
  * that was most of a second a day, and too much to keep. Made once (`prepareBoard`) and kept by the backtest's
  * thread for the days that will not change.
  */
-export type PreparedBoard = { times: Float64Array; series: Map<string, Series>; all: Series[] };
+type PreparedBoard = { times: Float64Array; series: Map<string, Series>; all: Series[] };
 
 const NONE = Number.NaN;
 const orNone = (v: number | null | undefined) => (v === null || v === undefined ? NONE : v);
@@ -845,9 +793,9 @@ export function readingAt(b: PreparedBoard, t: number): BoardRow[] {
  * minutes; `board` every reading of the contract that settles at `to`, oldest first. The signals are taken in the
  * order they filled, which is what "at most N open" is counted in.
  */
-export type DayOut = { trades: BtTrade[]; skipped: Record<BtSkip, number>; /** Each signal not traded, with why: what the time frame and method filters count. */ refused: { signal: BtSignal; why: BtSkip }[] };
+type DayOut = { trades: BtTrade[]; skipped: Record<BtSkip, number>; /** Each signal not traded, with why: what the time frame and method filters count. */ refused: { signal: BtSignal; why: BtSkip }[] };
 /** One backtest's part of a day: its signals, the rules it trades them by, and its volatility filter. */
-export type DayBook = {
+type DayBook = {
   signals: readonly BtSignal[]; plan: DayPlan;
   /** The volatility at a moment (`volReader`), and the one level to keep where the filter is on. */
   volAt?: (at: number) => VolLevel | null; volOnly?: VolLevel | null;
@@ -926,15 +874,11 @@ export function simulateTogether(o: {
     const cp = sig.dir === 1 ? 'P' as const : 'C' as const;
     // Several trades may share a contract, and several books one signal, as on the desk (the one-per-contract rule of 14 Oct morning was lifted).
     // The strike rule of this signal's level where the plan picks by volatility; the reading, the side and the rule decide the pick.
-    // A session's own strike first, where the plan sets one by the session of the day.
-    const sess = plan.bySession ? plan.bySession.at(t0) : -1;
-    const sessPick = sess >= 0 ? plan.bySession!.pick[sess] ?? null : null;
     const volPick = plan.pickByVol && vol ? plan.pickByVol[vol] : null;
-    const levelPick = sessPick ?? volPick;
-    const pickKey = ((near * 2 + (cp === 'P' ? 1 : 0)) * 4 + (!sessPick && volPick && vol ? 1 + VOL_LEVELS.indexOf(vol) : 0)) * 32 + (sessPick ? 1 + sess : 0);
+    const pickKey = ((near * 2 + (cp === 'P' ? 1 : 0)) * 4 + (volPick && vol ? 1 + VOL_LEVELS.indexOf(vol) : 0)) * 32;
     let picked = picks.get(pickKey);
     if (picked === undefined) {
-      picked = (levelPick ?? plan.pick)(readingAt(board, times[near]!), cp, times[near]!);
+      picked = (volPick ?? plan.pick)(readingAt(board, times[near]!), cp, times[near]!);
       picks.set(pickKey, picked);
     }
     if (!picked) { skip('no-strike'); continue; }
@@ -951,7 +895,7 @@ export function simulateTogether(o: {
       if (onStrike(first.strike) >= cap) {
         if (desk.strikeFull === 'skip') { skip('strike-limit'); continue; }
         const out = readingAt(board, times[near]!).filter((r) => r.cp === cp && (cp === 'C' ? r.strike > first.strike : r.strike < first.strike) && onStrike(r.strike) < cap);
-        const again = out.length ? (levelPick ?? plan.pick)(out, cp, times[near]!) : null;
+        const again = out.length ? (volPick ?? plan.pick)(out, cp, times[near]!) : null;
         if (!again) { skip('strike-limit'); continue; }
         picked = again;
         fwdFrom = first.strike;
@@ -988,8 +932,7 @@ export function simulateTogether(o: {
     const series = board.series.get(`${cp}${pick.strike}`);
     // The option's own levels at a moment: fixed all day, or by the clock where the plan has steps -- or, where the
     // plan sets the stop by volatility and this signal's level is known, that level's stop for the whole trade.
-    const sessStop = sess >= 0 ? plan.bySession!.stopPct[sess] ?? null : null;
-    const volStop = sessStop ?? (plan.stopPctByVol && vol ? plan.stopPctByVol[vol] : null);
+    const volStop = plan.stopPctByVol && vol ? plan.stopPctByVol[vol] : null;
     const tgtAtFn = plan.targetPctAt, stopAtFn = volStop === null ? plan.stopPctAt : undefined;
     const level = (pc: number, sign: 1 | -1) => (pc > 0 ? entry * (1 + sign * pc) : null);
     const fixedTgt = level(plan.targetPct, -1), fixedStop = level(volStop ?? plan.stopPct, 1);
@@ -1074,7 +1017,7 @@ export function simulateTogether(o: {
 // ------------------------------------------------------------------ adding up
 
 /** A count of backtested trades: money after charges, the same trades' perp points, and each exit with how many of its trades made money. */
-export type BtTot = {
+type BtTot = {
   n: number; wins: number; losses: number; net: number; won: number; lost: number; perpPts: number;
   /**
    * The same trades on the perp, apart from the options (18 Oct 2026, the R&D audit: "perp R and options P&L after
@@ -1087,9 +1030,9 @@ export type BtTot = {
   charges: number;
   exits: Partial<Record<BtExit, { n: number; wins: number; net: number }>>;
 };
-export const zeroBt = (): BtTot => ({ n: 0, wins: 0, losses: 0, net: 0, won: 0, lost: 0, perpPts: 0, perpWins: 0, perpNetPts: 0, perpR: 0, perpRNet: 0, charges: 0, exits: {} });
+const zeroBt = (): BtTot => ({ n: 0, wins: 0, losses: 0, net: 0, won: 0, lost: 0, perpPts: 0, perpWins: 0, perpNetPts: 0, perpR: 0, perpRNet: 0, charges: 0, exits: {} });
 /** The perp's taker fee a side, as the research counts it (0.05%), and the GST on it: what a perp round trip costs in points. */
-export const PERP_FEE_RATE = 0.0005;
+const PERP_FEE_RATE = 0.0005;
 export const perpFeePts = (price: number) => 2 * PERP_FEE_RATE * (1 + GST_RATE) * price;
 /** One trade on the perp: its points after the round trip's fees, and its R before and after them (0 with no risk). */
 export function perpOf(t: { perpPts: number; signal: Pick<BtSignal, 'fillPrice' | 'stop'> }): { netPts: number; r: number; rNet: number } {
@@ -1111,8 +1054,8 @@ function addBt(a: BtTot, b: BtTot): BtTot {
  * begins, 95 the last quarter before the next 5:30 PM. Sessions of any length the screen asks for -- 15 minutes to six
  * hours -- are made of these (owner, 15 Oct 2026: "by session, 1h by default, 15m to 6h").
  */
-export const SLOT_MS = 15 * 60_000;
-export const slotOf = (ms: number): number => {
+const SLOT_MS = 15 * 60_000;
+const slotOf = (ms: number): number => {
   const day = 86_400_000, sinceStart = (ms + 330 * 60_000 - (17 * 60 + 30) * 60_000) % day;
   return Math.floor(((sinceStart + day) % day) / SLOT_MS);
 };
@@ -1122,7 +1065,7 @@ type BtCell = { day: string; method: string; mode: 'single' | 'mtf'; tf: string;
  * of them, those bought back at a stop loss -- the perp's or the option's, not a trailing SL or break-even (23 Oct
  * 2026, owner: "SL % per session").
  */
-export type BtSlotRow = { slot: number; method: string; name: string; n: number; wins: number; net: number; charges: number; stops: number };
+type BtSlotRow = { slot: number; method: string; name: string; n: number; wins: number; net: number; charges: number; stops: number };
 const STOP_EXITS: readonly BtExit[] = ['perp-sl', 'option-sl'];
 export const stopsOf = (t: Pick<BtTot, 'exits'>) => STOP_EXITS.reduce((n, k) => n + (t.exits[k]?.n ?? 0), 0);
 function slotRows(cells: readonly Pick<BtCell, 'slot' | 'method' | 'tot'>[], nameOf: (id: string) => string, into = new Map<string, BtSlotRow>()): Map<string, BtSlotRow> {
@@ -1135,10 +1078,6 @@ function slotRows(cells: readonly Pick<BtCell, 'slot' | 'method' | 'tot'>[], nam
   return into;
 }
 const slotList = (m: Map<string, BtSlotRow>) => [...m.values()].sort((a, b) => a.slot - b.slot || b.net - a.net);
-/** Each method's name as the screens say it: "#50 Gamma wall reaction". */
-async function methodNames(): Promise<Map<string, string>> {
-  return new Map((await rows<{ id: string; n: number | null; name: string }>('SELECT id, n, name FROM entry_methods')).map((m) => [m.id, m.n === null ? m.name : `#${m.n} ${m.name}`]));
-}
 
 function cellsOf(day: string, trades: readonly BtTrade[]): BtCell[] {
   const by = new Map<string, BtCell>();
@@ -1174,16 +1113,6 @@ function outOfRange(sig: BtSignal, target: number, p: Pick<BacktestParams, 'slMi
   const sl = Math.abs(sig.fillPrice - sig.stop), tgt = Math.abs(sig.fillPrice - target);
   const lo = (v: number, min = 0) => min > 0 && v < min, hi = (v: number, max = 0) => max > 0 && v > max;
   return lo(sl, p.slMin) || hi(sl, p.slMax) || lo(tgt, p.tgtMin) || hi(tgt, p.tgtMax);
-}
-type PtsRange = Pick<BacktestParams, 'slMin' | 'slMax' | 'tgtMin' | 'tgtMax'>;
-/** The SL and TGT range a run reads a signal by, and the target it measures to: a strategy's own (by timeframe, to its TGT), or the settings' (to TGT1). */
-function rangeAsSet(st: Strategy | null, p: PtsRange): (sig: BtSignal) => { range: PtsRange; target: number } {
-  if (!st) return (sig) => ({ range: p, target: sig.target });
-  const rule = st.config.signal!;
-  return (sig) => ({
-    range: { slMin: minSlPtsFor(rule, sig.tf), slMax: maxSlPtsFor(rule, sig.tf), tgtMin: minTgtPtsFor(rule, sig.tf), tgtMax: maxTgtPtsFor(rule, sig.tf) },
-    target: (rule.target === 'tp3' ? sig.tp3 : rule.target === 'tp2' ? sig.tp2 : null) ?? sig.target,
-  });
 }
 /** The most on one strike as a key: its per cent and what is done at it; none at 100 or absent. */
 const strikeKey = (p: Pick<BacktestParams, 'strikePct' | 'strikeFull'>) => ((p.strikePct ?? 100) >= 100 ? 'sk:-' : `sk:${p.strikePct}${p.strikeFull === 'skip' ? 's' : 'n'}`);
@@ -1223,7 +1152,7 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
   const code = expiryCodeOf(day);
   const [sig, bars, five, own, wanted] = await Promise.all([
     rows<Record<string, string | number | null>>(
-      `SELECT method, mode, tf, dir, trigger_at, filled_at, fill_price, stop, tp1, tp2, tp3 FROM entry_setups
+      `SELECT method, mode, tf, dir, filled_at, fill_price, stop, tp1, tp2, tp3 FROM entry_setups
         WHERE filled_at IS NOT NULL AND filled_at >= $1 AND filled_at < $2 AND first_seen >= $3 AND fill_price IS NOT NULL
         ORDER BY filled_at`, [Math.floor(from / 1_000), Math.floor(to / 1_000), from - 5 * 86_400_000]),
     rows<{ at: string; high: number; low: number; vwap: number }>(
@@ -1243,7 +1172,6 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
   const signals: BtSignal[] = sig.map((x): BtSignal => ({
     method: String(x.method), mode: x.mode === 'mtf' ? 'mtf' : 'single', tf: String(x.tf), dir: Number(x.dir) === 1 ? 1 : -1,
     filledAt: Number(x.filled_at) * 1_000, fillPrice: Number(x.fill_price), stop: Number(x.stop), target: Number(x.tp1), tp2: num(x.tp2), tp3: num(x.tp3),
-    triggerAt: Number(x.trigger_at),
   })).sort(signalOrder);
   const minutes: MinuteBar[] = bars.map((b) => ({ at: Number(b.at), high: Number(b.high), low: Number(b.low), close: Number(b.vwap) }));
   const reading = (b: Reading): BoardRow => ({ at: Number(b.at), cp: b.cp, strike: Number(b.strike), spot: num(b.spot), bid: num(b.bid), ask: num(b.ask), mark: num(b.mark), delta: num(b.delta), oi: num(b.oi), iv: num(b.mark_iv) });
@@ -1409,7 +1337,7 @@ export function peakMargin(spans: readonly { at: number; until: number; margin: 
   return best;
 }
 
-export type BtRow = BtTot & { key: string; name: string; tf?: string; days?: number };
+type BtRow = BtTot & { key: string; name: string; tf?: string; days?: number };
 export type SignalBacktest = {
   from: string; to: string;
   /** The screen's own settings; with a strategy chosen, what its rules come to where they are one number, for the line that says them. */
@@ -1457,8 +1385,6 @@ export type Ask = {
   draft?: boolean;
 };
 
-/** A strategy the backtest can be asked about: one that trades signals by selling. */
-export const backtestable = (s: Strategy): boolean => s.config.trigger === 'signal' && !!s.config.signal && actionOf(s.config.signal) === 'sell';
 
 /**
  * A backtest worked in the thread that asks for it, one at a time. The server asks through `backtest-run.ts`,
@@ -1470,298 +1396,16 @@ export function signalBacktestHere(o: Ask): Promise<SignalBacktest> {
   return run;
 }
 
-/**
- * Several backtests over the same days, and what they come to together (owner, 13 Oct 2026: "several saved
- * backtests as a portfolio, with the total of them all").
- *
- * Each is worked on its own, exactly as it is alone -- its own signals, its own limits; one does not take a place
- * from another -- and the results are added: the trades, the money, the charges, day by day. The margin is not a
- * sum of each one's most: their trades are laid on one clock and the most held at once is found across all of
- * them (`peakMargin`), which is what running them side by side on one account would have needed.
- */
-export type PortfolioAsk = {
-  from: string; to: string; now: number; spot?: number | null;
-  /**
-   * One account's limit over all of them: at most this many open together, and each side its per cent of it. With
-   * it the members are not worked alone and added up but traded on one clock, in the desk's own order, for the same
-   * places (`simulateTogether`); their own "at most open" settings are set aside for it. Null or absent: each as
-   * it is alone, its own limit on its own trades.
-   */
-  shared?: { deskMax: number; cePct: number; pePct: number; strikePct?: number; strikeFull?: 'next' | 'skip' } | null;
-  /** Each with its settings; one that cannot be worked -- its strategy deleted -- carries why, and is listed with nothing. */
-  members: { id: string; name: string; ask: Pick<Ask, 'params' | 'tfs' | 'methods' | 'strategy'> | null; problem?: string | null }[];
-};
-export type BacktestPortfolioResult = {
-  from: string; to: string;
-  /** The one limit they were traded under together, as the desk rounds it; null where each kept its own. */
-  shared: {
-    max: number; ce: number; pe: number; cePct: number; pePct: number;
-    /** The most on one strike, and its per cent of `max`; null, none. What a signal did at it, and how many went further out. */
-    strike: number | null; strikePct: number; strikeFull: 'next' | 'skip'; forwarded: number;
-    /** Signals that found the account, or their side of it, or their strike with nowhere further out, full. */
-    turnedAway: number;
-  } | null;
-  /** Each method in each fifteen-minute slot, all of them together (`BtSlotRow`). */
-  bySession: BtSlotRow[];
-  members: { id: string; name: string; problem: string | null; signals: number; total: BtTot; marginPeakUsd: number; priced: Record<BoardGrain, number> | null }[];
-  total: BtTot;
-  /** Each expiry day: all of them together, and each one's own net in the members' order. */
-  days: { day: string; live: boolean; n: number; wins: number; net: number; charges: number; byMember: number[]; /** What its options were priced on: one board for all of them. */ grain: BoardGrain }[];
-  margin: { peakUsd: number; peakDay: string | null; peakAt: number | null; peakOpen: number; /** The lots open at that moment, across all of them. */ peakLots: number; avgDailyPeakUsd: number; sumOfPeaksUsd: number };
-  /**
-   * The same breakdowns as one backtest's, of all of them together (owner, 17 Oct 2026: "the backtest's output screen
-   * and the portfolio's do not match"): by exit (in `total`), time frame, method, pair, kind of day and volatility.
-   * And the signals in the trade, with why those not traded were not, added over the members.
-   */
-  breakdown: BtBreakdown;
-  signals: number;
-  skipped: Record<BtSkip, number>;
-};
 
-export function portfolioBacktestHere(o: PortfolioAsk): Promise<BacktestPortfolioResult> {
-  const run = working.then(() => portfolioNow(o));
-  working = run.catch(() => { });
-  return run;
-}
 
-/** What one backtest asks of a day's signals, with no limit of the desk's on it: which it is about, how it trades them, its volatility filter. */
-function bookOf(o: Pick<Ask, 'params' | 'tfs' | 'methods' | 'strategy'>): { takes: (sig: BtSignal) => boolean; planFor: (span: { from: number; to: number }) => DayPlan; volOnly: VolLevel | null; volBy: VolBy } {
-  const st = o.strategy ?? null, own = ownSignal(st);
-  const free = { ...o.params, deskMax: 0 };
-  return {
-    takes: (sig) => own(sig)
-      && (!o.tfs || o.tfs.includes(sig.mode === 'mtf' ? CHAIN_KEY : sig.tf)) && (!o.methods || o.methods.includes(sig.method)),
-    planFor: (span) => (st ? withChase(planOfStrategy(st, span, null), o.params) : planOfParams(free, span)),
-    volOnly: o.params.vol && o.params.vol !== 'off' ? o.params.vol : null,
-    volBy: ownVolBy(st, o.params.volBy) ?? 'atr',
-  };
-}
-/** A day's readers for the books that need them: the candles' always (it costs nothing), the IV's only where a book reads it. */
-async function dayReaders(books: readonly { volBy: VolBy }[], day: string, minutes: readonly MinuteBar[], baseline: number | null, now: number): Promise<Record<VolBy, (at: number) => VolLevel | null>> {
-  const atr = volReader(minutes, baseline);
-  return { atr, iv: books.some((b) => b.volBy === 'iv') ? await ivReaderOf(day, now) : () => null };
-}
 
-/** The members traded as one account: one clock, one line, one limit on what is open (`simulateTogether`). */
-async function portfolioShared(o: PortfolioAsk, caps: NonNullable<ReturnType<typeof deskCapsOf>>): Promise<BacktestPortfolioResult> {
-  await Promise.all([flowSchema(), optionSnapshotsSchema(), optionMarksSchema(), entrySchema(), methodsSchema()]);
-  const before = new Date(Date.parse(`${o.from}T00:00:00Z`) - 8 * 86_400_000).toISOString().slice(0, 10);
-  const known = await marketDays(before, o.to, o.now);
-  const days = known.filter((d) => d.day >= o.from);
-  const baselineOf = (day: string): number | null => {
-    const prior = known.filter((d) => d.day < day && d.stats && !d.live).slice(-5).map((d) => d.stats!.atr);
-    return prior.length ? prior.reduce((a, x) => a + x, 0) / prior.length : null;
-  };
-  const fetched = await marksFetchedBy(days.map((d) => expiryCodeOf(d.day)));
-  const names = await methodNames();
-  const sessions = new Map<string, BtSlotRow>();
-  const books = o.members.map((m) => (m.ask && !m.problem ? bookOf(m.ask) : null));
-  const totals = o.members.map(() => zeroBt()), signals = o.members.map(() => 0), peaks = o.members.map(() => 0);
-  const priced = o.members.map((): Record<BoardGrain, number> => ({ 'own-1m': 0, 'mark-1m': 0, '5m': 0 }));
-  const rows: BacktestPortfolioResult['days'] = [];
-  const cells: BtCell[] = [];
-  const skipped = noSkips();
-  let peak = { usd: 0, at: null as number | null, open: 0, lots: 0, day: null as string | null }, daily = 0, dailyN = 0, turnedAway = 0, forwarded = 0;
-  for (const d of days) {
-    const { from, to } = sessionOf(d.day);
-    const raw = await rawDay(d.day, o.now, fetched.get(expiryCodeOf(d.day))?.contracts ?? 0);
-    const live = books.flatMap((b, i) => (b ? [{ i, b }] : []));
-    const readers = await dayReaders(live.map(({ b }) => b), d.day, raw.minutes, baselineOf(d.day), o.now);
-    const outs = simulateTogether({
-      from, to, bars: raw.minutes.filter((x) => x.at >= from), board: raw.board, shared: caps,
-      books: live.map(({ b }) => ({ signals: raw.signals.filter(b.takes), plan: b.planFor({ from, to }), volAt: readers[b.volBy], volOnly: b.volOnly })),
-    });
-    const row = { day: d.day, live: d.live, n: 0, wins: 0, net: 0, charges: 0, byMember: o.members.map(() => 0), grain: raw.grain };
-    const all: { at: number; until: number; margin: number; lots: number }[] = [];
-    live.forEach(({ i }, k) => {
-      const out = outs[k]!;
-      const dayCells = cellsOf(d.day, out.trades);
-      slotRows(dayCells, (id) => names.get(id) ?? id, sessions);
-      cells.push(...dayCells);
-      for (const k of BT_SKIPS) skipped[k] += out.skipped[k];
-      const t = dayCells.reduce((a, c) => addBt(a, c.tot), zeroBt());
-      addBt(totals[i]!, t);
-      signals[i]! += out.trades.length + out.refused.length;
-      turnedAway += out.skipped['desk-limit'] + out.skipped['side-limit'] + out.skipped['strike-limit'];
-      forwarded += out.trades.reduce((n, t) => n + (t.fwdFrom !== undefined ? 1 : 0), 0);
-      priced[i]![raw.grain]++;
-      row.n += t.n; row.wins += t.wins; row.net += t.net; row.charges += t.charges; row.byMember[i] = t.net;
-      const mine = out.trades.map((x) => ({ at: x.signal.filledAt, until: x.exitAt, margin: x.marginUsd, lots: x.lots }));
-      peaks[i] = Math.max(peaks[i]!, peakMargin(mine).usd);
-      all.push(...mine);
-    });
-    rows.push(row);
-    if (all.length) {
-      const p = peakMargin(all);
-      if (p.usd > peak.usd) peak = { ...p, day: d.day };
-      daily += p.usd; dailyN++;
-    }
-  }
-  const members = o.members.map((m, i) => (books[i]
-    ? { id: m.id, name: m.name, problem: null, signals: signals[i]!, total: totals[i]!, marginPeakUsd: peaks[i]!, priced: priced[i]! }
-    : { id: m.id, name: m.name, problem: m.problem ?? 'It cannot be worked out.', signals: 0, total: zeroBt(), marginPeakUsd: 0, priced: null }));
-  const nameOf = (id: string) => names.get(id) ?? id;
-  return {
-    from: o.from, to: o.to, members, bySession: slotList(sessions),
-    breakdown: breakdownOf(cells, new Map(days.map((d) => [d.day, d.pattern])), nameOf),
-    signals: signals.reduce((a, x) => a + x, 0), skipped,
-    shared: {
-      max: caps.max, ce: caps.side?.CE ?? caps.max, pe: caps.side?.PE ?? caps.max, cePct: o.shared!.cePct, pePct: o.shared!.pePct,
-      strike: caps.strike, strikePct: o.shared!.strikePct ?? 100, strikeFull: caps.strikeFull, forwarded, turnedAway,
-    },
-    total: totals.reduce((t, x) => addBt(t, x), zeroBt()),
-    days: rows,
-    margin: { peakUsd: peak.usd, peakDay: peak.day, peakAt: peak.at, peakOpen: peak.open, peakLots: peak.lots, avgDailyPeakUsd: dailyN ? daily / dailyN : 0, sumOfPeaksUsd: peaks.reduce((a, x) => a + x, 0) },
-  };
-}
 
-async function portfolioNow(o: PortfolioAsk): Promise<BacktestPortfolioResult> {
-  const caps = o.shared ? deskCapsOf(o.shared) : null;
-  if (caps) return portfolioShared(o, caps);
-  const members: BacktestPortfolioResult['members'] = [];
-  const results: (SignalBacktest | null)[] = [];
-  const spans = new Map<string, Span[]>();
-  const shown: BtCell[] = [];
-  const skipped = noSkips();
-  for (const m of o.members) {
-    if (!m.ask || m.problem) {
-      members.push({ id: m.id, name: m.name, problem: m.problem ?? 'It cannot be worked out.', signals: 0, total: zeroBt(), marginPeakUsd: 0, priced: null });
-      results.push(null);
-      continue;
-    }
-    const own = new Map<string, Span[]>();
-    const r = await signalBacktestNow({ ...m.ask, from: o.from, to: o.to, now: o.now, spot: o.spot ?? null }, own, shown);
-    for (const k of BT_SKIPS) skipped[k] += r.skipped[k];
-    for (const [day, xs] of own) { const all = spans.get(day); if (all) all.push(...xs); else spans.set(day, [...xs]); }
-    members.push({ id: m.id, name: m.name, problem: null, signals: r.signals, total: r.total, marginPeakUsd: r.margin.peakUsd, priced: r.priced });
-    results.push(r);
-  }
-  const worked = results.filter((r): r is SignalBacktest => r !== null);
-  const dayList = worked[0]?.days.map((d) => ({ day: d.day, live: d.live, grain: d.grain })) ?? [];
-  const days = dayList.map((d, i) => {
-    const each = results.map((r) => r?.days[i] ?? null);
-    return {
-      ...d,
-      n: each.reduce((a, x) => a + (x?.n ?? 0), 0), wins: each.reduce((a, x) => a + (x?.wins ?? 0), 0),
-      net: each.reduce((a, x) => a + (x?.net ?? 0), 0), charges: each.reduce((a, x) => a + (x?.charges ?? 0), 0),
-      byMember: each.map((x) => x?.net ?? 0),
-    };
-  });
-  let peak = { usd: 0, at: null as number | null, open: 0, lots: 0, day: null as string | null }, daily = 0, dailyN = 0;
-  for (const [day, xs] of spans) {
-    if (!xs.length) continue;
-    const p = peakMargin(xs);
-    if (p.usd > peak.usd) peak = { ...p, day };
-    daily += p.usd; dailyN++;
-  }
-  const sessions = new Map<string, BtSlotRow>();
-  for (const r of worked) for (const x of r.bySession) {
-    const k = `${x.slot}|${x.method}`, h = sessions.get(k);
-    if (h) { h.n += x.n; h.wins += x.wins; h.net += x.net; h.charges += x.charges; h.stops += x.stops; } else sessions.set(k, { ...x });
-  }
-  const known = await marketDays(o.from, o.to, o.now);
-  const names = await methodNames();
-  return {
-    from: o.from, to: o.to, members, shared: null, bySession: slotList(sessions),
-    breakdown: breakdownOf(shown, new Map(known.map((d) => [d.day, d.pattern])), (id) => names.get(id) ?? id),
-    signals: worked.reduce((a, r) => a + r.signals, 0), skipped,
-    total: worked.reduce((t, r) => addBt(t, r.total), zeroBt()),
-    days,
-    margin: { peakUsd: peak.usd, peakDay: peak.day, peakAt: peak.at, peakOpen: peak.open, peakLots: peak.lots, avgDailyPeakUsd: dailyN ? daily / dailyN : 0, sumOfPeaksUsd: members.reduce((a, m) => a + m.marginPeakUsd, 0) },
-  };
-}
 
-/**
- * Methods by win % at several bars at once (owner, 20 Oct 2026, after a table of net at win 50% to 75%, worked by
- * hand: "an editable range -- the win %, the strategies and the least trades -- in the backtest and the portfolio").
- *
- * For each saved backtest (or the settings on the screen): every method's record on the pick days, as the run's
- * "methods by win %" reads it, then -- for each least-trades and each win % -- the methods that pass (`pickMethods`)
- * backtested on the run's days, each alone on its own limit. A cell is exactly what a run of that one with that bar
- * would make. The same list at two bars is worked once. Beside them, as saved and every method, for the baseline.
- */
-export type WinSweepAsk = {
-  from: string; to: string; now: number; spot?: number | null;
-  /** The days each one's methods are picked on: before the run, its first days, its own, or days chosen. */
-  pick: { from: string; to: string };
-  pcts: readonly number[]; minTrades: readonly number[];
-  members: PortfolioAsk['members'];
-};
-/** What a list traded: how many methods, trades, won, and money after charges, dollars. Null: no method passed -- nothing traded. */
-export type WinSweepCell = { methods: number; n: number; wins: number; net: number; charges: number } | null;
-export type WinSweepRow = {
-  id: string; name: string; problem: string | null;
-  saved: WinSweepCell; all: WinSweepCell;
-  /** By least trades, then by win %, in the order asked. */
-  cells: WinSweepCell[][];
-};
-export type WinSweep = {
-  from: string; to: string; pick: { from: string; to: string }; pcts: number[]; minTrades: number[];
-  rows: WinSweepRow[];
-  /** Every row added up -- each alone, so as a run together with each its own limit. */
-  total: Omit<WinSweepRow, 'id' | 'name' | 'problem'>;
-  /** The backtests it took, after the same lists were worked once. */
-  runs: number;
-};
 
-export function winSweepHere(o: WinSweepAsk): Promise<WinSweep> {
-  const run = working.then(() => winSweepNow(o));
-  working = run.catch(() => { });
-  return run;
-}
 
-async function winSweepNow(o: WinSweepAsk): Promise<WinSweep> {
-  let runs = 0;
-  const rows: WinSweepRow[] = [];
-  for (const m of o.members) {
-    const empty = { saved: null, all: null, cells: o.minTrades.map(() => o.pcts.map((): WinSweepCell => null)) };
-    if (!m.ask || m.problem) { rows.push({ id: m.id, name: m.name, problem: m.problem ?? 'It cannot be worked out.', ...empty }); continue; }
-    if (m.ask.strategy) { rows.push({ id: m.id, name: m.name, problem: 'Worked by a strategy: it keeps the strategy\'s methods.', ...empty }); continue; }
-    const ask = m.ask;
-    // One backtest a list of methods: `*` every one.
-    const done = new Map<string, WinSweepCell>();
-    const tried = async (methods: readonly string[] | null): Promise<WinSweepCell> => {
-      const key = methods === null ? '*' : [...methods].sort().join(',');
-      const had = done.get(key);
-      if (had !== undefined) return had;
-      runs++;
-      const r = await signalBacktestNow({ ...ask, methods, from: o.from, to: o.to, now: o.now, spot: o.spot ?? null });
-      const cell = { methods: methods?.length ?? r.choices.methods.length, n: r.total.n, wins: r.total.wins, net: r.total.net, charges: r.total.charges };
-      done.set(key, cell);
-      return cell;
-    };
-    // The record: every method on the pick days. Picked on the run's own days, it is also every method's run.
-    runs++;
-    const rec = await signalBacktestNow({ ...ask, methods: null, from: o.pick.from, to: o.pick.to, now: o.now, spot: o.spot ?? null });
-    if (o.pick.from === o.from && o.pick.to === o.to) done.set('*', { methods: rec.choices.methods.length, n: rec.total.n, wins: rec.total.wins, net: rec.total.net, charges: rec.total.charges });
-    const record = rec.choices.methods.map((x) => ({ method: x.key, trades: x.n, wins: x.wins, net: x.net }));
-    const all = await tried(null);
-    const saved = ask.methods ? await tried(ask.methods) : all;
-    const cells: WinSweepCell[][] = [];
-    for (const minTrades of o.minTrades) {
-      const line: WinSweepCell[] = [];
-      for (const winPct of o.pcts) {
-        const ids = pickMethods(record, { winPct, minTrades });
-        line.push(ids.length ? await tried(ids) : null);
-      }
-      cells.push(line);
-    }
-    rows.push({ id: m.id, name: m.name, problem: null, saved, all, cells });
-  }
-  const add = (xs: readonly WinSweepCell[]): WinSweepCell => xs.reduce<WinSweepCell>((t, c) => (c === null ? t
-    : { methods: (t?.methods ?? 0) + c.methods, n: (t?.n ?? 0) + c.n, wins: (t?.wins ?? 0) + c.wins, net: (t?.net ?? 0) + c.net, charges: (t?.charges ?? 0) + c.charges }), null);
-  const worked = rows.filter((r) => r.problem === null);
-  return {
-    from: o.from, to: o.to, pick: o.pick, pcts: [...o.pcts], minTrades: [...o.minTrades], rows, runs,
-    total: {
-      saved: add(worked.map((r) => r.saved)), all: add(worked.map((r) => r.all)),
-      cells: o.minTrades.map((_, i) => o.pcts.map((__, j) => add(worked.map((r) => r.cells[i]![j]!)))),
-    },
-  };
-}
 
 /** What a result is broken down by: the same for one backtest and for saved backtests run together (`breakdownOf`). */
-export type BtBreakdown = Pick<SignalBacktest, 'pairs' | 'byTf' | 'byMethod' | 'byPattern' | 'byFamily' | 'byVol'>;
+type BtBreakdown = Pick<SignalBacktest, 'pairs' | 'byTf' | 'byMethod' | 'byPattern' | 'byFamily' | 'byVol'>;
 /** The cells of a result, added up every way the screen breaks it down -- each row with the days it had. */
 function breakdownOf(cells: readonly BtCell[], patternOf: ReadonlyMap<string, PatternKey | null>, nameOf: (id: string) => string): BtBreakdown {
   const group = (keyOf: (c: BtCell) => string | null, nameFor: (c: BtCell) => { name: string; tf?: string }): BtRow[] => {
@@ -1900,1124 +1544,29 @@ async function signalBacktestNow(o: Ask, shownOut?: Map<string, Span[]>, cellsOu
   };
 }
 
-// ------------------------------------------------------------------------------------------------ the volatility study
 
-/**
- * Does the option's stop want to move with volatility? (owner, 17 Oct 2026: the research on two years of settled
- * chains found a stop set tighter when it is volatile and wider when it is calm did better than one stop -- "show
- * it on the desk's own trades before anything changes".) Report only: nothing here is read by a strategy or an order.
- *
- * Every signal the settings (or the strategy) take is traded three times on the same board, the same fills and the
- * same charges: with the plan's own stop, and with a stop by the level at the signal's fill -- once by the candles'
- * ATR, once by the board's ATM IV (`VolBy`). No limit on what is open, the strategy's "at most open" included: an
- * earlier exit must not free a place for a trade the other rule did not take, so the three are the same trades and
- * differ only in where the stop sat. A signal whose level cannot be said keeps the plan's own stop.
- */
-export const VOL_STUDY_SL: Record<VolLevel, number> = { low: 2.5, medium: 2, high: 1.5 };
-/**
- * What is set by the level: the option's stop (per level, shares of the premium: 1.5 is +150%), the strike's delta
- * (per level, the most a strike may have: 0.08), the lots (per level, whole), or any of them together. At least one.
- */
-export type VolRule = { sl: Record<VolLevel, number> | null; delta: Record<VolLevel, number> | null; lots?: Record<VolLevel, number> | null; win?: VolWin | null };
-/**
- * Methods by win %, the bar moved by the level (owner, 20 Oct 2026: "win % by volatility -- the strategy's 50% as it
- * is, low volatility 5% less, high 5% more"): a signal is traded only if its method won `base` + the level's `adj`
- * per cent (points) of its trades, on `minTrades` or more, over the `days` calendar days before the signal's day --
- * never its own, as the desk's daily update picks. As set is held to `base` at every level, so the two sides differ
- * only in the move. A level that cannot be said keeps `base`. The record is every method on all its signals as set.
- */
-export type VolWin = { base: number; minTrades: number; days: number; adj: Record<VolLevel, number> };
-export const VOL_STUDY_WIN: VolWin = { base: 50, minTrades: 3, days: 14, adj: { low: -5, medium: 0, high: 5 } };
-/** The bar at a level: the base, moved by the level's points, held to 0-100. */
-export const winBarAt = (w: VolWin, level: VolLevel | 'unknown' | null): number =>
-  Math.min(100, Math.max(0, w.base + (level && level !== 'unknown' ? w.adj[level] : 0)));
-export type WinTally = Map<string, { n: number; wins: number }>;
-/** A method's record against a bar: enough trades, and won at least that share of them. */
-export const passesBar = (tally: WinTally, method: string, bar: number, minTrades: number): boolean => {
-  const r = tally.get(method);
-  return !!r && r.n >= minTrades && (r.wins / r.n) * 100 >= bar - 1e-9;
-};
-/** One day's trades as a tally by method; a win is a trade that made money after charges. */
-export const tallyOf = (ts: readonly BtTrade[]): WinTally => {
-  const m: WinTally = new Map();
-  for (const t of ts) { const r = m.get(t.signal.method) ?? { n: 0, wins: 0 }; r.n++; if (t.netUsd > 0) r.wins++; m.set(t.signal.method, r); }
-  return m;
-};
-/** The record of the `days` calendar days before `day`, from each day's tally. */
-export const recordBefore = (byDay: ReadonlyMap<string, WinTally>, day: string, days: number): WinTally => {
-  const from = new Date(Date.parse(`${day}T00:00:00Z`) - days * 86_400_000).toISOString().slice(0, 10);
-  const out: WinTally = new Map();
-  for (const [d, t] of byDay) {
-    if (d < from || d >= day) continue;
-    for (const [k, r] of t) { const o = out.get(k) ?? { n: 0, wins: 0 }; o.n += r.n; o.wins += r.wins; out.set(k, o); }
-  }
-  return out;
-};
-export const VOL_STUDY_DELTA: Record<VolLevel, number> = { low: 0.12, medium: 0.1, high: 0.08 };
-/** Fewer when it is volatile (owner, 17 Oct 2026: "Low / Medium 2 lots, High 1 lot"). */
-export const VOL_STUDY_LOTS: Record<VolLevel, number> = { low: 2, medium: 2, high: 1 };
-export type VolStudyAsk = Ask & VolRule;
-/**
- * The same study over saved backtests run together (owner, 17 Oct 2026: "portfolio-la illa"): each traded on its own
- * signals by its own settings, with no limit -- the shared one included, for the same reason as above -- and the
- * trades of all of them added up day by day. One that cannot be worked is listed with why and counted as nothing.
- */
-export type PortfolioVolStudyAsk = Pick<PortfolioAsk, 'from' | 'to' | 'now' | 'spot' | 'members'> & VolRule;
-export type VolStudyLevel = VolLevel | 'unknown';
-export const VOL_STUDY_LEVELS: readonly VolStudyLevel[] = ['low', 'medium', 'high', 'unknown'];
-export type VolStudyLine = {
-  rule: 'fixed' | 'by-vol';
-  n: number; wins: number; net: number; charges: number;
-  /** The lots of all its trades together: with lots by level, the money is of another size, and net per lot is what compares. */
-  lots: number;
-  /** Trades the option's own stop closed. */
-  stopHits: number;
-  /** The expiry day that lost the most, and what it lost; null with no trades. */
-  worstDay: { day: string; net: number } | null;
-  /** The deepest fall of the running total from its high, day by day, dollars. */
-  maxDrawdown: number;
-  /** The first half of the days and the second, apart: a rule that only works on one of them is not a rule. */
-  halves: [number, number];
-  byLevel: { level: VolStudyLevel; n: number; wins: number; net: number; stopHits: number }[];
-  /** Each expiry day of the range, oldest first, with what it made under this rule (17 Oct 2026: "tap Net -- by expiry day"). */
-  byDay: { day: string; live: boolean; n: number; wins: number; net: number; charges: number; lots: number }[];
-};
-export type VolStudy = {
-  from: string; to: string; days: number;
-  /** The first day of the second half. */
-  secondHalfFrom: string | null;
-  /**
-   * The plan's own stop: a share of the premium (0 none), and whether it moves with the clock. Over several saved
-   * backtests, `each` is every one's own (distinct, in order); `pct` is the first's.
-   */
-  fixed: { pct: number; stepped: boolean; each: number[] };
-  /** Each level's stop, and each level's delta: what the "by volatility" rule set. Null: that one was left as set. */
-  sl: Record<VolLevel, number> | null;
-  delta: Record<VolLevel, number> | null;
-  lots: Record<VolLevel, number> | null;
-  /** Methods by win %, with each level's bar (`bars`); null, off. With it on, as set is held to the base. */
-  win: (VolWin & { bars: Record<VolLevel, number> }) | null;
-  signals: number;
-  sources: { by: VolBy; lines: VolStudyLine[] }[];
-  /**
-   * Both rules traded the same signals on every day. With the stop alone they must; with the delta by level a signal
-   * may find no strike worth selling inside its level's delta, and is then traded by one rule only.
-   */
-  sameTrades: boolean;
-  /** Over saved backtests run together: each, and why one could not be worked (null: it was). Absent for one backtest. */
-  members?: { id: string; name: string; problem: string | null }[];
-};
 
-type Labelled = { day: string; t: BtTrade; level: VolStudyLevel };
-function studyLine(rule: VolStudyLine['rule'], xs: readonly Labelled[], days: readonly string[], mid: number, live: ReadonlySet<string> = new Set()): VolStudyLine {
-  const byDay = new Map(days.map((d) => [d, 0]));
-  const dayRows = new Map(days.map((d) => [d, { day: d, live: live.has(d), n: 0, wins: 0, net: 0, charges: 0, lots: 0 }]));
-  const lv = new Map(VOL_STUDY_LEVELS.map((l) => [l, { level: l, n: 0, wins: 0, net: 0, stopHits: 0 }]));
-  let n = 0, wins = 0, net = 0, charges = 0, stopHits = 0, lots = 0;
-  for (const { day, t, level } of xs) {
-    const win = t.netUsd > 0, stop = t.by === 'option-sl' || t.by === 'option-tsl' || t.by === 'option-be';
-    n++; net += t.netUsd; charges += t.chargesUsd; lots += t.lots; if (win) wins++; if (stop) stopHits++;
-    byDay.set(day, (byDay.get(day) ?? 0) + t.netUsd);
-    const r = dayRows.get(day);
-    if (r) { r.n++; r.net += t.netUsd; r.charges += t.chargesUsd; r.lots += t.lots; if (win) r.wins++; }
-    const l = lv.get(level)!;
-    l.n++; l.net += t.netUsd; if (win) l.wins++; if (stop) l.stopHits++;
-  }
-  let run = 0, peak = 0, maxDrawdown = 0, worstDay: VolStudyLine['worstDay'] = null;
-  const halves: [number, number] = [0, 0];
-  days.forEach((d, i) => {
-    const v = byDay.get(d) ?? 0;
-    run += v; peak = Math.max(peak, run); maxDrawdown = Math.max(maxDrawdown, peak - run);
-    halves[i < mid ? 0 : 1] += v;
-    if (xs.some((x) => x.day === d) && (worstDay === null || v < worstDay.net)) worstDay = { day: d, net: v };
-  });
-  return { rule, n, wins, net, charges, lots, stopHits, worstDay, maxDrawdown, halves, byLevel: [...lv.values()], byDay: [...dayRows.values()] };
-}
 
-type StudyBook = Pick<Ask, 'params' | 'tfs' | 'methods' | 'strategy'>;
-/** A book of the study as it trades: which signals are its own, and its plan -- as set, or with what is set by level. Shared by the study and its trade list. */
-function studyBookOf(b: StudyBook): { takes: (sig: BtSignal) => boolean; planFor: (span: { from: number; to: number }, byVol: VolRule | null, bySession?: readonly SessionRule[] | null) => DayPlan } {
-  const st = b.strategy ?? null, own = ownSignal(st);
-  return {
-    takes: (sig: BtSignal) => own(sig)
-      && (!b.tfs || b.tfs.includes(sig.mode === 'mtf' ? CHAIN_KEY : sig.tf)) && (!b.methods || b.methods.includes(sig.method)),
-    // No limit of any kind, so the rules trade the same signals; the volatility filter is the study's own subject, so it is off too.
-    planFor: (span: { from: number; to: number }, byVol: VolRule | null, bySession: readonly SessionRule[] | null = null): DayPlan => {
-      const base = st ? { ...planOfStrategy(st, span, null), maxOpen: null } : planOfParams({ ...b.params, deskMax: 0 }, span);
-      // A level's strike: the live rules' own pick with that delta -- the settings' rule turned to delta, or the
-      // strategy's with its strike blocks set aside (one delta for the level, not the clock's).
-      const deltaPick = (d: number): DayPlan['pick'] => (st
-        ? planOfStrategy({ ...st, config: { ...st.config, strikeRule: 'delta', delta: { ...st.config.delta, max: d }, strikeBlocks: [], signal: { ...st.config.signal!, deltaByVol: null, slByVol: null } } } as Strategy, span, null).pick
-        : planOfStrategy(strategyOfParams({ ...b.params, rule: 'delta', value: d, strikeBlocks: [] }, null, null), span).pick);
-      // A session's: the same pick with its delta, and its stop -- each kept as set where the session leaves it.
-      if (bySession) {
-        const asSet = rangeAsSet(st, b.params);
-        const ranged = bySession.some((x) => RANGE_KEYS.some((k) => x[k] != null));
-        // The SL and TGT distance is the last thing a plan refuses for: a signal past every other check is read by its
-        // session's range, figure by figure, the run's where the session leaves one blank.
-        const refuses: DayPlan['refuses'] = (sig) => {
-          const why = base.refuses(sig), s = sessionIndexAt(bySession, sig.filledAt);
-          if (s < 0 || (why !== null && why !== 'distance')) return why;
-          const own = bySession[s]!, { range, target } = asSet(sig);
-          return outOfRange(sig, target, { slMin: own.slMin ?? range.slMin, slMax: own.slMax ?? range.slMax, tgtMin: own.tgtMin ?? range.tgtMin, tgtMax: own.tgtMax ?? range.tgtMax }) ? 'distance' : null;
-        };
-        return {
-          ...base, ...(ranged ? { refuses } : {}),
-          bySession: { at: (ms) => sessionIndexAt(bySession, ms), stopPct: bySession.map((x) => x.sl), pick: bySession.map((x) => (x.delta === null ? null : deltaPick(x.delta))) },
-        };
-      }
-      if (!byVol) return base;
-      return {
-        ...base,
-        ...(byVol.sl ? { stopPctByVol: byVol.sl } : {}),
-        ...(byVol.lots ? { lotsByVol: byVol.lots } : {}),
-        ...(byVol.delta ? { pickByVol: { low: deltaPick(byVol.delta.low), medium: deltaPick(byVol.delta.medium), high: deltaPick(byVol.delta.high) } } : {}),
-      };
-    },
-  };
-}
-async function volStudyOf(o: { from: string; to: string; now: number; books: readonly StudyBook[] } & VolRule): Promise<Omit<VolStudy, 'members'>> {
-  await Promise.all([flowSchema(), optionSnapshotsSchema(), optionMarksSchema(), entrySchema(), methodsSchema()]);
-  const win = o.win ?? null;
-  // Methods by win % read the days before the range too: its first days are picked from them.
-  const back = 8 + (win ? win.days : 0);
-  const before = new Date(Date.parse(`${o.from}T00:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10);
-  const known = await marketDays(before, o.to, o.now);
-  const days = known.filter((d) => d.day >= o.from).map((d) => d.day);
-  const warmFrom = win ? new Date(Date.parse(`${o.from}T00:00:00Z`) - win.days * 86_400_000).toISOString().slice(0, 10) : o.from;
-  const warm = known.filter((d) => d.day >= warmFrom && d.day < o.from && !d.live).map((d) => d.day);
-  // Each book's record day by day: every method on all its signals, as set.
-  const tallies = o.books.map(() => new Map<string, WinTally>());
-  const live = new Set(known.filter((d) => d.day >= o.from && d.live).map((d) => d.day));
-  const baselineOf = (day: string): number | null => {
-    const prior = known.filter((d) => d.day < day && d.stats && !d.live).slice(-5).map((d) => d.stats!.atr);
-    return prior.length ? prior.reduce((a, x) => a + x, 0) / prior.length : null;
-  };
-  await preloadIv(days, o.now);
-  const fetched = await marksFetchedBy(days.map(expiryCodeOf));
-  const books = o.books.map(studyBookOf);
-  const fixedTrades: Labelled[][] = [[], []], volTrades: Labelled[][] = [[], []];
-  let signals = 0, sameTrades = true;
-  const fixedOf = books.map(() => ({ pct: 0, stepped: false }));
-  // The signal a trade is of: by the delta of its level the same signal may sell another strike, and is still the same trade.
-  const keyOf = (t: BtTrade) => `${t.signal.method}|${t.signal.mode}|${t.signal.tf}|${t.signal.dir}|${t.signal.filledAt}|${t.signal.fillPrice}`;
-  if (win) await preloadIv(warm, o.now);
-  const fetchedWarm = win && warm.length ? await marksFetchedBy(warm.map(expiryCodeOf)) : new Map();
-  for (const day of [...warm, ...days]) {
-    const inRange = day >= o.from;
-    const { from, to } = sessionOf(day);
-    const raw = await rawDay(day, o.now, (inRange ? fetched : fetchedWarm).get(expiryCodeOf(day))?.contracts ?? 0);
-    const readers: Record<VolBy, (at: number) => VolLevel | null> = { atr: volReader(raw.minutes, baselineOf(day)), iv: await ivReaderOf(day, o.now) };
-    const bars = raw.minutes.filter((b) => b.at >= from);
-    books.forEach((b, i) => {
-      const sigs = raw.signals.filter(b.takes);
-      if (inRange) signals += sigs.length;
-      const base = b.planFor({ from, to }, null);
-      const play = (plan: DayPlan, volAt: (at: number) => VolLevel | null) => simulateDay({ from, to, signals: sigs, plan, volAt, bars, board: raw.board }).trades;
-      // As set: read by the strategy's own source where it sets its delta by volatility (the desk's own trades).
-      const flat = play(base, readers[ownVolBy(o.books[i]!.strategy, 'atr')!]);
-      // The record a day is picked by is the days before it; this day's own goes in after.
-      const record = win ? recordBefore(tallies[i]!, day, win.days) : null;
-      if (win) tallies[i]!.set(day, tallyOf(flat));
-      if (!inRange) return;
-      fixedOf[i] = { pct: base.stopPct, stepped: !!base.stopPctAt };
-      const asSet = record ? flat.filter((t) => passesBar(record, t.signal.method, win!.base, win!.minTrades)) : flat;
-      VOL_BYS.forEach((by, k) => {
-        const read = readers[by];
-        fixedTrades[k]!.push(...asSet.map((t) => ({ day, t, level: read(t.signal.filledAt) ?? 'unknown' as const })));
-        const all = play(b.planFor({ from, to }, { sl: o.sl, delta: o.delta, lots: o.lots ?? null }), read);
-        const moved = record ? all.filter((t) => passesBar(record, t.signal.method, winBarAt(win!, t.vol), win!.minTrades)) : all;
-        volTrades[k]!.push(...moved.map((t) => ({ day, t, level: t.vol ?? 'unknown' as const })));
-        if (moved.length !== asSet.length || moved.some((t, j) => keyOf(t) !== keyOf(asSet[j]!))) sameTrades = false;
-      });
-    });
-  }
-  const mid = Math.ceil(days.length / 2);
-  const each = [...new Set(fixedOf.map((f) => f.pct))];
-  return {
-    from: o.from, to: o.to, days: days.length, secondHalfFrom: days[mid] ?? null, sl: o.sl ? { ...o.sl } : null, delta: o.delta ? { ...o.delta } : null, lots: o.lots ? { ...o.lots } : null, signals, sameTrades,
-    win: win ? { ...win, adj: { ...win.adj }, bars: { low: winBarAt(win, 'low'), medium: winBarAt(win, 'medium'), high: winBarAt(win, 'high') } } : null,
-    fixed: { pct: fixedOf[0]?.pct ?? 0, stepped: fixedOf.some((f) => f.stepped), each },
-    sources: VOL_BYS.map((by, k) => ({ by, lines: [studyLine('fixed', fixedTrades[k]!, days, mid, live), studyLine('by-vol', volTrades[k]!, days, mid, live)] })),
-  };
-}
 
-const volStudyNow = (o: VolStudyAsk): Promise<VolStudy> => volStudyOf({ from: o.from, to: o.to, now: o.now, sl: o.sl, delta: o.delta, lots: o.lots ?? null, win: o.win ?? null, books: [o] });
-async function portfolioVolStudyNow(o: PortfolioVolStudyAsk): Promise<VolStudy> {
-  const r = await volStudyOf({ from: o.from, to: o.to, now: o.now, sl: o.sl, delta: o.delta, lots: o.lots ?? null, win: o.win ?? null, books: o.members.flatMap((m) => (m.ask && !m.problem ? [m.ask] : [])) });
-  return { ...r, members: o.members.map((m) => ({ id: m.id, name: m.name, problem: m.ask && !m.problem ? null : (m.problem ?? 'It cannot be worked out.') })) };
-}
 
-/** The volatility study in the thread that asks for it, one at a time with the backtests (`signalBacktestHere`). */
-export function volStudyHere(o: VolStudyAsk): Promise<VolStudy> {
-  const run = working.then(() => volStudyNow(o));
-  working = run.catch(() => { });
-  return run;
-}
-export function portfolioVolStudyHere(o: PortfolioVolStudyAsk): Promise<VolStudy> {
-  const run = working.then(() => portfolioVolStudyNow(o));
-  working = run.catch(() => { });
-  return run;
-}
 
-// ------------------------------------------------------------------------------------------------ the session study
 
-/**
- * The option's SL, the strike's delta and methods by win % by the session of the day (owner, 23 Oct 2026: "session
- * based -- delta, SL %, win % -- make them editable; I will check it by session"): the volatility study's question
- * with the session a signal filled in for its level. Each session is IST `from` to `to`, read forward from the
- * daily contract's 5:30 PM, the first that holds a fill its own; a signal in none keeps the settings as set. In a
- * session, `delta` the most a strike sold may have, `sl` the option's stop (a share of the premium: 1.5 is +150%),
- * `win` the least share (per cent) its method must have won -- each null to keep it as set. The SL and TGT range by
- * session too (owner, 24 Oct 2026: "add per session"): `slMin`, `slMax`, `tgtMin`, `tgtMax` the BTC points from the
- * perp entry to the signal's SL and to its target, as the run's own range reads them -- each null to keep the run's,
- * 0 off; set, it stands for the run's figure in that session, so it can loosen the run's range as well as tighten it.
- */
-export type SessionRule = {
-  from: string; to: string; delta: number | null; sl: number | null; win: number | null;
-  slMin?: number | null; slMax?: number | null; tgtMin?: number | null; tgtMax?: number | null;
-};
-const RANGE_KEYS = ['slMin', 'slMax', 'tgtMin', 'tgtMax'] as const;
-/**
- * Methods by win %, as the volatility study reads them: a method's record over the `days` calendar days before the
- * signal's day, on `minTrades` or more. `base`: the bar as set, for every signal on both sides and outside the
- * sessions; null, no bar as set -- a session's own bar then only on the session side.
- */
-export type SessionWin = { base: number | null; minTrades: number; days: number };
-export const SESSION_RULES_MAX = 24;
-export const SESSION_WIN: SessionWin = { base: null, minTrades: 3, days: 14 };
 
-/** The first session holding a moment, by its IST minute read forward from 5:30 PM; -1 in none. `to` at 5:30 PM is the day's end. */
-export function sessionIndexAt(rules: readonly Pick<SessionRule, 'from' | 'to'>[], ms: number): number {
-  const start = minutesOf(DAY_START_IST), m = minutesForward(start, istMinutes(ms));
-  for (let i = 0; i < rules.length; i++) {
-    const from = minutesForward(start, minutesOf(rules[i]!.from)), to = minutesForward(start, minutesOf(rules[i]!.to)) || 1_440;
-    if (m >= from && m < to) return i;
-  }
-  return -1;
-}
-/** The stop-loss exits a session's SL % counts: the perp's and the option's, as the session table's (`stopsOf`). */
-const isStop = (t: Pick<BtTrade, 'by'>) => STOP_EXITS.includes(t.by);
 
-export type SessionStudyAsk = Ask & { sessions: SessionRule[]; win: SessionWin };
-export type PortfolioSessionStudyAsk = Pick<PortfolioAsk, 'from' | 'to' | 'now' | 'spot' | 'members'> & { sessions: SessionRule[]; win: SessionWin };
-/** Which trades of the study to list: a side, a session (-1: in none; null: all) and a day (null: every day). */
-export type SessionTradesPick = { side: 'fixed' | 'by-session'; session: number | null; day: string | null };
-export type SessionStudyLine = {
-  rule: 'fixed' | 'by-session';
-  n: number; wins: number; net: number; charges: number;
-  /** Trades bought back at a stop loss, the perp's or the option's. */
-  stops: number;
-  worstDay: { day: string; net: number } | null;
-  maxDrawdown: number;
-  halves: [number, number];
-  /** Each session in the order given, then -1: the signals in none of them. */
-  bySession: { session: number; n: number; wins: number; net: number; stops: number }[];
-  byDay: { day: string; live: boolean; n: number; wins: number; net: number; charges: number }[];
-};
-export type SessionStudy = {
-  from: string; to: string; days: number; secondHalfFrom: string | null;
-  sessions: SessionRule[]; win: SessionWin;
-  /** The plan's own stop, as the volatility study says it (`VolStudy.fixed`). */
-  fixed: { pct: number; stepped: boolean; each: number[] };
-  signals: number;
-  /** Both sides traded the same signals: they do unless a session's delta or win % leaves some out. */
-  sameTrades: boolean;
-  lines: [SessionStudyLine, SessionStudyLine];
-  members?: { id: string; name: string; problem: string | null }[];
-};
 
-type InSession = { day: string; t: BtTrade; session: number; book: number };
-function sessionLine(rule: SessionStudyLine['rule'], xs: readonly InSession[], n: number, days: readonly string[], mid: number, live: ReadonlySet<string>): SessionStudyLine {
-  const keys = [...Array.from({ length: n }, (_, i) => i), -1];
-  const by = new Map(keys.map((k) => [k, { session: k, n: 0, wins: 0, net: 0, stops: 0 }]));
-  const dayRows = new Map(days.map((d) => [d, { day: d, live: live.has(d), n: 0, wins: 0, net: 0, charges: 0 }]));
-  const out = { n: 0, wins: 0, net: 0, charges: 0, stops: 0 };
-  for (const { day, t, session } of xs) {
-    const win = t.netUsd > 0, stop = isStop(t);
-    for (const r of [out, by.get(session)!]) { r.n++; r.net += t.netUsd; if (win) r.wins++; if (stop) r.stops++; }
-    out.charges += t.chargesUsd;
-    const d = dayRows.get(day);
-    if (d) { d.n++; d.net += t.netUsd; d.charges += t.chargesUsd; if (win) d.wins++; }
-  }
-  let run = 0, peak = 0, maxDrawdown = 0, worstDay: SessionStudyLine['worstDay'] = null;
-  const halves: [number, number] = [0, 0];
-  days.forEach((d, i) => {
-    const r = dayRows.get(d)!;
-    run += r.net; peak = Math.max(peak, run); maxDrawdown = Math.max(maxDrawdown, peak - run);
-    halves[i < mid ? 0 : 1] += r.net;
-    if (r.n > 0 && (worstDay === null || r.net < worstDay.net)) worstDay = { day: d, net: r.net };
-  });
-  return { rule, ...out, worstDay, maxDrawdown, halves, bySession: [...by.values()], byDay: [...dayRows.values()] };
-}
 
-/**
- * The same signals twice, as set and by session, with no limit of any kind -- as the volatility study, so an earlier
- * exit on one side never frees a place for a trade the other did not take. With `collect`, the trades that pick names,
- * for its list, worked the same way so the list adds up to the study.
- */
-async function sessionStudyOf(o: { from: string; to: string; now: number; books: readonly StudyBook[]; sessions: readonly SessionRule[]; win: SessionWin; collect?: SessionTradesPick }): Promise<{ study: Omit<SessionStudy, 'members'>; picked: InSession[] }> {
-  await Promise.all([flowSchema(), optionSnapshotsSchema(), optionMarksSchema(), entrySchema(), methodsSchema()]);
-  const win = o.win, rules = o.sessions;
-  const barOf = (session: number): number | null => (session >= 0 ? rules[session]!.win ?? win.base : win.base);
-  const winOn = win.base !== null || rules.some((x) => x.win !== null);
-  const back = 8 + (winOn ? win.days : 0);
-  const before = new Date(Date.parse(`${o.from}T00:00:00Z`) - back * 86_400_000).toISOString().slice(0, 10);
-  const known = await marketDays(before, o.to, o.now);
-  const days = known.filter((d) => d.day >= o.from).map((d) => d.day);
-  const warmFrom = winOn ? new Date(Date.parse(`${o.from}T00:00:00Z`) - win.days * 86_400_000).toISOString().slice(0, 10) : o.from;
-  const warm = known.filter((d) => d.day >= warmFrom && d.day < o.from && !d.live).map((d) => d.day);
-  const live = new Set(known.filter((d) => d.day >= o.from && d.live).map((d) => d.day));
-  const baselineOf = (day: string): number | null => {
-    const prior = known.filter((d) => d.day < day && d.stats && !d.live).slice(-5).map((d) => d.stats!.atr);
-    return prior.length ? prior.reduce((a, x) => a + x, 0) / prior.length : null;
-  };
-  // Only the days asked are read where a list of one day is asked for -- and the days before it, for its record.
-  const want = (day: string) => !o.collect?.day || day === o.collect.day || (winOn && day < o.collect.day);
-  const runDays = days.filter(want), warmDays = warm.filter(want);
-  await preloadIv([...warmDays, ...runDays], o.now);
-  const fetched = await marksFetchedBy([...warmDays, ...runDays].map(expiryCodeOf));
-  const books = o.books.map(studyBookOf);
-  const tallies = o.books.map(() => new Map<string, WinTally>());
-  const fixedTrades: InSession[] = [], sessTrades: InSession[] = [], picked: InSession[] = [];
-  let signals = 0, sameTrades = true;
-  const fixedOf = books.map(() => ({ pct: 0, stepped: false }));
-  const keyOf = (t: BtTrade) => `${t.signal.method}|${t.signal.mode}|${t.signal.tf}|${t.signal.dir}|${t.signal.filledAt}|${t.signal.fillPrice}`;
-  const passes = (record: WinTally | null, t: BtTrade, bar: number | null) => bar === null || !record || passesBar(record, t.signal.method, bar, win.minTrades);
-  for (const day of [...warmDays, ...runDays]) {
-    const inRange = day >= o.from;
-    const { from, to } = sessionOf(day);
-    const raw = await rawDay(day, o.now, fetched.get(expiryCodeOf(day))?.contracts ?? 0);
-    const readers: Record<VolBy, (at: number) => VolLevel | null> = { atr: volReader(raw.minutes, baselineOf(day)), iv: await ivReaderOf(day, o.now) };
-    const bars = raw.minutes.filter((b) => b.at >= from);
-    books.forEach((b, i) => {
-      const sigs = raw.signals.filter(b.takes);
-      if (inRange) signals += sigs.length;
-      const base = b.planFor({ from, to }, null);
-      // Read by the strategy's own source where it sets anything by volatility, as the desk's own trades are.
-      const read = readers[ownVolBy(o.books[i]!.strategy, 'atr')!];
-      const play = (plan: DayPlan) => simulateDay({ from, to, signals: sigs, plan, volAt: read, bars, board: raw.board }).trades;
-      const flat = play(base);
-      const record = winOn ? recordBefore(tallies[i]!, day, win.days) : null;
-      if (winOn) tallies[i]!.set(day, tallyOf(flat));
-      if (!inRange || (o.collect?.day && day !== o.collect.day)) return;
-      fixedOf[i] = { pct: base.stopPct, stepped: !!base.stopPctAt };
-      const label = (t: BtTrade): InSession => ({ day, t, session: sessionIndexAt(rules, t.signal.filledAt), book: i });
-      const asSet = flat.filter((t) => passes(record, t, win.base)).map(label);
-      const moved = play(b.planFor({ from, to }, null, rules)).map(label).filter((x) => passes(record, x.t, barOf(x.session)));
-      fixedTrades.push(...asSet); sessTrades.push(...moved);
-      if (moved.length !== asSet.length || moved.some((x, j) => keyOf(x.t) !== keyOf(asSet[j]!.t))) sameTrades = false;
-      const c = o.collect;
-      if (c) picked.push(...(c.side === 'fixed' ? asSet : moved).filter((x) => c.session === null || x.session === c.session));
-    });
-  }
-  const mid = Math.ceil(days.length / 2);
-  return {
-    study: {
-      from: o.from, to: o.to, days: days.length, secondHalfFrom: days[mid] ?? null, sessions: rules.map((x) => ({ ...x })), win: { ...win },
-      fixed: { pct: fixedOf[0]?.pct ?? 0, stepped: fixedOf.some((f) => f.stepped), each: [...new Set(fixedOf.map((f) => f.pct))] },
-      signals, sameTrades,
-      lines: [sessionLine('fixed', fixedTrades, rules.length, days, mid, live), sessionLine('by-session', sessTrades, rules.length, days, mid, live)],
-    },
-    picked,
-  };
-}
 
-const membersOf = (o: PortfolioSessionStudyAsk) => o.members.map((m) => ({ id: m.id, name: m.name, problem: m.ask && !m.problem ? null : (m.problem ?? 'It cannot be worked out.') }));
-const booksOf = (o: PortfolioSessionStudyAsk) => o.members.flatMap((m) => (m.ask && !m.problem ? [m.ask] : []));
-async function sessionRowsOf(books: readonly StudyBook[], names: readonly (string | undefined)[], o: { from: string; to: string; now: number; sessions: SessionRule[]; win: SessionWin }, pick: SessionTradesPick): Promise<BtDayTrades> {
-  const { picked } = await sessionStudyOf({ ...o, books, collect: pick });
-  const nameOf = await methodNames();
-  return listed(pick.day ?? `${o.from}..${o.to}`, picked.map((x) => ({ ...rowOf(x.t, (id) => nameOf.get(id) ?? id, names[x.book]), session: x.session })));
-}
-export function sessionStudyHere(o: SessionStudyAsk): Promise<SessionStudy> {
-  const run = working.then(async () => (await sessionStudyOf({ ...o, books: [o] })).study);
-  working = run.catch(() => { });
-  return run;
-}
-export function portfolioSessionStudyHere(o: PortfolioSessionStudyAsk): Promise<SessionStudy> {
-  const run = working.then(async () => ({ ...(await sessionStudyOf({ ...o, books: booksOf(o) })).study, members: membersOf(o) }));
-  working = run.catch(() => { });
-  return run;
-}
-export function sessionStudyTradesHere(o: SessionStudyAsk, pick: SessionTradesPick): Promise<BtDayTrades> {
-  const run = working.then(() => sessionRowsOf([o], [undefined], o, pick));
-  working = run.catch(() => { });
-  return run;
-}
-export function portfolioSessionStudyTradesHere(o: PortfolioSessionStudyAsk, pick: SessionTradesPick): Promise<BtDayTrades> {
-  const ok = o.members.filter((m) => m.ask && !m.problem);
-  const run = working.then(() => sessionRowsOf(ok.map((m) => m.ask!), ok.map((m) => m.name), o, pick));
-  working = run.catch(() => { });
-  return run;
-}
 
-// ------------------------------------------------------------------------------------------------ the live check
 
-/**
- * The backtest against what the live desk really did (owner, 14 Oct 2026: "the real trades since 9:30 last night
- * and the backtest's trades do not match in number -- check the calculation").
- *
- * They are two records of the same signals and can be laid side by side signal for signal: the desk writes down
- * what it did with every signal of a strategy's methods (`strategy_signal_runs`: placed, refused, skipped, with
- * why), under the same key a setup has. So each strategy is backtested by its own rules as they stand, the
- * strategies of an account together under that account's limit as the desk holds them, and every trade the
- * backtest makes is looked up in the desk's record, and every order the desk placed in the backtest's.
- *
- * What comes back is the count on each side and, for every signal on one side only, why -- in the desk's own
- * words for a signal it refused or skipped, in the backtest's for one it would not trade. On the night it was
- * first run the answer was: all 162 orders the desk placed were trades in the backtest, and the backtest had
- * 13 more -- the 13 the desk had refused, each "exceeds the $-82 left in today's loss budget".
- *
- * The backtest replays the rules; it does not replay the account. The daily loss limit, margin, and a desk that
- * was switched off are the desk's, so those are where a difference is expected and it is named, not hidden.
- */
-export type LiveCheckAsk = {
-  from: string; to: string; now: number;
-  /** Each trading account's strategies and its limit on open trades as it stands (null: none). */
-  accounts: { id: number | null; name: string | null; caps: { deskMax: number; cePct: number; pePct: number; strikePct?: number; strikeFixed?: number; strikeFull?: 'next' | 'skip' } | null; strategies: Strategy[] }[];
-  /**
-   * Saved backtests to lay beside the desk in place of the strategies' own rules (owner, 14 Oct 2026: "check the
-   * backtest and the portfolio"): the members worked as they are in a portfolio run -- under one account's limit
-   * (`shared`) or each its own -- and every trade of theirs looked up in what the desk did with that signal under
-   * any strategy. Absent: each strategy by its own rules.
-   */
-  portfolio?: { name: string; shared: { deskMax: number; cePct: number; pePct: number; strikePct?: number; strikeFull?: 'next' | 'skip' } | null; members: { id: string; name: string; ask: Pick<Ask, 'params' | 'tfs' | 'methods' | 'strategy'> }[] } | null;
-  spot?: number | null;
-  /** Only these strategies are reported -- one chosen on the screen; its account's others are still worked beside it, for the same places. */
-  only?: string[];
-};
-/** Trades counted with their money, as a day's row reads them: how many, how many made money, and the net after charges. */
-export type LiveCheckMoney = { n: number; wins: number; net: number };
-/**
- * What became of the signals on one side (owner, 14 Oct 2026: "taken, not taken, skipped, refused, rejected,
- * expired -- columns in the live check"). The desk's: taken (its order filled), still waiting to fill, and not
- * taken -- skipped by its rules, refused at its own gate, rejected by Delta, expired unfilled, cancelled before a
- * fill. The backtest's and the live rules': taken, and not taken (skipped by the rules); the rest are the desk's
- * alone and stay 0 there.
- */
-export type LiveCheckFate = { taken: number; waiting: number; notTaken: number; skipped: number; refused: number; rejected: number; expired: number; cancelled: number };
-export const noFate = (): LiveCheckFate => ({ taken: 0, waiting: 0, notTaken: 0, skipped: 0, refused: 0, rejected: 0, expired: 0, cancelled: 0 });
-/** Signals on one side only, by why, with the first few to look at. */
-export type LiveCheckWhy = { why: string; n: number; first: { at: number; method: string; tf: string; dir: 1 | -1 }[] };
-export type LiveCheckRow = {
-  id: string; name: string; account: string | null;
-  /** What the desk did with the signals of its methods: orders placed, refused at the gate, skipped by its rules. */
-  live: { placed: number; refused: number; skipped: number };
-  /** The other side's fate of the signals of its methods -- the desk's own record, or the live rules' -- and the backtest's. */
-  fate: { live: LiveCheckFate; backtest: LiveCheckFate };
-  /** Why the desk refused, and why it skipped: every one of them, by reason, the most common first (owner, 14 Oct 2026: "show the skipped and rejected counts"). */
-  liveWhy: { refused: { why: string; n: number }[]; skipped: { why: string; n: number }[] };
-  /** Trades the backtest makes of the same signals, by the strategy's rules as they stand. */
-  backtest: number;
-  /** The signals of its methods the backtest did not trade, by why: beside the desk's skipped, the same rules should give the same counts. */
-  backtestSkipped: { why: string; n: number }[];
-  /** Signals that are an order on the desk and a trade in the backtest. */
-  same: number;
-  backtestOnly: LiveCheckWhy[]; liveOnly: LiveCheckWhy[];
-  /**
-   * Where the desk's orders in the range were sold with other lots or another option stop than the strategy has now
-   * (14 Oct 2026 audit: on 13 Oct a strategy sold 12-16 lots with a 300% stop; the backtest replays every day by the
-   * rules as they stand -- 2 lots, 160% -- so its money is not the desk's). Null when they all match, or by settings.
-   */
-  rulesThen?: { lots: number[]; stopPct: number[]; orders: number; now: { lots: number; stopPct: number } } | null;
-};
-export type LiveCheck = {
-  from: string; to: string;
-  /** The first and the last moment the desk has a record in the range; null with none. */
-  liveFrom: number | null; liveTo: number | null;
-  /** Signals filled up to here are compared: the desk is given two minutes to have written a signal down. */
-  until: number;
-  strategies: LiveCheckRow[];
-  total: { placed: number; refused: number; skipped: number; backtest: number; backtestSkipped: number; same: number; backtestOnly: number; liveOnly: number };
-  /** What is on the backtest's side: each strategy's own rules, or a portfolio of saved backtests by name. */
-  against: { kind: 'strategies' } | { kind: 'portfolio'; name: string };
-  /** With a portfolio: the desk's orders no saved backtest of it trades, by why (a strategy's own are on its row). */
-  liveOnly: LiveCheckWhy[];
-  /**
-   * What is not compared, and why (owner, 14 Oct 2026: "the live check must be by the backtest's settings"). The
-   * comparison is of the signals both sides saw: the backtest's trades of signals the desk has a record of, and
-   * the desk's orders on signals inside the backtest's settings. Set apart, counted and named: the backtest's
-   * trades of signals the desk never saw (no strategy took that method or time frame then, or it was off), and
-   * the desk's orders on signals outside the backtest's methods, time frames or hours.
-   */
-  notCompared: { backtest: number; desk: number };
-  notComparedWhy: { backtest: LiveCheckWhy[]; desk: LiveCheckWhy[] };
-  /**
-   * The money on each side over the range: the backtest's trades, and -- against saved backtests or settings -- the
-   * same trades as the live rules make them. Null on the desk's side when it is the desk's own record: a check of
-   * decisions, not of finished orders (owner, 14 Oct 2026: "the live check must not be by finished orders").
-   */
-  money: { real: LiveCheckMoney | null; backtest: LiveCheckMoney };
-  /** Every refusal and every skip on the desk in the range, by reason, across the strategies. */
-  liveWhy: { refused: { why: string; n: number }[]; skipped: { why: string; n: number }[] };
-  /** Each expiry day, as the portfolio's own day table reads: the desk's real orders and the backtest's trades, with their money. */
-  days: { day: string; live: boolean; placed: number; backtest: number; same: number; real: LiveCheckMoney | null; bt: LiveCheckMoney; fate: { live: LiveCheckFate; backtest: LiveCheckFate } }[];
-  /** The fates over the whole range. */
-  fate: { live: LiveCheckFate; backtest: LiveCheckFate };
-};
 
-const addFate = (a: LiveCheckFate, b: LiveCheckFate): LiveCheckFate => ({
-  taken: a.taken + b.taken, waiting: a.waiting + b.waiting, notTaken: a.notTaken + b.notTaken, skipped: a.skipped + b.skipped,
-  refused: a.refused + b.refused, rejected: a.rejected + b.rejected, expired: a.expired + b.expired, cancelled: a.cancelled + b.cancelled,
-});
 
-/** How long the desk is given to write down what it did with a signal before its absence counts. */
-const LIVE_GRACE_MS = 120_000;
 
-/** Why the desk did not place an order for a signal, from its own sentence: a few plain reasons, else the sentence without its figures. */
-export function liveReason(status: string, detail: string): string {
-  return `the desk ${status === 'refused' ? 'refused' : status === 'skipped' ? 'skipped' : status}: ${liveWhy(detail)}`;
-}
 
-/** The reason alone, as the counts by reason name it. */
-export function liveWhy(detail: string): string {
-  const said = detail.includes(' -- refused: ') ? detail.split(' -- refused: ')[1]! : detail.includes(' | ') ? detail.slice(detail.indexOf(' | ') + 3) : detail;
-  const known: [RegExp, string][] = [
-    [/loss budget/i, 'the daily loss limit'],
-    [/too near|too far/i, 'its SL / TGT distance'],
-    [/over before it could be entered|in the same moment/i, 'over before it could be entered'],
-    [/at most \d+ (CE|PE)|already has \d+ (CE|PE)/i, 'the account\'s CE / PE limit'],
-    [/at most|already has|open trades/i, 'a limit on open trades'],
-    // The premium floor's own sentence says "margin" too: read for its "pays" first (12 Nov 2026, 5,660 mislabelled).
-    [/pays|premium/i, 'the premium floor'],
-    [/did not say the balance/i, 'the balance could not be read'],
-    [/Needs \$|margin/i, 'not enough margin'],
-    [/Would take total short/i, 'the short limit'],
-    [/no-entry|no entry/i, 'its no-entry window'],
-    [/nothing out of the money|no strike/i, 'no strike the rule could sell'],
-  ];
-  const hit = known.find(([re]) => re.test(said));
-  return hit ? hit[1] : said.replace(/[\d.,]+/g, 'N').slice(0, 90);
-}
 
-const BT_WHY: Record<BtSkip, string> = {
-  'outside-window': 'outside its days and hours, as its rules stand now',
-  'no-entry-window': 'inside its no-entry window, as its rules stand now',
-  distance: 'its SL / TGT distance, as its rules stand now',
-  chase: 'the chase guard (a backtest setting: the desk takes these)',
-  volatility: 'the volatility filter',
-  'at-limit': 'its own most open at once',
-  'desk-limit': 'the account\'s limit on open trades',
-  'side-limit': 'the account\'s CE / PE limit',
-  'strike-limit': 'the account\'s most on one strike (and none further out to forward to)',
-  'no-board': 'no option prices on record at that minute',
-  'no-strike': 'no strike its rule could sell on the recorded prices',
-  'no-exit-price': 'no price on record to exit at',
-};
 
-export function liveCheckHere(o: LiveCheckAsk): Promise<LiveCheck> {
-  const run = working.then(() => liveCheckNow(o));
-  working = run.catch(() => { });
-  return run;
-}
 
-async function liveCheckNow(o: LiveCheckAsk): Promise<LiveCheck> {
-  await Promise.all([flowSchema(), optionSnapshotsSchema(), optionMarksSchema(), entrySchema(), methodsSchema()]);
-  const days = (await marketDays(o.from, o.to, o.now)).filter((d) => d.day >= o.from);
-  const until = o.now - LIVE_GRACE_MS;
-  const keyOf = (s: BtSignal) => `${s.method}|${s.mode}|${s.tf}|${s.dir}|${s.triggerAt}`;
-  const every = o.accounts.flatMap((a) => a.strategies.filter(backtestable).map((st) => ({ st, account: a })));
-  const folio = o.portfolio ?? null;
-  const span = days.length ? { from: sessionOf(days[0]!.day).from, to: sessionOf(days[days.length - 1]!.day).to } : null;
-  type Live = { strategy_id: string; signal_key: string; status: string; detail: string; trade_id: string | null; at: string };
-  const live = span && every.length ? await rows<Live>(
-    'SELECT strategy_id, signal_key, status, detail, trade_id, at FROM strategy_signal_runs WHERE strategy_id = ANY($1) AND at >= $2 AND at < $3 ORDER BY at',
-    [every.map((x) => x.st.id), span.from, Math.min(span.to, o.now) + LIVE_GRACE_MS]) : [];
-  const liveBy = new Map<string, Map<string, Live>>();
-  for (const r of live) (liveBy.get(r.strategy_id) ?? liveBy.set(r.strategy_id, new Map()).get(r.strategy_id)!).set(r.signal_key, r);
-  /*
-   * What became of each order the desk placed: filled (taken), still working, rejected by Delta, expired -- its wait
-   * ran out with nothing filled -- or cancelled before a fill. Read from the journal: the entry's fill, and the
-   * events that end an entry unfilled.
-   */
-  type OrderFate = 'taken' | 'waiting' | 'rejected' | 'expired' | 'cancelled';
-  const orderFate = new Map<string, OrderFate>();
-  // The lots and the option stop each placed order was sold with: what the strategy's rules were then.
-  const orderRules = new Map<string, { lots: number; stopPct: number }>();
-  const placedIds = live.filter((r) => r.status === 'placed' && r.trade_id).map((r) => r.trade_id!);
-  if (placedIds.length) {
-    const found = await rows<{ trade_id: string; phase: string; filled: string; timed_out: boolean; rejected: boolean; lots: string | null; stop_pct: string | null }>(
-      `SELECT t.trade_id, t.phase, coalesce((t.state->>'entrySize')::numeric, 0) AS filled,
-              t.plan->>'lots' AS lots, t.plan->'exitAsk'->>'stopLossPct' AS stop_pct,
-              EXISTS (SELECT 1 FROM trade_events e WHERE e.trade_id = t.trade_id AND e.kind = 'entry_timeout') AS timed_out,
-              EXISTS (SELECT 1 FROM trade_events e WHERE e.trade_id = t.trade_id AND e.kind IN ('entry_rejected', 'precheck_failed')) AS rejected
-         FROM trades t WHERE t.trade_id = ANY($1)`, [placedIds]);
-    for (const t of found) {
-      if (t.lots !== null) orderRules.set(t.trade_id, { lots: Number(t.lots), stopPct: Number(t.stop_pct ?? 0) });
-      orderFate.set(t.trade_id, Number(t.filled) > 0 ? 'taken' : t.phase !== 'flat' && t.phase !== 'aborted' ? 'waiting' : t.rejected ? 'rejected' : t.timed_out ? 'expired' : 'cancelled');
-    }
-  }
-  // An order the journal has no row for is taken as placed: the desk's decision was to place it.
-  const fateOf = (r: { trade_id: string | null }): OrderFate => (r.trade_id ? orderFate.get(r.trade_id) ?? 'taken' : 'taken');
-  const FATE_WHY: Record<Exclude<OrderFate, 'taken' | 'waiting'>, string> = {
-    rejected: 'the desk placed it and Delta rejected the order',
-    expired: 'the desk placed it and the order expired unfilled',
-    cancelled: 'the desk placed it and the order was cancelled before it filled',
-  };
 
-  // Under any strategy: what the desk did with a signal at all -- an order where one was placed, else the refusal, else the skip.
-  const rank: Record<string, number> = { placed: 3, refused: 2, skipped: 1 };
-  const liveAny = new Map<string, Live>();
-  for (const r of live) { const h = liveAny.get(r.signal_key); if (!h || (rank[r.status] ?? 0) > (rank[h.status] ?? 0)) liveAny.set(r.signal_key, r); }
 
-  /*
-   * What is laid beside the desk, as rows: each strategy by its own rules, the strategies of an account worked
-   * together under that account's limit as the desk holds them -- or, asked for a portfolio, its saved backtests
-   * as a portfolio run works them.
-   */
-  type Unit = { id: string; name: string; account: string | null; group: number; takes: (sig: BtSignal) => boolean; planFor: (span: { from: number; to: number }) => DayPlan; mine: Map<string, Live> | null; now?: { lots: number; stopPct: number }; volBy?: VolBy };
-  const groups: { caps: DayPlan['desk'] }[] = [];
-  const units: Unit[] = [];
-  if (folio) {
-    groups.push({ caps: folio.shared ? deskCapsOf(folio.shared) : null });
-    for (const m of folio.members) { const b = bookOf(m.ask); units.push({ id: m.id, name: m.name, account: null, group: 0, takes: b.takes, planFor: folio.shared ? b.planFor : (sp) => (m.ask.strategy ? planOfStrategy(m.ask.strategy, sp, null) : planOfParams(m.ask.params, sp)), mine: null, volBy: ownVolBy(m.ask.strategy, undefined) }); }
-  } else {
-    o.accounts.forEach((a) => {
-      const mine = a.strategies.filter(backtestable);
-      if (!mine.length) return;
-      groups.push({ caps: a.caps ? deskCapsOf(a.caps) : null });
-      for (const st of mine) {
-        units.push({
-          id: st.id, name: st.name, account: a.name, group: groups.length - 1,
-          takes: ownSignal(st),
-          planFor: (sp) => planOfStrategy(st, sp, null), mine: liveBy.get(st.id) ?? new Map(),
-          now: { lots: st.config.lots, stopPct: st.config.stopLossPct ?? 0 },
-          // Its delta by volatility, read as the desk read it.
-          volBy: ownVolBy(st, undefined),
-        });
-      }
-    });
-  }
 
-  const shown = (u: Unit) => folio !== null || !o.only || o.only.includes(u.id);
-  type Side = { traded: Map<string, BtTrade>; refused: Map<string, BtSkip> };
-  const bt = units.map((): Side => ({ traded: new Map(), refused: new Map() }));
-  /*
-   * Against saved backtests or the screen's settings the other side is not the desk's record -- the desk never ran
-   * those settings -- but the live rules run with them: each member as the strategy the desk would run
-   * (`strategyOfParams`; a member worked by a strategy, that strategy), on the same signals, under the same limit.
-   */
-  const liveRulesOf = folio ? folio.members.map((m) => m.ask.strategy ?? strategyOfParams(m.ask.params, m.ask.tfs, m.ask.methods)) : [];
-  const lv = units.map((): Side => ({ traded: new Map(), refused: new Map() }));
-  const dayOfKey = new Map<string, string>();
-  const fetched = await marksFetchedBy(days.map((d) => expiryCodeOf(d.day)));
-  const zero = (): LiveCheckMoney => ({ n: 0, wins: 0, net: 0 });
-  // A strategy that sets its delta by volatility needs the level at each fill, as the desk read it; the others none.
-  const reading = units.some((u) => u.volBy);
-  const knownAtr = reading ? await marketDays(new Date(Date.parse(`${o.from}T00:00:00Z`) - 8 * 86_400_000).toISOString().slice(0, 10), o.to, o.now) : [];
-  const baselineAt = (day: string) => { const p = knownAtr.filter((x) => x.day < day && x.stats && !x.live).slice(-5).map((x) => x.stats!.atr); return p.length ? p.reduce((a, x) => a + x, 0) / p.length : null; };
-  for (const d of days) {
-    const { from, to } = sessionOf(d.day);
-    const raw = await rawDay(d.day, o.now, fetched.get(expiryCodeOf(d.day))?.contracts ?? 0);
-    const readers = reading ? await dayReaders(units.map((u) => ({ volBy: u.volBy ?? 'atr' })), d.day, raw.minutes, baselineAt(d.day), o.now) : null;
-    const volAtOf = (u: Unit) => (readers && u.volBy ? readers[u.volBy] : undefined);
-    const upTo = raw.signals.filter((s) => s.filledAt <= until);
-    for (const s of upTo) dayOfKey.set(keyOf(s), d.day);
-    const bars = raw.minutes.filter((b) => b.at >= from);
-    groups.forEach((g, gi) => {
-      const at = units.flatMap((u, i) => (u.group === gi ? [i] : []));
-      const books = at.map((i) => ({ signals: upTo.filter(units[i]!.takes), plan: units[i]!.planFor({ from, to }), volAt: volAtOf(units[i]!) }));
-      // Each its own limit: worked alone, as a portfolio run of that kind works them. Else for the same places.
-      const outs = !folio || folio.shared ? simulateTogether({ from, to, bars, board: raw.board, books, shared: g.caps })
-        : books.map((b) => simulateDay({ from, to, bars, board: raw.board, signals: b.signals, plan: b.plan, volAt: b.volAt }));
-      at.forEach((i, k) => {
-        for (const t of outs[k]!.trades) {
-          bt[i]!.traded.set(keyOf(t.signal), t);
-        }
-        for (const r of outs[k]!.refused) bt[i]!.refused.set(keyOf(r.signal), r.why);
-      });
-      if (folio) {
-        const liveBooks = at.map((i, k) => ({ signals: books[k]!.signals, plan: planOfStrategy(liveRulesOf[i]!, { from, to }, null), volAt: volAtOf(units[i]!) }));
-        const louts = folio.shared ? simulateTogether({ from, to, bars, board: raw.board, books: liveBooks, shared: g.caps })
-          : liveBooks.map((b) => simulateDay({ from, to, bars, board: raw.board, signals: b.signals, plan: b.plan, volAt: b.volAt }));
-        at.forEach((i, k) => {
-          for (const t of louts[k]!.trades) lv[i]!.traded.set(keyOf(t.signal), t);
-          for (const r of louts[k]!.refused) lv[i]!.refused.set(keyOf(r.signal), r.why);
-        });
-      }
-    });
-  }
 
-  const counted = (xs: string[]): { why: string; n: number }[] => {
-    const m = new Map<string, number>();
-    for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1);
-    return [...m.entries()].map(([why, n]) => ({ why, n })).sort((a, b) => b.n - a.n || a.why.localeCompare(b.why));
-  };
-  const merged = (xs: { why: string; n: number }[]) => counted(xs.flatMap((x) => Array.from({ length: x.n }, () => x.why)));
-  type One = { why: string; sig: { at: number; method: string; tf: string; dir: 1 | -1 } };
-  const groupsOf = (xs: One[]): LiveCheckWhy[] => {
-    const m = new Map<string, LiveCheckWhy>();
-    for (const x of xs) {
-      const g = m.get(x.why) ?? m.set(x.why, { why: x.why, n: 0, first: [] }).get(x.why)!;
-      g.n++;
-      if (g.first.length < 3) g.first.push(x.sig);
-    }
-    return [...m.values()].sort((a, b) => b.n - a.n || a.why.localeCompare(b.why));
-  };
-  const partsOf = (key: string, at: number) => { const p = key.split('|'); return { at, method: p[0] ?? '', tf: p[1] === 'mtf' ? CHAIN_KEY : p[2] ?? '', dir: (Number(p[3]) === 1 ? 1 : -1) as 1 | -1 }; };
-  const sigOf = (t: BtTrade) => ({ at: t.signal.filledAt, method: t.signal.method, tf: t.signal.mode === 'mtf' ? CHAIN_KEY : t.signal.tf, dir: t.signal.dir });
-  // Hours are a setting: a signal the backtest left out for its hours is outside it, as one of another method is.
-  const OUTSIDE: ReadonlySet<BtSkip> = new Set<BtSkip>(['outside-window', 'no-entry-window']);
-  const inScope = (side: Side, key: string) => side.traded.has(key) || (side.refused.has(key) && !OUTSIDE.has(side.refused.get(key)!));
-
-  // Compared, by day: the other side's takes (the desk's orders, or the live rules' trades) and the backtest's, and the same signals.
-  const byDay = new Map<string, { placed: number; backtest: number; same: number }>(days.map((d) => [d.day, { placed: 0, backtest: 0, same: 0 }]));
-  const btMoney = new Map<string, LiveCheckMoney>(days.map((d) => [d.day, zero()]));
-  const lvMoney = new Map<string, LiveCheckMoney>(days.map((d) => [d.day, zero()]));
-  let notBt = 0, notDesk = 0;
-  const notBtWhy: One[] = [], notDeskWhy: One[] = [];
-  const addMoney = (m: Map<string, LiveCheckMoney>, day: string, t: BtTrade) => { const x = m.get(day)!; x.n++; x.net += t.netUsd; if (t.netUsd > 0) x.wins++; };
-  const countBt = (t: BtTrade, key: string) => {
-    const day = dayOfKey.get(key);
-    if (!day) return;
-    byDay.get(day)!.backtest++;
-    addMoney(btMoney, day, t);
-  };
-  const countOther = (key: string, same: boolean, t?: BtTrade) => {
-    const day = dayOfKey.get(key);
-    if (!day) return;
-    byDay.get(day)!.placed++;
-    if (same) byDay.get(day)!.same++;
-    if (t) addMoney(lvMoney, day, t);
-  };
-  const NO_RECORD = 'the desk has no record of the signal: the strategy was off, not yet made, or its rules were different then';
-
-  const fateByDay = new Map<string, { live: LiveCheckFate; backtest: LiveCheckFate }>(days.map((d) => [d.day, { live: noFate(), backtest: noFate() }]));
-  /** A backtest's -- or the live rules' -- taken and not taken, into a row's count and each day's. Hours are a setting: a signal outside them is no one's. */
-  const btFate = (x: Side, into: LiveCheckFate, sideName: 'live' | 'backtest' = 'backtest') => {
-    for (const key of x.traded.keys()) { const day = dayOfKey.get(key); if (!day) continue; into.taken++; fateByDay.get(day)![sideName].taken++; }
-    for (const [key, why] of x.refused) {
-      if (OUTSIDE.has(why)) continue;
-      const day = dayOfKey.get(key); if (!day) continue;
-      into.skipped++; into.notTaken++;
-      const d = fateByDay.get(day)![sideName]; d.skipped++; d.notTaken++;
-    }
-  };
-
-  const rowsOut: LiveCheckRow[] = units.flatMap((u, i): LiveCheckRow[] => {
-    if (!shown(u)) return [];
-    const side = bt[i]!;
-    let same = 0, traded = 0;
-    const backtestOnly: One[] = [], liveOnly: One[] = [];
-    if (folio) {
-      // The live rules with these settings, signal for signal: what each takes, and why one would not.
-      const other = lv[i]!;
-      for (const [key, t] of side.traded) {
-        traded++;
-        countBt(t, key);
-        if (other.traded.has(key)) { same++; continue; }
-        const why = other.refused.get(key);
-        backtestOnly.push({ sig: sigOf(t), why: why ? `the live rules would not: ${BT_WHY[why]}` : 'the live rules did not see it' });
-      }
-      for (const [key, t] of other.traded) {
-        countOther(key, side.traded.has(key), t);
-        if (side.traded.has(key)) continue;
-        const why = side.refused.get(key);
-        liveOnly.push({ sig: sigOf(t), why: why ? `the backtest would not: ${BT_WHY[why]}` : 'the backtest did not see it' });
-      }
-      const skipped = [...other.refused.values()].filter((w) => !OUTSIDE.has(w));
-      const rowFate = { live: noFate(), backtest: noFate() };
-      btFate(other, rowFate.live, 'live');
-      btFate(side, rowFate.backtest);
-      return [{
-        id: u.id, name: u.name, account: u.account, fate: rowFate,
-        live: { placed: other.traded.size, refused: 0, skipped: skipped.length },
-        liveWhy: { refused: [], skipped: counted(skipped.map((w) => BT_WHY[w])) },
-        backtest: traded, backtestSkipped: counted([...side.refused.values()].filter((w) => !OUTSIDE.has(w)).map((w) => BT_WHY[w])),
-        same, backtestOnly: groupsOf(backtestOnly), liveOnly: groupsOf(liveOnly),
-      }];
-    }
-    // A strategy: against the desk's own record of what it decided -- placed, refused, skipped -- never its fills.
-    const records = u.mine!;
-    for (const [key, t] of side.traded) {
-      const r = records.get(key);
-      if (!r) { notBt++; notBtWhy.push({ why: NO_RECORD, sig: sigOf(t) }); continue; }
-      traded++;
-      countBt(t, key);
-      if (r.status === 'placed') {
-        const f = fateOf(r);
-        if (f === 'taken' || f === 'waiting') { same++; countOther(key, true); continue; }
-        // Placed, and never filled: the desk did not take it in the end -- said as such, not as the same trade.
-        backtestOnly.push({ sig: sigOf(t), why: FATE_WHY[f] });
-        continue;
-      }
-      backtestOnly.push({ sig: sigOf(t), why: liveReason(r.status, r.detail) });
-    }
-    for (const r of records.values()) {
-      if (r.status !== 'placed' || side.traded.has(r.signal_key)) continue;
-      // An order that never filled, on a signal the backtest did not trade either: neither side took it.
-      if (fateOf(r) !== 'taken' && fateOf(r) !== 'waiting') continue;
-      if (!inScope(side, r.signal_key)) {
-        notDesk++;
-        notDeskWhy.push({ sig: partsOf(r.signal_key, Number(r.at)), why: dayOfKey.has(r.signal_key) ? 'outside the strategy\'s rules as they stand now' : 'no filled setup is on record for that signal in these days' });
-        continue;
-      }
-      countOther(r.signal_key, false);
-      liveOnly.push({ sig: partsOf(r.signal_key, Number(r.at)), why: `the backtest would not: ${BT_WHY[side.refused.get(r.signal_key)!]}` });
-    }
-    const refused = [...records.values()].filter((r) => r.status === 'refused'), skipped = [...records.values()].filter((r) => r.status === 'skipped');
-    // The desk's fate of every signal of this strategy in the range, and the backtest's, by day and over the range.
-    const rowFate = { live: noFate(), backtest: noFate() };
-    for (const r of records.values()) {
-      const day = dayOfKey.get(r.signal_key);
-      if (!day) continue;
-      const f: keyof LiveCheckFate = r.status === 'placed' ? fateOf(r) : r.status === 'refused' ? 'refused' : 'skipped';
-      for (const x of [rowFate.live, fateByDay.get(day)!.live]) { x[f]++; if (f !== 'taken' && f !== 'waiting') x.notTaken++; }
-    }
-    btFate(side, rowFate.backtest);
-    // The rules the desk's orders were sold by, beside the strategy's now: only where they differ.
-    const then = [...records.values()].flatMap((r) => (r.status === 'placed' && r.trade_id && orderRules.has(r.trade_id) ? [orderRules.get(r.trade_id)!] : []));
-    const uniq = (xs: number[]) => [...new Set(xs.map((x) => Math.round(x * 1_000) / 1_000))].sort((a, b) => a - b);
-    const lotsThen = uniq(then.map((x) => x.lots)), stopThen = uniq(then.map((x) => x.stopPct));
-    const now = u.now ?? null;
-    const differs = now !== null && then.length > 0
-      && (lotsThen.some((x) => x !== now.lots) || stopThen.some((x) => Math.abs(x - now.stopPct) > 1e-9));
-    return [{
-      id: u.id, name: u.name, account: u.account, fate: rowFate,
-      rulesThen: differs ? { lots: lotsThen, stopPct: stopThen, orders: then.length, now: now! } : null,
-      live: { placed: same + liveOnly.length, refused: refused.length, skipped: skipped.length },
-      liveWhy: { refused: counted(refused.map((r) => liveWhy(r.detail))), skipped: counted(skipped.map((r) => liveWhy(r.detail))) },
-      backtest: traded, backtestSkipped: counted([...side.refused.values()].filter((w) => !OUTSIDE.has(w)).map((w) => BT_WHY[w])),
-      same, backtestOnly: groupsOf(backtestOnly), liveOnly: groupsOf(liveOnly),
-    }];
-  });
-  const strategies = folio ? rowsOut : [...rowsOut].sort((a, b) => (a.account ?? '').localeCompare(b.account ?? '') || a.name.localeCompare(b.name, 'en', { numeric: true }));
-  const sum = (f: (r: LiveCheckRow) => number) => strategies.reduce((n, r) => n + f(r), 0);
-  const reported = folio || !o.only ? every : every.filter((x) => o.only!.includes(x.st.id));
-  const seen = folio ? [] : live.filter((r) => reported.some((x) => x.st.id === r.strategy_id));
-  const add = (xs: LiveCheckMoney[]): LiveCheckMoney => xs.reduce((a, m) => ({ n: a.n + m.n, wins: a.wins + m.wins, net: a.net + m.net }), zero());
-  return {
-    from: o.from, to: o.to, until,
-    liveFrom: seen.length ? Number(seen[0]!.at) : null, liveTo: seen.length ? Number(seen[seen.length - 1]!.at) : null,
-    against: folio ? { kind: 'portfolio', name: folio.name } : { kind: 'strategies' },
-    strategies,
-    total: {
-      placed: sum((r) => r.live.placed), refused: sum((r) => r.live.refused), skipped: sum((r) => r.live.skipped),
-      backtest: sum((r) => r.backtest), backtestSkipped: sum((r) => r.backtestSkipped.reduce((n, g) => n + g.n, 0)),
-      same: sum((r) => r.same),
-      backtestOnly: sum((r) => r.backtestOnly.reduce((n, g) => n + g.n, 0)),
-      liveOnly: sum((r) => r.liveOnly.reduce((n, g) => n + g.n, 0)),
-    },
-    liveOnly: [],
-    notCompared: { backtest: notBt, desk: notDesk },
-    notComparedWhy: { backtest: groupsOf(notBtWhy), desk: groupsOf(notDeskWhy) },
-    liveWhy: { refused: merged(strategies.flatMap((r) => r.liveWhy.refused)), skipped: merged(strategies.flatMap((r) => r.liveWhy.skipped)) },
-    money: { real: folio ? add([...lvMoney.values()]) : null, backtest: add([...btMoney.values()]) },
-    days: days.map((d) => ({ day: d.day, live: d.live, ...byDay.get(d.day)!, real: folio ? lvMoney.get(d.day)! : null, bt: btMoney.get(d.day)!, fate: fateByDay.get(d.day)! })),
-    fate: {
-      live: strategies.reduce((a, r) => addFate(a, r.fate.live), noFate()),
-      backtest: strategies.reduce((a, r) => addFate(a, r.fate.backtest), noFate()),
-    },
-  };
-}
-
-// ------------------------------------------------------------------ one day's trades
-
-/**
- * One trade of a backtest, as the screen lists it (owner, 14 Oct 2026: "tap the count -- trade by trade, the entry,
- * the exit, the SL and TGT, the points and the money"): the signal on the perp, the option sold and bought back,
- * the levels it was held to, and what it came to.
- */
-export type BtTradeRow = {
-  /** The signal's fill on the perp, epoch ms. */
-  at: number;
-  method: string; name: string; tf: string; dir: 1 | -1;
-  perpEntry: number; perpSl: number; perpTgt: number;
-  cp: 'C' | 'P'; strike: number; lots: number;
-  entryAt: number; entry: number; exitAt: number; exit: number; by: BtExit;
-  /** The option's own target and stop when it was sold; null where the rules set none. */
-  optTgt: number | null; optStop: number | null;
-  /** Where a trailing stop had brought the stop by the exit; null where it never moved. */
-  optStopEnd: number | null;
-  /** Sold here because the strike first picked was full: that strike. Null where it was not forwarded. */
-  fwdFrom: number | null;
-  /** Where the widening had taken the perp's SL and target by the exit; null where they never moved. */
-  perpStopEnd: number | null; perpTgtEnd: number | null;
-  perpPts: number; netUsd: number; chargesUsd: number;
-  /** In a portfolio: whose trade it is. */
-  member?: string;
-  /** In the volatility study's trade list: the level at its fill, which set its SL, delta or lots. */
-  level?: VolStudyLevel;
-  /** In the session study's trade list: the session it filled in, which set its SL, delta or win % (-1: none). */
-  session?: number;
-};
-export type BtDayTrades = { day: string; total: number; trades: BtTradeRow[] };
-/**
- * Which trades to list: one expiry day, or every day of the range; and within them a session of the day -- fifteen-
- * minute slots `slotFrom` to `slotTo`, both in (`slotOf`) -- and one method. Absent is all.
- */
-export type TradePick = { day?: string | null; slotFrom?: number | null; slotTo?: number | null; method?: string | null };
-const picked = (pick: TradePick) => (t: BtTradeRow) => {
-  const slot = slotOf(t.at);
-  return (pick.slotFrom == null || slot >= pick.slotFrom) && (pick.slotTo == null || slot <= pick.slotTo) && (!pick.method || t.method === pick.method);
-};
-/** A day's list is cut here: a day of every signal can run to thousands, and a screen does not need them all at once. */
-const DAY_TRADES_MAX = 3_000;
-
-/** What one day needs to be played again: its readings, how volatile the days before were, and the methods' names. */
-async function dayContext(day: string, now: number) {
-  await Promise.all([flowSchema(), optionSnapshotsSchema(), optionMarksSchema(), entrySchema(), methodsSchema()]);
-  const before = new Date(Date.parse(`${day}T00:00:00Z`) - 8 * 86_400_000).toISOString().slice(0, 10);
-  const known = await marketDays(before, day, now);
-  const prior = known.filter((d) => d.day < day && d.stats && !d.live).slice(-5).map((d) => d.stats!.atr);
-  const baseline = prior.length ? prior.reduce((a, x) => a + x, 0) / prior.length : null;
-  const fetched = await marksFetchedBy([expiryCodeOf(day)]);
-  const raw = await rawDay(day, now, fetched.get(expiryCodeOf(day))?.contracts ?? 0);
-  const names = new Map((await rows<{ id: string; n: number | null; name: string }>('SELECT id, n, name FROM entry_methods')).map((m) => [m.id, m.n === null ? m.name : `#${m.n} ${m.name}`]));
-  return { raw, baseline, known, nameOf: (id: string) => names.get(id) ?? id, ...sessionOf(day) };
-}
-
-const rowOf = (t: BtTrade, nameOf: (id: string) => string, member?: string): BtTradeRow => ({
-  at: t.signal.filledAt, method: t.signal.method, name: nameOf(t.signal.method), tf: t.signal.mode === 'mtf' ? CHAIN_KEY : t.signal.tf, dir: t.signal.dir,
-  perpEntry: t.signal.fillPrice, perpSl: t.signal.stop, perpTgt: t.perpTgt ?? t.signal.target,
-  cp: t.cp, strike: t.strike, lots: t.lots, entryAt: t.entryAt, entry: t.entry, exitAt: t.exitAt, exit: t.exit, by: t.by,
-  optTgt: t.optTgt ?? null, optStop: t.optStop ?? null, optStopEnd: t.optStopEnd ?? null, fwdFrom: t.fwdFrom ?? null, perpStopEnd: t.perpStopEnd ?? null, perpTgtEnd: t.perpTgtEnd ?? null, perpPts: t.perpPts, netUsd: t.netUsd, chargesUsd: t.chargesUsd,
-  ...(member ? { member } : {}),
-});
-const listed = (day: string, xs: BtTradeRow[]): BtDayTrades => {
-  const sorted = xs.sort((a, b) => a.at - b.at || a.method.localeCompare(b.method));
-  return { day, total: sorted.length, trades: sorted.slice(0, DAY_TRADES_MAX) };
-};
-
-/** One expiry day of a backtest, played again with the same settings, trade by trade: what its day row adds up. */
-async function signalBacktestDayRows(o: Ask, day: string, member?: string): Promise<BtTradeRow[]> {
-  const c = await dayContext(day, o.now);
-  const st = o.strategy ?? null;
-  const ownOnly = ownSignal(st);
-  const caps = deskCapsOf(o.params);
-  const chosen = (sig: BtSignal) => (!o.tfs || o.tfs.includes(sig.mode === 'mtf' ? CHAIN_KEY : sig.tf)) && (!o.methods || o.methods.includes(sig.method));
-  // As the whole run takes them (`signalBacktestNow`): with a limit, the filters choose who competes for the places.
-  const takes = (sig: BtSignal) => ownOnly(sig) && (caps === null || chosen(sig));
-  const span = { from: c.from, to: c.to };
-  const plan = st ? withChase(o.draft ? { ...planOfStrategy(st, span, caps), maxOpen: null } : planOfStrategy(st, span, caps), o.params) : planOfParams(o.params, span);
-  const volOnly: VolLevel | null = o.params.vol && o.params.vol !== 'off' ? o.params.vol : null;
-  const r = simulateDay({
-    from: c.from, to: c.to, signals: c.raw.signals.filter(takes), plan,
-    volAt: await volAtFor(ownVolBy(o.strategy, o.params.volBy), day, c.raw.minutes, c.baseline, o.now), volOnly, bars: c.raw.minutes.filter((b) => b.at >= c.from), board: c.raw.board,
-  });
-  return r.trades.filter((t) => chosen(t.signal)).map((t) => rowOf(t, c.nameOf, member));
-}
-
-/** One expiry day of a portfolio, as its run works it: one account's clock and limit, or each member alone. */
-async function portfolioDayRows(o: PortfolioAsk, day: string): Promise<BtTradeRow[]> {
-  const caps = o.shared ? deskCapsOf(o.shared) : null;
-  const members = o.members.filter((m) => m.ask && !m.problem);
-  if (!caps) {
-    const all: BtTradeRow[] = [];
-    for (const m of members) all.push(...await signalBacktestDayRows({ ...m.ask!, from: day, to: day, now: o.now, spot: o.spot ?? null }, day, m.name));
-    return all;
-  }
-  const c = await dayContext(day, o.now);
-  const books = members.map((m) => ({ m, b: bookOf(m.ask!) }));
-  const readers = await dayReaders(books.map(({ b }) => b), day, c.raw.minutes, c.baseline, o.now);
-  const outs = simulateTogether({
-    from: c.from, to: c.to, bars: c.raw.minutes.filter((x) => x.at >= c.from), board: c.raw.board, shared: caps,
-    books: books.map(({ b }) => ({ signals: c.raw.signals.filter(b.takes), plan: b.planFor({ from: c.from, to: c.to }), volAt: readers[b.volBy], volOnly: b.volOnly })),
-  });
-  return books.flatMap(({ m }, k) => outs[k]!.trades.map((t) => rowOf(t, c.nameOf, m.name)));
-}
-
-/** The expiry days a pick covers: its one day, or every day of the range that has a record. */
-async function pickDays(from: string, to: string, now: number, pick: TradePick): Promise<string[]> {
-  if (pick.day) return [pick.day];
-  return (await marketDays(from, to, now)).filter((d) => d.day >= from && d.day <= to).map((d) => d.day);
-}
-/** A backtest's trades by session, method or day (`TradePick`), each day played again as its row was. */
-async function signalBacktestTradesNow(o: Ask, pick: TradePick): Promise<BtDayTrades> {
-  const all: BtTradeRow[] = [];
-  for (const day of await pickDays(o.from, o.to, o.now, pick)) all.push(...(await signalBacktestDayRows(o, day)).filter(picked(pick)));
-  return listed(pick.day ?? `${o.from}..${o.to}`, all);
-}
-async function portfolioTradesNow(o: PortfolioAsk, pick: TradePick): Promise<BtDayTrades> {
-  const all: BtTradeRow[] = [];
-  for (const day of await pickDays(o.from, o.to, o.now, pick)) all.push(...(await portfolioDayRows(o, day)).filter(picked(pick)));
-  return listed(pick.day ?? `${o.from}..${o.to}`, all);
-}
-export function signalBacktestTradesHere(o: Ask, pick: TradePick): Promise<BtDayTrades> {
-  const run = working.then(() => signalBacktestTradesNow(o, pick));
-  working = run.catch(() => { });
-  return run;
-}
-/**
- * One cell of a win % sweep, trade by trade (owner, 20 Oct 2026: "each cell, a tap, a popup, trade by trade"): the row's
- * methods for that cell worked out again as the sweep worked them -- as saved, every method, or those that passed the
- * bar on the pick days -- and the row's trades with them over the run's days. `methods`: the list traded (null, every one).
- */
-export type WinSweepCellPick = { row: string; cell: 'saved' | 'all' | { pct: number; minTrades: number } };
-export function winSweepTradesHere(o: WinSweepAsk, at: WinSweepCellPick): Promise<BtDayTrades & { methods: string[] | null }> {
-  const run = working.then(() => winSweepTradesNow(o, at));
-  working = run.catch(() => { });
-  return run;
-}
-async function winSweepTradesNow(o: WinSweepAsk, at: WinSweepCellPick): Promise<BtDayTrades & { methods: string[] | null }> {
-  const m = o.members.find((x) => x.id === at.row);
-  if (!m?.ask || m.problem || m.ask.strategy) throw new Error('That row was not swept: it cannot be worked out, or a strategy works it.');
-  const ask = m.ask;
-  let methods: readonly string[] | null = at.cell === 'all' ? null : at.cell === 'saved' ? ask.methods : null;
-  if (typeof at.cell === 'object') {
-    const rec = await signalBacktestNow({ ...ask, methods: null, from: o.pick.from, to: o.pick.to, now: o.now, spot: o.spot ?? null });
-    methods = pickMethods(rec.choices.methods.map((x) => ({ method: x.key, trades: x.n, wins: x.wins, net: x.net })), { winPct: at.cell.pct, minTrades: at.cell.minTrades });
-    if (!methods.length) return { ...listed(`${o.from}..${o.to}`, []), methods: [] };
-  }
-  const r = await signalBacktestTradesNow({ ...ask, methods, from: o.from, to: o.to, now: o.now, spot: o.spot ?? null }, {});
-  return { ...r, methods: methods ? [...methods] : null };
-}
-export function portfolioTradesHere(o: PortfolioAsk, pick: TradePick): Promise<BtDayTrades> {
-  const run = working.then(() => portfolioTradesNow(o, pick));
-  working = run.catch(() => { });
-  return run;
-}
-
-/**
- * The volatility study's trades of one expiry day, one by one (owner, 17 Oct 2026: "tap the count -- trade by trade"):
- * one side -- as set, or by volatility -- and one way of reading the level, each trade with its level. Played again as
- * the study plays it (`studyBookOf`), so the list adds up to the day's row.
- */
-export type VolTradesPick = { day: string; side: 'fixed' | 'by-vol'; by: VolBy };
-/** One book's trades of a day as set -- every one of its signals, read by its own source -- for a record (`VolWin`). */
-async function flatDayOf(b: StudyBook, day: string, now: number): Promise<BtTrade[]> {
-  const c = await dayContext(day, now);
-  const by = ownVolBy(b.strategy, 'atr')!;
-  const read = by === 'iv' ? await ivReaderOf(day, now) : volReader(c.raw.minutes, c.baseline);
-  const book = studyBookOf(b);
-  return simulateDay({ from: c.from, to: c.to, signals: c.raw.signals.filter(book.takes), plan: book.planFor({ from: c.from, to: c.to }, null), volAt: read, bars: c.raw.minutes.filter((x) => x.at >= c.from), board: c.raw.board }).trades;
-}
-async function volStudyDayRows(books: readonly { b: StudyBook; name?: string }[], rule: VolRule, pick: VolTradesPick, now: number): Promise<BtDayTrades> {
-  const c = await dayContext(pick.day, now);
-  const read = pick.by === 'iv' ? await ivReaderOf(pick.day, now) : volReader(c.raw.minutes, c.baseline);
-  const bars = c.raw.minutes.filter((x) => x.at >= c.from);
-  const win = rule.win ?? null;
-  // Methods by win %: the record of the days before this one, as the study reads it.
-  const prior = win ? (await marketDays(new Date(Date.parse(`${pick.day}T00:00:00Z`) - win.days * 86_400_000).toISOString().slice(0, 10), pick.day, now))
-    .filter((d) => d.day < pick.day && !d.live).map((d) => d.day) : [];
-  const rows: BtTradeRow[] = [];
-  for (const { b, name } of books) {
-    const book = studyBookOf(b);
-    const plan = book.planFor({ from: c.from, to: c.to }, pick.side === 'by-vol' ? rule : null);
-    // As set, the trades are its own source's, as the study plays them; by volatility, the source asked.
-    const all = pick.side === 'fixed' && win ? await flatDayOf(b, pick.day, now)
-      : simulateDay({ from: c.from, to: c.to, signals: c.raw.signals.filter(book.takes), plan, volAt: read, bars, board: c.raw.board }).trades;
-    let trades = all;
-    if (win) {
-      const byDay = new Map<string, WinTally>();
-      for (const d of prior) byDay.set(d, tallyOf(await flatDayOf(b, d, now)));
-      const record = recordBefore(byDay, pick.day, win.days);
-      trades = all.filter((t) => passesBar(record, t.signal.method, pick.side === 'fixed' ? win.base : winBarAt(win, t.vol), win.minTrades));
-    }
-    rows.push(...trades.map((t) => ({ ...rowOf(t, c.nameOf, name), level: (pick.side === 'fixed' ? read(t.signal.filledAt) : t.vol) ?? 'unknown' as const })));
-  }
-  return listed(pick.day, rows);
-}
-const ruleOf = (o: VolRule): VolRule => ({ sl: o.sl, delta: o.delta, lots: o.lots ?? null, win: o.win ?? null });
-export function volStudyTradesHere(o: VolStudyAsk, pick: VolTradesPick): Promise<BtDayTrades> {
-  const run = working.then(() => volStudyDayRows([{ b: o }], ruleOf(o), pick, o.now));
-  working = run.catch(() => { });
-  return run;
-}
-export function portfolioVolStudyTradesHere(o: PortfolioVolStudyAsk, pick: VolTradesPick): Promise<BtDayTrades> {
-  const run = working.then(() => volStudyDayRows(o.members.flatMap((m) => (m.ask && !m.problem ? [{ b: m.ask, name: m.name }] : [])), ruleOf(o), pick, o.now));
-  working = run.catch(() => { });
-  return run;
-}
 

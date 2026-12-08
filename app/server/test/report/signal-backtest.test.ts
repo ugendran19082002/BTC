@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PARAMS, MIN_PREMIUM, VOL_STUDY_WIN, chasing, passesBar, recordBefore, tallyOf, winBarAt, breakEvenProblems, breakEvenReached, minuteAtr, paramsKey, perpFeePts, perpOf, widenAfter, pickStrike, planOfParams, simulateDay, stopsOf, tslProblems, tslTrail, type BacktestParams, type BoardRow, type BtSignal } from '../../src/report/signal-backtest.js';
+import { DEFAULT_PARAMS, chasing, breakEvenReached, minuteAtr, paramsKey, perpFeePts, perpOf, widenAfter, planOfParams, simulateDay, stopsOf, tslTrail, type BacktestParams, type BoardRow, type BtSignal } from '../../src/report/signal-backtest.js';
 import { sessionOf, type MinuteBar } from '../../src/report/market-day.js';
 import { fillChargesUsd } from '../../src/trading/charges.js';
 
@@ -51,22 +51,6 @@ const planOf = (p: BacktestParams = P) => planOfParams(p, { from, to });
 const byTime = (xs: BoardRow[]) => [...xs].sort((a, b) => a.at - b.at);
 const charges = (price: number, lots = 10) => fillChargesUsd({ price, contracts: lots, contractValue: 0.001, spot: 84_000 }).totalUsd;
 const net = (entry: number, exit: number, lots = 10) => (entry - exit) * lots * 0.001 - charges(entry, lots) - charges(exit, lots);
-
-test('[critical] the strike a rule picks: the nearest to the money inside the delta, or the dearest inside the price -- out of the money, worth selling', () => {
-  const row = (cp: 'C' | 'P', strike: number, delta: number, bid: number | null): BoardRow => ({ at: 0, cp, strike, spot: 84_000, bid, ask: bid === null ? null : bid + 2, mark: bid, delta });
-  const board = [
-    row('P', 84_200, -0.6, 300), row('P', 83_800, -0.3, 120), row('P', 83_400, -0.12, 62), row('P', 83_200, -0.09, 44), row('P', 83_000, -0.05, 28), row('P', 82_600, -0.02, 8),
-    row('C', 84_600, 0.2, 90), row('C', 85_000, 0.1, 47), row('C', 85_400, 0.04, 21),
-  ];
-  assert.equal(pickStrike(board, 'P', { rule: 'delta', value: 0.1 })!.strike, 83_200, 'the nearest put with a delta of 0.10 or less');
-  assert.equal(pickStrike(board, 'C', { rule: 'delta', value: 0.1 })!.strike, 85_000, 'at the limit is inside it');
-  assert.equal(pickStrike(board, 'P', { rule: 'delta', value: 0.2 })!.strike, 83_400);
-  assert.equal(pickStrike(board, 'P', { rule: 'premium', value: 50 })!.strike, 83_200, 'the dearest put at 50 or under');
-  assert.equal(pickStrike(board, 'C', { rule: 'premium', value: 50 })!.strike, 85_000);
-  assert.equal(pickStrike(board, 'P', { rule: 'premium', value: 500 })!.strike, 83_800, 'never in the money, whatever the price allows');
-  assert.equal(pickStrike(board, 'P', { rule: 'delta', value: 0.03 }), null, `the only one inside 0.03 sells for under ${MIN_PREMIUM}`);
-  assert.equal(pickStrike([row('P', 83_000, -0.05, null)], 'P', { rule: 'delta', value: 0.1 }), null, 'no bid: nothing to sell at');
-});
 
 test('[critical] a BUY sells the put at the bid of the reading nearest its fill, and buys it back at the offer when the perp reaches the target', () => {
   // the perp reaches 84,500 in minute 302; the put decays from 40 to 10 over the day
@@ -163,16 +147,6 @@ test('[critical] TSL: the stop follows the premium down, holds when it turns, an
   // a different setting is a different backtest, not a cached one
   assert.notEqual(paramsKey({ ...P, tsl }), paramsKey(P));
   assert.notEqual(paramsKey({ ...P, tsl }), paramsKey({ ...P, tsl: { ...tsl, byUnit: 'pct' } }));
-});
-
-test('TSL: checked as the screen says it -- above 0, the SL not moving further than the price in one unit, and a stop to move', () => {
-  const t = { move: 5, moveUnit: 'pts', by: 5, byUnit: 'pts' } as const;
-  assert.deepEqual(tslProblems(t, 3), []);
-  assert.deepEqual(tslProblems({ ...t, by: 6 }, 3), ['The SL cannot move further than the price did: the SL move must be at most the price move.']);
-  assert.deepEqual(tslProblems({ ...t, by: 6, byUnit: 'pct' }, 3), [], 'in two units it cannot be compared before a price');
-  assert.deepEqual(tslProblems(t, 0), ['A trailing SL needs an option stop to move: set the option stop.']);
-  assert.match(tslProblems({ ...t, move: 0 }, 3)[0]!, /price move is more than 0/);
-  assert.match(tslProblems({ ...t, moveUnit: 'pct', move: 101 }, 3)[0]!, /at most 100%/);
 });
 
 test('[critical] the desk\'s hours, and what cannot be traded, are counted and not guessed', () => {
@@ -366,17 +340,6 @@ test('[critical] target steps typed out of clock order are read in clock order: 
   assert.ok(Math.abs(inOrder.exit - 8) < 1e-9, `at 80% of 40 kept: ${inOrder.exit}`);
   assert.equal((inOrder.exitAt - from) / 60_000, 1_360, 'the first reading offered at 8 or under');
   assert.deepEqual([typedBackwards.exit, typedBackwards.exitAt, typedBackwards.netUsd], [inOrder.exit, inOrder.exitAt, inOrder.netUsd], 'the same trade however the steps were typed');
-});
-
-test('[critical] two strikes level on the rule: the nearer the money, whichever order the board came in', () => {
-  const row = (cp: 'C' | 'P', strike: number, delta: number, bid: number): BoardRow => ({ at: 0, cp, strike, spot: 84_000, bid, ask: bid + 2, mark: bid, delta });
-  const puts = [row('P', 82_800, -0.04, 30), row('P', 83_000, -0.05, 30), row('P', 82_600, -0.03, 30)];
-  for (const board of [puts, [...puts].reverse(), [puts[1]!, puts[2]!, puts[0]!]]) {
-    assert.equal(pickStrike(board, 'P', { rule: 'premium', value: 50 })!.strike, 83_000, 'three puts bid at 30: the nearest');
-  }
-  const calls = [row('C', 85_400, 0.08, 40), row('C', 85_200, 0.08, 44)];
-  assert.equal(pickStrike(calls, 'C', { rule: 'delta', value: 0.1 })!.strike, 85_200);
-  assert.equal(pickStrike([...calls].reverse(), 'C', { rule: 'delta', value: 0.1 })!.strike, 85_200, 'the same delta: the nearer call');
 });
 
 test('[critical] every signal not traded is named with its reason, and they add up: signals = traded + not traded', () => {
@@ -576,7 +539,6 @@ test('[critical] signals while the first is open share its strike: each its own 
   assert.deepEqual(both.map((o) => o.trades.length), [1, 1]);
 });
 
-
 test('[critical] ATM IV at a reading: the call\'s and the put\'s nearest the money averaged, the one there is alone, nothing from a missing or zero IV', async () => {
   const { atmIvOf } = await import('../../src/report/signal-backtest.js');
   assert.deepEqual(atmIvOf([
@@ -703,37 +665,6 @@ test('[critical] a strategy that sets its SL by volatility is backtested as the 
   assert.equal(planOfStrategy(points, { from, to }).stopPctByVol, undefined);
   assert.equal(ownVolBy(points, undefined), undefined);
 });
-
-test('[critical] the session of the day a moment is in: read forward from 5:30 PM, the first that holds it; 5:30 PM as a To is the day\'s end (23 Oct 2026)', async () => {
-  const { sessionIndexAt } = await import('../../src/report/signal-backtest.js');
-  const rules = [{ from: '17:30', to: '21:00' }, { from: '23:00', to: '01:00' }, { from: '11:00', to: '17:30' }];
-  // `from` is 5:30 PM IST: minute 0 of the expiry day.
-  assert.deepEqual([0, 209, 210, 330, 449, 450, 900, 1_049, 1_050, 1_439].map((m) => sessionIndexAt(rules, from + m * MIN)), [0, 0, -1, 1, 1, -1, -1, -1, 2, 2],
-    '5:30 PM and 8:59 PM in the first; 9 PM in none; 11 PM to 12:59 AM over midnight; 11 AM to the day\'s end');
-  assert.equal(sessionIndexAt([], from), -1);
-});
-
-test('[critical] the stop and the strike by session: each trade its session\'s, held to its exit; a session that leaves one, and a signal in none, keep the plan\'s own', async () => {
-  const { planOfStrategy, strategyOfParams, sessionIndexAt } = await import('../../src/report/signal-backtest.js');
-  const flat = perp([[0, 84_000], [1_439, 84_100]]);
-  // Two puts: 0.09 out at 83,200 and 0.06 out at 82,600; the nearer offered at 102 at minute 300 (+155% over 40), then down.
-  const board = byTime([...contract('P', 83_200, -0.09, [[0, 40], [295, 40], [300, 100], [310, 30], [1_435, 1]]), ...contract('P', 82_600, -0.06, [[0, 40], [1_435, 30]])]);
-  const deltaPick = (d: number) => planOfStrategy(strategyOfParams({ ...P, rule: 'delta', value: d }, null, null), { from, to }).pick;
-  // 5:30-7:10 PM: SL +150%; 7:10-8:50 PM: delta 0.07; after: none.
-  const rules = [{ from: '17:30', to: '19:10' }, { from: '19:10', to: '20:50' }];
-  const plan = { ...planOf(), bySession: { at: (ms: number) => sessionIndexAt(rules, ms), stopPct: [1.5, null], pick: [null, deltaPick(0.07)] } };
-  const r = simulateDay({ from, to, signals: [sig(30), sig(130), sig(230)], bars: flat, board, plan });
-  assert.deepEqual(r.trades.map((t) => [t.strike, t.by, Math.round((t.optStop! / t.entry - 1) * 100)]), [[83_200, 'option-sl', 150], [82_600, 'window-end', 300], [83_200, 'option-tgt', 300]],
-    'the first its session\'s +150% stop, hit; the second its session\'s 0.07 strike and the plan\'s +300%; the third, in none, the plan\'s own');
-  // Without it: the plan's own for every one, the same signals.
-  const fixed = simulateDay({ from, to, signals: [sig(30), sig(130), sig(230)], bars: flat, board, plan: planOf() });
-  assert.deepEqual(fixed.trades.map((t) => [t.strike, t.by]), [[83_200, 'option-tgt'], [83_200, 'option-tgt'], [83_200, 'option-tgt']]);
-  // A session's strike is its own pick, not one remembered from another session's at the same reading.
-  const same = simulateDay({ from, to, signals: [sig(129), sig(131)], bars: flat, board, plan: { ...plan, bySession: { ...plan.bySession, at: (ms: number) => (ms < from + 130 * MIN ? 0 : 1) } } });
-  assert.deepEqual(same.trades.map((t) => t.strike), [83_200, 82_600]);
-});
-
-// ------------------------------------------------------------ live parity (18 Oct 2026)
 
 test('[critical] a strategy\'s methods at a moment: the list after the last change before it; before the first change, what that change replaced; no history, its list as it stands', async () => {
   const { methodsAt, ownSignal, strategyOfParams } = await import('../../src/report/signal-backtest.js');
@@ -881,8 +812,6 @@ test('[critical] widening, the two side by side: a dip after the volatile hour p
 test('[critical] break-even: the stop goes to the price sold once the best offer is that far under it -- points or per cent', () => {
   assert.deepEqual([36, 35.01, 35, 30].map((b) => breakEvenReached({ move: 5, unit: 'pts' }, 40, b)), [false, false, true, true]);
   assert.equal(breakEvenReached({ move: 25, unit: 'pct' }, 40, 30), true, '25% of 40 is 10');
-  assert.deepEqual(breakEvenProblems({ move: 0, unit: 'pts' }).length, 1);
-  assert.deepEqual(breakEvenProblems({ move: 10, unit: 'pct' }), []);
 });
 
 test('[critical] break-even: the trade that came back is bought at the price sold, as its own exit -- with or without a stop set', () => {
@@ -927,36 +856,6 @@ test('[critical] skip perp SL / TGT: the perp reaching a level left out closes n
  * Win % by volatility (20 Oct 2026, owner: "the strategy's 50% as it is; low volatility 5% less, high 5% more"): the bar
  * at each level, and the record it is held to -- the days before a signal's day, never its own.
  */
-test('[critical] win % by volatility: the base moved by the level, in points, held to 0-100; no level keeps the base', () => {
-  const w = { ...VOL_STUDY_WIN, base: 50 };
-  assert.deepEqual([winBarAt(w, 'low'), winBarAt(w, 'medium'), winBarAt(w, 'high'), winBarAt(w, 'unknown'), winBarAt(w, null)], [45, 50, 55, 50, 50]);
-  assert.equal(winBarAt({ ...w, base: 98, adj: { low: -5, medium: 0, high: 5 } }, 'high'), 100, 'never over 100');
-  assert.equal(winBarAt({ ...w, base: 3, adj: { low: -5, medium: 0, high: 5 } }, 'low'), 0, 'never under 0');
-});
-
-test('[critical] win % by volatility: a method passes on enough trades won at the bar, over the days before only', () => {
-  const t = (method: string, net: number) => ({ signal: { method }, netUsd: net }) as never;
-  // Three days: 18 Oct two won of three, 19 Oct one won of one, 20 Oct (the day itself) a loss.
-  const byDay = new Map([
-    ['2026-10-18', tallyOf([t('a', 1), t('a', 2), t('a', -1)])],
-    ['2026-10-19', tallyOf([t('a', 1), t('b', -1)])],
-    ['2026-10-20', tallyOf([t('a', -5)])],
-  ]);
-  const two = recordBefore(byDay, '2026-10-20', 2);
-  assert.deepEqual(two.get('a'), { n: 4, wins: 3 }, 'the two days before, not the day itself');
-  const one = recordBefore(byDay, '2026-10-20', 1);
-  assert.deepEqual(one.get('a'), { n: 1, wins: 1 });
-  // 3 of 4 = 75%: through 70, not 80; and not on 5 trades.
-  assert.equal(passesBar(two, 'a', 70, 3), true);
-  assert.equal(passesBar(two, 'a', 80, 3), false);
-  assert.equal(passesBar(two, 'a', 70, 5), false);
-  assert.equal(passesBar(two, 'b', 0, 1), true, 'a loss of one passes a bar of 0');
-  assert.equal(passesBar(two, 'c', 0, 1), false, 'no record, no pass');
-  // The same record, the level's bar: low 45 / normal 50 / high 55 around a base of 50 -- 50% passes low and normal, not high.
-  const half = new Map([['x', { n: 4, wins: 2 }]]);
-  const w = { ...VOL_STUDY_WIN, base: 50, minTrades: 3 };
-  assert.deepEqual((['low', 'medium', 'high'] as const).map((l) => passesBar(half, 'x', winBarAt(w, l), w.minTrades)), [true, true, false]);
-});
 
 test('[critical] 22 Oct 2026: the most on one strike, as the live desk holds it -- at it, the next strike out by the rule (never nearer the money), or skipped; none at 100%', async () => {
   const { deskCapsOf, planOfParams } = await import('../../src/report/signal-backtest.js');
