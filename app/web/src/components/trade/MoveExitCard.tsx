@@ -157,23 +157,29 @@ function MoveRows({ rows, onChange }: { rows: RowText[]; onChange: (rows: RowTex
     const at = hhmmOf(mid + DAY_OPEN);
     onChange([...s.slice(0, -1), { ...last, to: at }, { ...last, from: at }]);
   };
-  const input = 'm-0 h-9 min-w-0 rounded-md border border-solid border-border bg-[var(--bg)] px-1.5 font-[inherit] text-[13px] tabular-nums text-foreground';
+  const input = 'm-0 h-9 w-full min-w-0 rounded-md border border-solid border-border bg-[var(--bg)] px-1.5 font-[inherit] text-[13px] tabular-nums text-foreground';
+  // A phone is too narrow for one line of six (9 Dec 2026, owner: the page ran off the side): there each row is two lines --
+  // from, until and remove, then the three numbers -- and one line again from `sm` up. The time fields cannot shrink
+  // under ~110 px on Android, so the columns are minmax(0, ...) and the fields fill them.
+  const grid = 'grid grid-cols-[repeat(6,minmax(0,1fr))_2rem] gap-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3.6rem_3.2rem_3.6rem_2rem]';
+  const time = 'col-span-3 sm:col-span-1', figure = 'col-span-2 sm:col-span-1', last = 'col-start-7 row-start-1 sm:col-start-auto sm:row-start-auto';
   return (
-    <div role="table" aria-label="BTC-move exit by time" className="grid gap-1">
-      <div role="row" className="grid grid-cols-[1fr_1fr_3.6rem_3.2rem_3.6rem_2rem] gap-1 text-[11.5px] text-muted-foreground">
-        <span role="columnheader">From</span><span role="columnheader">Until</span><span role="columnheader">Move %</span>
-        <span role="columnheader">Min</span><span role="columnheader">Near %</span><span />
+    <div role="table" aria-label="BTC-move exit by time" className="grid min-w-0 gap-1">
+      <div role="row" className={cn(grid, 'text-[11.5px] text-muted-foreground')}>
+        <span role="columnheader" className={time}>From</span><span role="columnheader" className={time}>Until</span>
+        <span role="columnheader" className={figure}>Move %</span>
+        <span role="columnheader" className={figure}>Min</span><span role="columnheader" className={figure}>Near %</span><span className={last} />
       </div>
       {rows.map((r, i) => (
-        <div role="row" key={i} className="grid grid-cols-[1fr_1fr_3.6rem_3.2rem_3.6rem_2rem] items-center gap-1">
-          <input type="time" step={60} aria-label={`Row ${i + 1} from`} value={r.from} onChange={(e) => set(i, 'from', e.target.value)} className={input} />
-          <input type="time" step={60} aria-label={`Row ${i + 1} until`} value={r.to} onChange={(e) => set(i, 'to', e.target.value)} className={input} title="Empty: the 17:30 expiry" />
-          <input aria-label={`Row ${i + 1} BTC move, per cent`} inputMode="decimal" value={r.pct} onChange={(e) => set(i, 'pct', num(e.target.value))} className={cn(input, 'text-right')} />
-          <input aria-label={`Row ${i + 1} within, minutes`} inputMode="numeric" value={r.minutes} onChange={(e) => set(i, 'minutes', e.target.value.replace(/[^0-9]/g, '').slice(0, 2))} className={cn(input, 'text-right')} />
-          <input aria-label={`Row ${i + 1} strikes near, per cent`} inputMode="decimal" value={r.nearPct} onChange={(e) => set(i, 'nearPct', num(e.target.value))} className={cn(input, 'text-right')} />
+        <div role="row" key={i} className={cn(grid, 'items-center')}>
+          <input type="time" step={60} aria-label={`Row ${i + 1} from`} value={r.from} onChange={(e) => set(i, 'from', e.target.value)} className={cn(input, time)} />
+          <input type="time" step={60} aria-label={`Row ${i + 1} until`} value={r.to} onChange={(e) => set(i, 'to', e.target.value)} className={cn(input, time)} title="Empty: the 17:30 expiry" />
+          <input aria-label={`Row ${i + 1} BTC move, per cent`} inputMode="decimal" value={r.pct} onChange={(e) => set(i, 'pct', num(e.target.value))} className={cn(input, figure, 'text-right')} />
+          <input aria-label={`Row ${i + 1} within, minutes`} inputMode="numeric" value={r.minutes} onChange={(e) => set(i, 'minutes', e.target.value.replace(/[^0-9]/g, '').slice(0, 2))} className={cn(input, figure, 'text-right')} />
+          <input aria-label={`Row ${i + 1} strikes near, per cent`} inputMode="decimal" value={r.nearPct} onChange={(e) => set(i, 'nearPct', num(e.target.value))} className={cn(input, figure, 'text-right')} />
           <button
             type="button" aria-label={`Remove row ${i + 1}`} disabled={rows.length <= 1} onClick={() => onChange(rows.filter((_, j) => j !== i))}
-            className="m-0 h-9 appearance-none rounded-md border border-solid border-border bg-transparent p-0 font-[inherit] text-[13px] text-muted-foreground disabled:opacity-40"
+            className={cn('m-0 h-9 appearance-none rounded-md border border-solid border-border bg-transparent p-0 font-[inherit] text-[13px] text-muted-foreground disabled:opacity-40', last)}
           >
             ×
           </button>

@@ -245,6 +245,8 @@ export function FoldAll({ state, onChange, what }: { state: FoldState; onChange:
 }
 
 /** A card with a title, the usual block of a screen. */
+/** A panel never widens the phone's page (9 Dec 2026: one too-wide row pushed the whole screen sideways); a wider part is clipped at its edge, not scrolled. */
+const GUARD = 'min-w-0 max-w-full overflow-x-clip';
 export function Panel({ title, right, children, className, foldKey }: {
   title?: ReactNode; right?: ReactNode; children: ReactNode; className?: string;
   /** What its fold is kept by inside a `PanelFolds`, where its title is not plain words. */
@@ -255,7 +257,7 @@ export function Panel({ title, right, children, className, foldKey }: {
   const bodyId = useId();
   if (!folds || title === undefined || key === null) {
     return (
-      <Card className={className}>
+      <Card className={cn(GUARD, className)}>
         {title !== undefined && <CardTitle right={right}>{title}</CardTitle>}
         {children}
       </Card>
@@ -263,7 +265,7 @@ export function Panel({ title, right, children, className, foldKey }: {
   }
   const open = folds.isOpen(key);
   return (
-    <Card className={className}>
+    <Card className={cn(GUARD, className)}>
       <div className={cn('flex items-center justify-between gap-2', open ? 'mb-2.5' : 'mb-0')}>
         <h2 className="m-0 min-w-0 flex-1 text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted-foreground">
           <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => folds.toggle(key)}
