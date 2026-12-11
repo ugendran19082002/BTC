@@ -2,6 +2,7 @@ import { liveChain, WHOLE_BOARD } from '../market/chain.js';
 import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelta, sideReadings } from './distance-delta.js';
 import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from './distance-skip.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
+import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
 import { scoreLegs } from '../domain/score.js';
 import { wallWithinEm } from '../http/routes/desk.routes.js';
 import { runAsDesk, tradingService, tradingServiceFor, tradingServices, type TradingService } from '../trading/service.js';
@@ -946,6 +947,16 @@ export class StrategyRunner {
     if (skipRule.on && action === 'sell' && skipRowAt(skipRule, istMinutes(now))) {
       const sides = await sideReadings(now, skipRule.ref);
       const why = distanceSkipWhy(skipRule, leg, leg === 'CE' ? sides.ce : sides.pe, istMinutes(now));
+      if (why) { await finish('skipped', `${why}${block}`); return; }
+    }
+    /*
+     * The afternoon flow skip (owner, 11 Dec 2026; strategy/flow-skip.ts): from 13:00, no call while the perp's funding is at
+     * or over the line, no put while it is at or under minus it, and nothing while the last 15 minutes' volume runs at the
+     * ratio of the last 2 hours'. Sales only; on until switched off; a reading the record cannot give sells as before.
+     */
+    const flowRule = parseFlowSkip(accountSetting(svc.settings, FLOW_SKIP_KEY, svc.accountId));
+    if (flowRule.on && action === 'sell' && flowSkipHours(flowRule, istMinutes(now))) {
+      const why = flowSkipWhy(flowRule, leg, await flowReading(now), istMinutes(now));
       if (why) { await finish('skipped', `${why}${block}`); return; }
     }
     /*

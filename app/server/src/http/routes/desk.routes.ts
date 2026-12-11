@@ -19,6 +19,7 @@ import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, opt
 import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/distance-delta.js';
 import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
 import { btcLevelPick } from '../../strategy/btc-level-delta.js';
+import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
 import { istMinutes } from '../../strategy/schedule.js';
 import { errorLog } from '../../observability/errors.js';
 import { config, STARTED_AT } from '../../config.js';
@@ -686,6 +687,27 @@ export function registerDeskRoutes(app: FastifyInstance) {
    * reason. `GET` says the reading now too -- BTC, the session and level it is in and the delta the table gives -- whether
    * the rule is on or not, so the screen can show what it would do.
    */
+  /*
+   * The afternoon flow skip of the account asked for (11 Dec 2026, strategy/flow-skip.ts): on until switched off. `POST`
+   * with `{ on, from, to, funding: { on, line }, volume: { on, ratio } }`, checked, then kept; refused (400) with the
+   * reason. `GET` says the reading now too -- funding (× 100), the volume ratio, whether the hours hold now and whether a
+   * call or a put would be skipped -- whether the rule is on or not, so the screen can show what it would do.
+   */
+  app.get('/api/desk/flow-skip', async () => {
+    const setting = tradingService().flowSkipSetting;
+    const at = Date.now();
+    const r = await flowReading(at);
+    const m = istMinutes(at);
+    const on = { ...setting, on: true };
+    return { setting, reading: { at, funding: r.funding, volRatio: r.volRatio, inHours: flowSkipHours(setting, m),
+      skipCe: flowSkipWhy(on, 'CE', r, m) !== null, skipPe: flowSkipWhy(on, 'PE', r, m) !== null } };
+  });
+  app.post('/api/desk/flow-skip', async (req, reply) => {
+    const res = await tradingService().setFlowSkip(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.flowSkip };
+  });
+
   app.get('/api/desk/btc-level-delta', async () => {
     const setting = tradingService().btcLevelDeltaSetting;
     const at = Date.now();

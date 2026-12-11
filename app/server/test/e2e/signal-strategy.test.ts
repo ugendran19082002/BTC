@@ -851,6 +851,56 @@ test('[critical] by delta and by distance: saved as sent, refused in words when 
 
 // ------------------------------------------------------------ the delta tag
 
+test('[critical] the afternoon flow skip (11 Dec 2026, on by default): funding over the line skips the call, the put still sells; switched off, the call sells', async () => {
+  await freshDesk();
+  const { flowSchema } = await import('../../src/market/flow.js');
+  const { FLOW_SKIP_DEFAULT, resetFlowSkipCacheForTest } = await import('../../src/strategy/flow-skip.js');
+  await flowSchema();
+  const snapAt = Math.floor(TEN / 300_000) * 300_000;
+  await query('INSERT INTO perp_snapshots (at, funding_rate) VALUES ($1, 0.008) ON CONFLICT (at) DO UPDATE SET funding_rate = 0.008', [snapAt]);
+  const id = 'sig-fskip';
+  assert.equal((await api('POST', '/api/strategies', { id, name: 'Sig fskip', config: { ...config, signal: { ...config.signal, maxOpen: 5 } } })).status, 200);
+  await api('POST', `/api/strategies/${id}/enabled`, { enabled: true });
+  await tradingService().settings.set('scheduler_enabled', '1');
+  clock = TEN;
+  // The test's clock is 10:00: the hours are moved to cover it; everything else is the default.
+  const morning = { ...FLOW_SKIP_DEFAULT, from: '09:00' };
+  try {
+    resetFlowSkipCacheForTest();
+    const seen = await api('GET', '/api/desk/flow-skip');
+    assert.deepEqual(seen.body.setting, FLOW_SKIP_DEFAULT, 'never set: on, 13:00–17:30');
+    assert.deepEqual(Object.keys(seen.body.reading).sort(), ['at', 'funding', 'inHours', 'skipCe', 'skipPe', 'volRatio']);
+    const bad = await api('POST', '/api/desk/flow-skip', { ...morning, volume: { on: true, ratio: 50 } });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /1.1 to 10/);
+    // Default hours (13:00): at 10:00 the call sells.
+    quoteBoard();
+    const short = () => signal({ dir: 'short', plan: { entryLo: 85_000, entryHi: 85_050, stop: 85_400, tp1: 84_500, tp2: 84_100, tp3: null, tpWhy: [], rr: 1.25 } });
+    await runner.onSignal(short());
+    assert.doesNotMatch((await runsOf(id)).at(-1)!.detail, /flow skip/);
+    // From 09:00: funding 0.80 -- the call is skipped and said why, under its own tab.
+    assert.equal((await api('POST', '/api/desk/flow-skip', morning)).status, 200);
+    resetFlowSkipCacheForTest();
+    await runner.onSignal(short());
+    const call = (await runsOf(id)).at(-1)!;
+    assert.equal(call.status, 'skipped', call.detail);
+    assert.match(call.detail, /flow skip: funding 0.80 at or over 0.6 favours a rise -- no call sold \(09:00–17:30\)/);
+    assert.deepEqual(signalReasons('skipped', call.detail), ['flow-skip']);
+    // A BUY sells the put: funding favours a rise, so it sells.
+    await runner.onSignal(signal());
+    assert.doesNotMatch((await runsOf(id)).at(-1)!.detail, /flow skip/);
+    // Switched off: the call sells again.
+    assert.equal((await api('POST', '/api/desk/flow-skip', { ...morning, on: false })).status, 200);
+    await runner.onSignal(short());
+    assert.doesNotMatch((await runsOf(id)).at(-1)!.detail, /flow skip/);
+  } finally {
+    await api('POST', '/api/desk/flow-skip', FLOW_SKIP_DEFAULT);
+    await query('DELETE FROM perp_snapshots WHERE at = $1', [snapAt]);
+    resetFlowSkipCacheForTest();
+    await api('POST', `/api/strategies/${id}/enabled`, { enabled: false });
+    await query('DELETE FROM strategy_signal_runs WHERE strategy_id = $1', [id]);
+  }
+});
 test('[critical] the BTC-level delta (11 Dec 2026): the account\'s table names the delta by BTC and time; lower only keeps a lower own; off, the strategy\'s own', async () => {
   await freshAccount();
   const { BTC_LEVEL_DELTA_DEFAULT } = await import('../../src/strategy/btc-level-delta.js');

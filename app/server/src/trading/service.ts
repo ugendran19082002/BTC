@@ -28,6 +28,7 @@ import { perpAtMinutes } from '../market/perp-minute.js';
 import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, keptMoveExit, moveExitProblems, parseMoveExit, type MoveExit, type MovePick } from './move-exit.js';
 import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type DistanceDelta } from '../strategy/distance-delta.js';
 import { DISTANCE_SKIP_KEY, distanceSkipProblems, keptDistanceSkip, parseDistanceSkip, type DistanceSkip } from '../strategy/distance-skip.js';
+import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
@@ -521,6 +522,19 @@ export class TradingService {
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(accountKey(DISTANCE_SKIP_KEY, this.currentAccountId), JSON.stringify(keptDistanceSkip(x as DistanceSkip)));
     return { ok: true, distanceSkip: this.distanceSkipSetting };
+  }
+
+  /** This account's afternoon flow skip as kept (strategy/flow-skip.ts, 11 Dec 2026); on until it is switched off. */
+  get flowSkipSetting(): FlowSkip {
+    return parseFlowSkip(accountSetting(this.settings, FLOW_SKIP_KEY, this.currentAccountId));
+  }
+
+  /** Change this account's afternoon flow skip. Checked first; nothing kept that will not read. */
+  async setFlowSkip(x: unknown): Promise<{ ok: true; flowSkip: FlowSkip } | { ok: false; reason: string }> {
+    const bad = flowSkipProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(accountKey(FLOW_SKIP_KEY, this.currentAccountId), JSON.stringify(keptFlowSkip(x as FlowSkip)));
+    return { ok: true, flowSkip: this.flowSkipSetting };
   }
 
   /** This account's BTC-level delta as kept (strategy/btc-level-delta.ts, 11 Dec 2026); off until it is set. */

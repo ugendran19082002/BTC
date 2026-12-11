@@ -288,6 +288,16 @@ export type BtcLevelReading = { at: number; btc: number | null; session: number 
 export const getBtcLevelDelta = () => json<{ setting: BtcLevelDeltaSetting; reading?: BtcLevelReading }>(withAccount('/api/desk/btc-level-delta'));
 export const saveBtcLevelDelta = (setting: BtcLevelDeltaSetting) => post<{ ok: true; setting: BtcLevelDeltaSetting }>(withAccount('/api/desk/btc-level-delta'), setting);
 /**
+ * The afternoon flow skip (11 Dec 2026, server strategy/flow-skip.ts; on by default): within the hours, no call while funding
+ * (× 100) is at or over the line, no put while at or under minus it, nothing while the last 15 minutes' volume is the ratio
+ * or more of the last 2 hours'.
+ */
+export type FlowSkipSetting = { on: boolean; from: string; to: string; funding: { on: boolean; line: number }; volume: { on: boolean; ratio: number } };
+/** Funding (× 100) and the volume ratio now (null: no reading), whether the hours hold now, and what each side would do. */
+export type FlowSkipReading = { at: number; funding: number | null; volRatio: number | null; inHours: boolean; skipCe: boolean; skipPe: boolean };
+export const getFlowSkip = () => json<{ setting: FlowSkipSetting; reading?: FlowSkipReading }>(withAccount('/api/desk/flow-skip'));
+export const saveFlowSkip = (setting: FlowSkipSetting) => post<{ ok: true; setting: FlowSkipSetting }>(withAccount('/api/desk/flow-skip'), setting);
+/**
  * The session's limit worked out again, by hand (20 Nov 2026): with lots changed after the session began, the limit is
  * still the one worked out at its start. `GET` what it would become -- or why it will not -- for the confirm box; `POST`
  * makes it so. `account`: one account's (the strategy screen's offer after a lot change), else the account shown.
