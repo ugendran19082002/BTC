@@ -1,6 +1,7 @@
 import { liveChain, WHOLE_BOARD } from '../market/chain.js';
 import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelta, sideReadings } from './distance-delta.js';
 import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from './distance-skip.js';
+import { BTC_LEVEL_DELTA_KEY, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
 import { scoreLegs } from '../domain/score.js';
 import { wallWithinEm } from '../http/routes/desk.routes.js';
 import { runAsDesk, tradingService, tradingServiceFor, tradingServices, type TradingService } from '../trading/service.js';
@@ -920,10 +921,20 @@ export class StrategyRunner {
      */
     const dist = parseDistanceDelta(accountSetting(svc.settings, DISTANCE_DELTA_KEY, svc.accountId));
     let pickNow = at.pick, distWords = '';
+    /*
+     * The BTC-level delta (owner, 11 Dec 2026; strategy/btc-level-delta.ts): the delta read from the account's table of BTC
+     * levels by time sessions, in place of the strategy's own; a blank cell keeps it. Off until set. Read before the
+     * distance rule, which wins where it fires.
+     */
+    const lvl = parseBtcLevelDelta(accountSetting(svc.settings, BTC_LEVEL_DELTA_KEY, svc.accountId));
+    if (lvl.on && pickNow.strikeRule === 'delta') {
+      const r = btcLevelPick(lvl, snap.spot ?? null, istMinutes(now), pickNow.delta?.max ?? null);
+      if (r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords = ` · BTC level: ${r.why}`; }
+    }
     if (dist.on && pickNow.strikeRule === 'delta') {
       const rd = await distanceReadings(now, dist.ref);
       const r = distanceRuleOn(dist, rd.now, rd.hourAgo);
-      if (r.on && r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords = ` · distance rule (${r.by}): ${r.why} → delta ${r.delta}`; }
+      if (r.on && r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords += ` · distance rule (${r.by}): ${r.why} → delta ${r.delta}`; }
     }
     const block = (at.block > 0 ? ` · block ${at.block + 1}, from ${time12(at.from)}` : '') + vol.words + distWords;
     /*

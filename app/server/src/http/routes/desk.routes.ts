@@ -18,6 +18,7 @@ import { lastOptionSnapshot } from '../../market/option-snapshots.js';
 import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, optionFlowSummary, perpOiChange } from '../../market/flow.js';
 import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/distance-delta.js';
 import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
+import { btcLevelPick } from '../../strategy/btc-level-delta.js';
 import { istMinutes } from '../../strategy/schedule.js';
 import { errorLog } from '../../observability/errors.js';
 import { config, STARTED_AT } from '../../config.js';
@@ -677,6 +678,25 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const res = await tradingService().setDistanceSkip(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.distanceSkip };
+  });
+
+  /*
+   * The BTC-level delta of the account asked for (11 Dec 2026, strategy/btc-level-delta.ts): off until set. `POST` with
+   * `{ on, lowerOnly, sessions: [{ from, to }], levels: [{ from, deltas }] }`, checked, then kept; refused (400) with the
+   * reason. `GET` says the reading now too -- BTC, the session and level it is in and the delta the table gives -- whether
+   * the rule is on or not, so the screen can show what it would do.
+   */
+  app.get('/api/desk/btc-level-delta', async () => {
+    const setting = tradingService().btcLevelDeltaSetting;
+    const at = Date.now();
+    const btc = lastPerp()?.price ?? null;
+    const r = btcLevelPick({ ...setting, on: true, lowerOnly: false }, btc, istMinutes(at), null);
+    return { setting, reading: { at, btc, session: r.session, level: r.level, delta: r.delta, why: r.why } };
+  });
+  app.post('/api/desk/btc-level-delta', async (req, reply) => {
+    const res = await tradingService().setBtcLevelDelta(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.btcLevelDelta };
   });
 
   /*

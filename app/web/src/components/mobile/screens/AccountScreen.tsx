@@ -7,6 +7,7 @@ import { SessionLossLimit } from '@/components/trade/SessionLossLimit';
 import { MoveExitCard } from '@/components/trade/MoveExitCard';
 import { DistanceDeltaCard } from '@/components/trade/DistanceDeltaCard';
 import { DistanceSkipCard } from '@/components/trade/DistanceSkipCard';
+import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
 
 /**
  * Account (6 Oct 2026): each broker account's money -- wallet, available, margin, open P&L, today -- and whether
@@ -52,6 +53,11 @@ export function AccountScreen() {
         <DistanceDeltaCard several={p.shown === 'all'} />
         <div className="my-1 h-px bg-border" />
         <DistanceSkipCard several={p.shown === 'all'} />
+      </Panel>
+
+      {/* The BTC-level delta (11 Dec 2026): the delta by BTC price level and time session, every figure typed in. */}
+      <Panel title="BTC-level delta">
+        <BtcLevelDeltaCard several={p.shown === 'all'} />
       </Panel>
 
       <Panel title="Status">

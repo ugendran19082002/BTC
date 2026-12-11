@@ -276,6 +276,18 @@ export type DistanceSkipReading = { at: number; ce: number | null; pe: number | 
 export const getDistanceSkip = () => json<{ setting: DistanceSkipSetting; reading?: DistanceSkipReading }>(withAccount('/api/desk/distance-skip'));
 export const saveDistanceSkip = (setting: DistanceSkipSetting) => post<{ ok: true; setting: DistanceSkipSetting }>(withAccount('/api/desk/distance-skip'), setting);
 /**
+ * The BTC-level delta (11 Dec 2026, server strategy/btc-level-delta.ts): the delta of a new sale read from the account's table
+ * of BTC levels (`from`: BTC at or over, until the next) by time sessions (a session ending at or before its start runs over
+ * midnight); a blank (null) cell keeps the strategy's own. `lowerOnly`: a cell above the strategy's own is not taken.
+ */
+export type BtcLevelSession = { from: string; to: string };
+export type BtcLevelRow = { from: number; deltas: (number | null)[] };
+export type BtcLevelDeltaSetting = { on: boolean; lowerOnly: boolean; sessions: BtcLevelSession[]; levels: BtcLevelRow[] };
+/** BTC now, the session and level it is in (indexes; null: none), and the delta the table gives (null: the strategy's own). */
+export type BtcLevelReading = { at: number; btc: number | null; session: number | null; level: number | null; delta: number | null; why: string };
+export const getBtcLevelDelta = () => json<{ setting: BtcLevelDeltaSetting; reading?: BtcLevelReading }>(withAccount('/api/desk/btc-level-delta'));
+export const saveBtcLevelDelta = (setting: BtcLevelDeltaSetting) => post<{ ok: true; setting: BtcLevelDeltaSetting }>(withAccount('/api/desk/btc-level-delta'), setting);
+/**
  * The session's limit worked out again, by hand (20 Nov 2026): with lots changed after the session began, the limit is
  * still the one worked out at its start. `GET` what it would become -- or why it will not -- for the confirm box; `POST`
  * makes it so. `account`: one account's (the strategy screen's offer after a lot change), else the account shown.

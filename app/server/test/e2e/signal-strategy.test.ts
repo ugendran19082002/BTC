@@ -851,6 +851,55 @@ test('[critical] by delta and by distance: saved as sent, refused in words when 
 
 // ------------------------------------------------------------ the delta tag
 
+test('[critical] the BTC-level delta (11 Dec 2026): the account\'s table names the delta by BTC and time; lower only keeps a lower own; off, the strategy\'s own', async () => {
+  await freshAccount();
+  const { BTC_LEVEL_DELTA_DEFAULT } = await import('../../src/strategy/btc-level-delta.js');
+  for (const [strike, pid, bid] of [[83_600, 7111, 9], [83_000, 7112, 5]] as const) {
+    const symbol = `P-BTC-${strike}-${EXPIRY}`;
+    paper().addProduct({ symbol, productId: pid, underlying: 'BTC', optionSide: 'PE', strike, expiryTs: EXPIRY_TS, tickSize: 0.1, lotSize: 1, contractValue: 0.001, state: 'live' });
+    paper().setQuote({ symbol, bid, ask: bid + 0.5, bidSize: 5_000, askSize: 5_000, mark: bid + 0.2, ts: Date.now() });
+  }
+  const cfg = { ...config, signal: { ...config.signal, maxOpen: 10 }, strikeRule: 'delta', delta: { max: 0.1 }, minPremiumUsd: 1 };
+  assert.equal((await api('POST', '/api/strategies', { name: 'Sig level', config: cfg })).status, 200);
+  const deltas: SignalBoard = {
+    ...board,
+    candidates: [
+      { cp: 'P', strike: PUT, sellPrice: 18, pOtm: 0.8, moneyness: 'OTM', ask: 18.5, delta: -0.2 },
+      { cp: 'P', strike: 83_600, sellPrice: 9, pOtm: 0.9, moneyness: 'OTM', ask: 9.5, delta: -0.09 },
+      { cp: 'P', strike: 83_000, sellPrice: 5, pOtm: 0.95, moneyness: 'OTM', ask: 5.5, delta: -0.04 },
+    ],
+  };
+  const r = new StrategyRunner(strategyStore(), () => clock, async () => deltas);
+  const last = async () => (await runsOf('sig-level')).at(-1)!;
+  // BTC 85,000 at 10:00: the morning's 80,000+ cell is 0.05 here; the afternoon's 0.14.
+  const table = { on: true, lowerOnly: false, sessions: [{ from: '17:30', to: '13:00' }, { from: '13:00', to: '17:30' }], levels: [{ from: 0, deltas: [0.03, null] }, { from: 80_000, deltas: [0.05, 0.14] }] };
+  try {
+    await api('POST', '/api/strategies/sig-level/enabled', { enabled: true });
+    await tradingService().settings.set('scheduler_enabled', '1');
+    clock = TEN;
+    // Off (the default): the strategy's own 0.1 sells 83,600.
+    assert.deepEqual((await api('GET', '/api/desk/btc-level-delta')).body.setting, BTC_LEVEL_DELTA_DEFAULT);
+    await r.onSignal(signal());
+    assert.match((await last()).detail, /would sell PE 83600 /);
+    // Refused in words; then on: 0.05 sells 83,000, and the line says why.
+    const bad = await api('POST', '/api/desk/btc-level-delta', { ...table, levels: [{ from: 0, deltas: [0.9, null] }] });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /0.02 to 0.5, or blank/);
+    assert.equal((await api('POST', '/api/desk/btc-level-delta', table)).status, 200);
+    await r.onSignal(signal());
+    const on = await last();
+    assert.match(on.detail, /would sell PE 83000 /);
+    assert.match(on.detail, /BTC level: BTC 85,000 in 80,000\+, 17:30–13:00 → delta 0.05/);
+    // Lower only, a cell over the strategy's own: its own 0.1 again.
+    assert.equal((await api('POST', '/api/desk/btc-level-delta', { ...table, lowerOnly: true, levels: [{ from: 0, deltas: [0.14, null] }] })).status, 200);
+    await r.onSignal(signal());
+    assert.match((await last()).detail, /would sell PE 83600 /);
+    assert.doesNotMatch((await last()).detail, /BTC level/);
+  } finally {
+    await api('POST', '/api/desk/btc-level-delta', BTC_LEVEL_DELTA_DEFAULT);
+    await api('POST', '/api/strategies/sig-level/enabled', { enabled: false });
+  }
+});
 test('[critical] a real sale keeps the delta its strike was picked at, and the screens read it (30 Nov 2026, the delta tag)', async () => {
   await freshAccount();
   const FAR = 83_600;
