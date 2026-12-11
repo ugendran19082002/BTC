@@ -148,7 +148,7 @@ export function BtcLevelDeltaCard({ several = false }: { several?: boolean }) {
                 return (
                   <input key={k} type="number" inputMode="decimal" step={0.01} min={0.02} max={0.5} placeholder="own"
                     aria-label={`Level ${i + 1} session ${k + 1} delta`} value={x} onChange={(e) => setCell(i, k, e.target.value)}
-                    className={cn(input, live && 'border-[var(--accent,#3b82f6)] font-semibold')} />
+                    className={cn(input, live && 'border-foreground font-semibold')} />
                 );
               })}
               <button type="button" aria-label={`Remove level ${i + 1}`} disabled={draft.levels.length <= 1} onClick={() => dropLevel(i)} className={small}>✕</button>
