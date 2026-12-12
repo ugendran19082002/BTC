@@ -14,6 +14,8 @@ vi.mock('@/api/desk', () => ({
   getDistanceSkip: () => new Promise(() => {}),
   getBtcLevelDelta: () => new Promise(() => {}),
   getFlowSkip: () => new Promise(() => {}),
+  getTrendGuard: () => new Promise(() => {}),
+  getWipeSkip: () => new Promise(() => {}),
   saveMoveExit: async () => ({ ok: true }),
 }));
 

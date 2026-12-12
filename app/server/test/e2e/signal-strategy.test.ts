@@ -851,6 +851,56 @@ test('[critical] by delta and by distance: saved as sent, refused in words when 
 
 // ------------------------------------------------------------ the delta tag
 
+test('[critical] the 4-hour trend guard and the wipe-out skip (12 Dec 2026, off by default): each holds back the side it names, said why; off, it sells', async () => {
+  await freshDesk();
+  const { TREND_GUARD_DEFAULT } = await import('../../src/strategy/trend-guard.js');
+  const { WIPE_SKIP_DEFAULT } = await import('../../src/strategy/wipe-skip.js');
+  const id = 'sig-twg';
+  assert.equal((await api('POST', '/api/strategies', { id, name: 'Sig twg', config: { ...config, signal: { ...config.signal, maxOpen: 5 } } })).status, 200);
+  await api('POST', `/api/strategies/${id}/enabled`, { enabled: true });
+  await tradingService().settings.set('scheduler_enabled', '1');
+  clock = TEN;
+  // The perp 85,000 now and 82,000 four hours before (+3.66%); ATM IV 40% now and 36% half an hour before (+4 pts).
+  const r = new StrategyRunner(strategyStore(), () => clock, async () => board, () => 85_000, undefined,
+    async (_at: number, minutes?: number) => (minutes === 240 ? 82_000 : null), async (at: number) => (at < TEN - 20 * 60_000 ? 0.36 : 0.40));
+  const short = () => signal({ dir: 'short', plan: { entryLo: 85_000, entryHi: 85_050, stop: 85_400, tp1: 84_500, tp2: 84_100, tp3: null, tpWhy: [], rr: 1.25 } });
+  const last = async () => (await runsOf(id)).at(-1)!;
+  try {
+    // Both off (the defaults): the call sells.
+    assert.deepEqual((await api('GET', '/api/desk/trend-guard')).body.setting, TREND_GUARD_DEFAULT);
+    assert.deepEqual((await api('GET', '/api/desk/wipe-skip')).body.setting, WIPE_SKIP_DEFAULT);
+    quoteBoard();
+    await r.onSignal(short());
+    assert.doesNotMatch((await last()).detail, /trend guard|wipe-out/);
+    // Trend guard on: the call is held back, said why; the put (a fall would hold it) still sells.
+    assert.equal((await api('POST', '/api/desk/trend-guard', { ...TREND_GUARD_DEFAULT, pct: 99 })).status, 400);
+    assert.equal((await api('POST', '/api/desk/trend-guard', { ...TREND_GUARD_DEFAULT, on: true })).status, 200);
+    await r.onSignal(short());
+    const held = await last();
+    assert.equal(held.status, 'skipped', held.detail);
+    assert.match(held.detail, /the perp is up 3.66% over 4 h \(82,000 to 85,000\) -- the trend guard sells no call/);
+    assert.deepEqual(signalReasons('skipped', held.detail), ['trend-guard']);
+    await r.onSignal(signal());
+    assert.doesNotMatch((await last()).detail, /trend guard/);
+    // Trend guard off, wipe-out skip on: no puts open (0 of 19) and IV up 4 pts in 30 min -- the put is skipped.
+    await api('POST', '/api/desk/trend-guard', TREND_GUARD_DEFAULT);
+    assert.equal((await api('POST', '/api/desk/wipe-skip', { ...WIPE_SKIP_DEFAULT, on: true })).status, 200);
+    await r.onSignal(signal());
+    const wiped = await last();
+    assert.equal(wiped.status, 'skipped', wiped.detail);
+    assert.match(wiped.detail, /wipe-out skip: only \d+ PE open \(19 or fewer\) and ATM IV is up 4.0 pts over 30 min/);
+    assert.deepEqual(signalReasons('skipped', wiped.detail), ['wipe-skip']);
+    // Off again: the put sells.
+    await api('POST', '/api/desk/wipe-skip', WIPE_SKIP_DEFAULT);
+    await r.onSignal(signal());
+    assert.doesNotMatch((await last()).detail, /wipe-out/);
+  } finally {
+    await api('POST', '/api/desk/trend-guard', TREND_GUARD_DEFAULT);
+    await api('POST', '/api/desk/wipe-skip', WIPE_SKIP_DEFAULT);
+    await api('POST', `/api/strategies/${id}/enabled`, { enabled: false });
+    await query('DELETE FROM strategy_signal_runs WHERE strategy_id = $1', [id]);
+  }
+});
 test('[critical] the afternoon flow skip (11 Dec 2026, on by default): funding over the line skips the call, the put still sells; switched off, the call sells', async () => {
   await freshDesk();
   const { flowSchema } = await import('../../src/market/flow.js');

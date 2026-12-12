@@ -12,6 +12,8 @@ import { DistanceDeltaCard } from '@/components/trade/DistanceDeltaCard';
 import { DistanceSkipCard } from '@/components/trade/DistanceSkipCard';
 import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
+import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
+import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
 import { inr, signedInr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -126,6 +128,10 @@ export function AccountCard({ status }: { status: TradeStatus | null }) {
         <BtcLevelDeltaCard several={Boolean(combined)} />
         <div className="my-0.5 h-px bg-border" />
         <FlowSkipCard several={Boolean(combined)} />
+        <div className="my-0.5 h-px bg-border" />
+        <TrendGuardCard several={Boolean(combined)} />
+        <div className="my-0.5 h-px bg-border" />
+        <WipeSkipCard several={Boolean(combined)} />
       </div>
 
       {/* Each account's own part of the totals above: the sums are these rows added. */}

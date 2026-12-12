@@ -3,6 +3,8 @@ import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelt
 import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from './distance-skip.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
 import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
+import { TREND_GUARD_KEY, parseTrendGuard, trendGuardWhy } from './trend-guard.js';
+import { WIPE_SKIP_KEY, parseWipeSkip, wipeSkipHours, wipeSkipWhy } from './wipe-skip.js';
 import { scoreLegs } from '../domain/score.js';
 import { wallWithinEm } from '../http/routes/desk.routes.js';
 import { runAsDesk, tradingService, tradingServiceFor, tradingServices, type TradingService } from '../trading/service.js';
@@ -772,6 +774,15 @@ export class StrategyRunner {
       const why = marketGuardWhy(guard, sells, { perp: perpNow, hourAgo, quarterAgo, ivNow, ivHourAgo });
       if (why) { await finish('skipped', why); return; }
     }
+    /*
+     * The 4-hour trend guard (owner, 12 Dec 2026; strategy/trend-guard.ts): no call after the perp has risen its per cent
+     * over its window (4 h), no put after it has fallen as much. Off until set; a moment it cannot read holds nothing back.
+     */
+    const trend = parseTrendGuard(accountSetting(tradingService().settings, TREND_GUARD_KEY, tradingService().accountId));
+    if (trend.on && sells !== null && perpNow !== null) {
+      const why = trendGuardWhy(trend, sells, perpNow, await this.perpHourAgo(now, trend.minutes));
+      if (why) { await finish('skipped', why); return; }
+    }
 
     /*
      * The distance filters (4 Oct 2026): a signal whose SL -- or whose target --
@@ -835,6 +846,21 @@ export class StrategyRunner {
      * orders ("already 15 open" with a handful of positions, 2 Oct 2026).
      */
     const openNow = await svc.openTrades();
+    /*
+     * The wipe-out re-entry skip (owner, 12 Dec 2026; strategy/wipe-skip.ts): no sale while the account has its number or
+     * fewer open on that side (just stopped out) and the market is dead quiet or IV is still jumping. Off until set.
+     */
+    const wipe = parseWipeSkip(accountSetting(svc.settings, WIPE_SKIP_KEY, svc.accountId));
+    if (wipe.on && sells !== null && wipeSkipHours(wipe, istMinutes(now))) {
+      const openOnSide = openNow.filter((t) => t.plan.optionSide === sells).length;
+      if (openOnSide <= wipe.maxOpen) {
+        const [fr, ivNowW, ivBeforeW] = await Promise.all([
+          flowReading(now), this.atmIv(now).catch(() => null), this.atmIv(now - wipe.ivMinutes * 60_000).catch(() => null),
+        ]);
+        const why = wipeSkipWhy(wipe, sells, { openOnSide, volRatio: fr.volRatio, ivNow: ivNowW, ivBefore: ivBeforeW }, istMinutes(now));
+        if (why) { await finish('skipped', why); return; }
+      }
+    }
     const live = openNow.filter((t) => t.plan.strategyId === s.id).length;
     const paper = s.config.liveOrders ? 0 : await this.store.wouldBeOpen(s.id);
     const open = live + paper;

@@ -9,6 +9,8 @@ import { DistanceDeltaCard } from '@/components/trade/DistanceDeltaCard';
 import { DistanceSkipCard } from '@/components/trade/DistanceSkipCard';
 import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
+import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
+import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
 
 /**
  * Account (6 Oct 2026): each broker account's money -- wallet, available, margin, open P&L, today -- and whether
@@ -59,6 +61,13 @@ export function AccountScreen() {
       {/* The afternoon flow skip (11 Dec 2026, on by default): no sale on the side funding favours, nor in a volume surge, from 13:00. */}
       <Panel title="Afternoon flow skip">
         <FlowSkipCard several={p.shown === 'all'} />
+      </Panel>
+
+      {/* 12 Dec 2026: the 4-hour trend guard and the wipe-out re-entry skip (both off by default). */}
+      <Panel title="Trend guard & wipe-out skip">
+        <TrendGuardCard several={p.shown === 'all'} />
+        <div className="my-1 h-px bg-border" />
+        <WipeSkipCard several={p.shown === 'all'} />
       </Panel>
 
       {/* The BTC-level delta (11 Dec 2026): the delta by BTC price level and time session, every figure typed in. */}

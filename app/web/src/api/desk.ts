@@ -297,6 +297,16 @@ export type FlowSkipSetting = { on: boolean; from: string; to: string; funding: 
 export type FlowSkipReading = { at: number; funding: number | null; volRatio: number | null; inHours: boolean; skipCe: boolean; skipPe: boolean };
 export const getFlowSkip = () => json<{ setting: FlowSkipSetting; reading?: FlowSkipReading }>(withAccount('/api/desk/flow-skip'));
 export const saveFlowSkip = (setting: FlowSkipSetting) => post<{ ok: true; setting: FlowSkipSetting }>(withAccount('/api/desk/flow-skip'), setting);
+/** The 4-hour trend guard (12 Dec 2026, server strategy/trend-guard.ts; off by default): no call after the perp rose `pct`% over `minutes`, no put after it fell as much. */
+export type TrendGuardSetting = { on: boolean; pct: number; minutes: number };
+export type TrendGuardReading = { at: number; perp: number | null; before: number | null; movePct: number | null; skipCe: boolean; skipPe: boolean };
+export const getTrendGuard = () => json<{ setting: TrendGuardSetting; reading?: TrendGuardReading }>(withAccount('/api/desk/trend-guard'));
+export const saveTrendGuard = (setting: TrendGuardSetting) => post<{ ok: true; setting: TrendGuardSetting }>(withAccount('/api/desk/trend-guard'), setting);
+/** The wipe-out re-entry skip (12 Dec 2026, server strategy/wipe-skip.ts; off by default): side nearly empty AND quiet volume or IV still jumping → no sale. */
+export type WipeSkipSetting = { on: boolean; maxOpen: number; volRatio: number; ivPts: number; ivMinutes: number; from: string; to: string };
+export type WipeSkipReading = { at: number; ce: number; pe: number; volRatio: number | null; ivUp: number | null; inHours: boolean; skipCe: boolean; skipPe: boolean };
+export const getWipeSkip = () => json<{ setting: WipeSkipSetting; reading?: WipeSkipReading }>(withAccount('/api/desk/wipe-skip'));
+export const saveWipeSkip = (setting: WipeSkipSetting) => post<{ ok: true; setting: WipeSkipSetting }>(withAccount('/api/desk/wipe-skip'), setting);
 /**
  * The session's limit worked out again, by hand (20 Nov 2026): with lots changed after the session began, the limit is
  * still the one worked out at its start. `GET` what it would become -- or why it will not -- for the confirm box; `POST`

@@ -20,6 +20,10 @@ import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/d
 import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
 import { btcLevelPick } from '../../strategy/btc-level-delta.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
+import { trendGuardWhy } from '../../strategy/trend-guard.js';
+import { wipeSkipHours, wipeSkipWhy } from '../../strategy/wipe-skip.js';
+import { perpAtMinutes } from '../../market/perp-minute.js';
+import { atmIvAt } from '../../market/atm-iv.js';
 import { istMinutes } from '../../strategy/schedule.js';
 import { errorLog } from '../../observability/errors.js';
 import { config, STARTED_AT } from '../../config.js';
@@ -706,6 +710,51 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const res = await tradingService().setFlowSkip(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.flowSkip };
+  });
+
+  /*
+   * The 4-hour trend guard of the account asked for (12 Dec 2026, strategy/trend-guard.ts): off until set. `POST`
+   * `{ on, pct, minutes }`, checked, then kept; refused (400) with the reason. `GET` says the perp now, then, the move and
+   * whether a call or a put would be held back -- whether the rule is on or not.
+   */
+  app.get('/api/desk/trend-guard', async () => {
+    const setting = tradingService().trendGuardSetting;
+    const at = Date.now();
+    const perp = lastPerp()?.price ?? null;
+    const minute = Math.floor((at - setting.minutes * 60_000) / 60_000) * 60_000;
+    const before = (await perpAtMinutes([minute]).catch(() => new Map<number, number>())).get(minute) ?? null;
+    const on = { ...setting, on: true };
+    return { setting, reading: { at, perp, before, movePct: perp !== null && before ? ((perp - before) / before) * 100 : null,
+      skipCe: trendGuardWhy(on, 'CE', perp, before) !== null, skipPe: trendGuardWhy(on, 'PE', perp, before) !== null } };
+  });
+  app.post('/api/desk/trend-guard', async (req, reply) => {
+    const res = await tradingService().setTrendGuard(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.trendGuard };
+  });
+
+  /*
+   * The wipe-out re-entry skip of the account asked for (12 Dec 2026, strategy/wipe-skip.ts): off until set. `POST` with
+   * `{ on, maxOpen, volRatio, ivPts, ivMinutes, from, to }`, checked, then kept; refused (400) with the reason. `GET` says
+   * each side's open count, the volume ratio, the IV rise and whether a call or a put would be skipped now.
+   */
+  app.get('/api/desk/wipe-skip', async () => {
+    const svc = tradingService();
+    const setting = svc.wipeSkipSetting;
+    const at = Date.now();
+    const [open, fr, ivNow, ivBefore] = await Promise.all([
+      svc.openTrades().catch(() => []), flowReading(at), atmIvAt(at).catch(() => null), atmIvAt(at - setting.ivMinutes * 60_000).catch(() => null),
+    ]);
+    const ce = open.filter((t) => t.plan.optionSide === 'CE').length, pe = open.filter((t) => t.plan.optionSide === 'PE').length;
+    const m = istMinutes(at); const on = { ...setting, on: true };
+    const why = (side: 'CE' | 'PE', n: number) => wipeSkipWhy(on, side, { openOnSide: n, volRatio: fr.volRatio, ivNow, ivBefore }, m) !== null;
+    return { setting, reading: { at, ce, pe, volRatio: fr.volRatio, ivUp: ivNow !== null && ivBefore !== null ? (ivNow - ivBefore) * 100 : null,
+      inHours: wipeSkipHours(setting, m), skipCe: why('CE', ce), skipPe: why('PE', pe) } };
+  });
+  app.post('/api/desk/wipe-skip', async (req, reply) => {
+    const res = await tradingService().setWipeSkip(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.wipeSkip };
   });
 
   app.get('/api/desk/btc-level-delta', async () => {
