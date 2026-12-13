@@ -1,7 +1,7 @@
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { json } from '@/api/client';
 import { getOrders, getStats } from '@/api/phone';
-import { getDistanceDelta } from '@/api/desk';
+import { getBtcLevelDelta, getDistanceDelta, type BtcLevelDeltaSetting, type BtcLevelReading } from '@/api/desk';
 import type { MtmReport } from '@/types/report';
 import { usePoll } from '@/hooks/usePoll';
 import { usePersisted } from '@/hooks/usePersisted';
@@ -57,6 +57,9 @@ export function HomeScreen() {
   // The 0.14 delta strike's distance from BTC and what the distance rule does with it (owner, 30 Nov 2026: "margin used,
   // available, delta distance of 0.14 now, user-friendly"). The distance is the market's; the rule is each account's own.
   const distance = usePoll(getDistanceDelta, 60_000, { deps: [p.accountParam] });
+  // The BTC-level delta's line (owner, 13 Dec 2026: "31.1% below → row 25% → 0.11 morning / 0.09 afternoon, phone home, small,
+  // user-friendly"): the 30-day high is read every 10 minutes on the desk, so every 5 here is plenty.
+  const btcLevel = usePoll(getBtcLevelDelta, 300_000, { deps: [p.accountParam] });
   // Four cards over today's P&L -- the two option tapes, the big-move read, BTC itself -- asked half as often as
   // their own screens ask. The window is the Pressure screen's: picked on either, it holds on both.
   const [pressureWindow, setPressureWindow] = usePressureWindow();
@@ -151,6 +154,7 @@ export function HomeScreen() {
         </button>
         {distance.data?.reading && <DistanceTile d={distance.data} oneAccount={p.accountParam !== null} />}
       </div>
+      {btcLevel.data?.reading && <BtcLevelTile setting={btcLevel.data.setting} r={btcLevel.data.reading} onOpen={() => p.go({ tab: 'more', sub: 'account' })} />}
 
       {/* The entry guards, one row over the positions (owner, 1 Dec 2026). */}
       <GuardStrip account={p.accountParam} />
@@ -308,5 +312,57 @@ export function DistanceTile({ d, oneAccount }: { d: { setting: import('@/api/de
       )}
       <span className="mt-1 block truncate text-[12px] font-semibold" style={{ color: tone }}>{state}</span>
     </div>
+  );
+}
+
+/** "morning" / "afternoon" when the table has those two sessions (the default), else S1, S2, ... */
+const sessionNames = (x: BtcLevelDeltaSetting): string[] => {
+  const hm = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const two = x.sessions.length === 2 && hm(x.sessions[0]!.from) < 13 * 60 && hm(x.sessions[1]!.from) >= 13 * 60;
+  return x.sessions.map((_, i) => (two ? (i === 0 ? 'morning' : 'afternoon') : `S${i + 1}`));
+};
+
+/**
+ * The BTC-level delta in one line on Home (owner, 13 Dec 2026: "31.1% below → row 25% → 0.11 morning / 0.09 afternoon, phone
+ * home, small, user-friendly"): how far BTC is under its 30-day high, the table's row and its delta by session -- the one in
+ * force now in bold -- with On / Off. Shown whether the rule is on or not, as the account card shows it. A tap opens Account.
+ */
+export function BtcLevelTile({ setting, r, onOpen }: { setting: BtcLevelDeltaSetting; r: BtcLevelReading; onOpen?: () => void }) {
+  const names = sessionNames(setting);
+  const row = r.level !== null ? setting.levels[r.level] : null;
+  const hd = `${setting.windowDays}-day high`;
+  const below = r.below !== null && r.below !== undefined ? `${Math.round(r.below * 10) / 10}%` : null;
+  const words = r.btc === null ? 'No BTC price now'
+    : r.high === null ? `${hd} unavailable → strategy's own`
+      : `${below} below${row ? ` → row ${row.from}%` : ''}`;
+  const tone = setting.on ? 'var(--accent)' : 'var(--muted)';
+  return (
+    <button
+      type="button" onClick={onOpen} aria-label={`BTC-level delta: ${words}${r.row ? ` → ${r.row.map((d, i) => `${d ?? 'own'} ${names[i]}`).join(' / ')}` : ''}; ${setting.on ? 'on' : 'off'}`}
+      className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-left font-[inherit] text-foreground"
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[12px] text-muted-foreground">
+          BTC level{r.high !== null && r.btc !== null ? ` · ${hd} ${Math.round(r.high).toLocaleString('en-IN')}` : ''}
+        </span>
+        <span className="block truncate text-[13.5px] tabular-nums">
+          <span className="font-semibold">{words}</span>
+          {r.row && r.high !== null && (
+            <>
+              {' → '}
+              {r.row.map((d, i) => (
+                <span key={i} data-session={names[i]} className={i === r.session ? 'font-semibold' : 'text-muted-foreground'}>
+                  {i > 0 ? ' / ' : ''}{d === null ? 'own' : d.toFixed(2)} {names[i]}
+                </span>
+              ))}
+            </>
+          )}
+        </span>
+      </span>
+      <span className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-semibold" style={{ color: tone, background: `color-mix(in srgb, ${tone} 12%, transparent)` }}>
+        {setting.on ? 'On' : 'Off'}
+      </span>
+      <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+    </button>
   );
 }

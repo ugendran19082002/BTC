@@ -12,16 +12,26 @@
  * net +₹2,644, losses ₹5,836 fewer, profit ₹3,192 less, SL hits 5,464 → 4,964, losing days' sum −₹7,249 → −₹5,073, worst
  * day unchanged (3 Dec). It fired on 4 days only -- 4 Dec +₹2,453, 5 Dec +₹848, 21 Nov +₹206, 6 Dec −₹862: crash insurance.
  *
+ * 13 Dec 2026 (owner: "under 0.6% skip add ui backend db update"): each session may also have a line underneath
+ * (`under`, blank = none): no sale while the side's own strike is closer to BTC than that -- a quick move reaches a strike
+ * that near (13 Dec: the 13:00–15:00 calls at 0.76%, 15:00–close at 0.57%, stopped on the 16:00 slide). Bucket study on the
+ * live set, 13 Oct – 11 Dec: under 0.6% after 13:00 earns ₹0.38 a trade with 11% stops (13–15) and −₹0.25 with 18% (15–close),
+ * while before 13:00 it is among the best (SL 0–1%). Replay, every session under 0.5%: net +₹432, losses ₹1,027 fewer, SL hits
+ * −210; 13–15 under 0.8% and 15–close under 0.6%: net −₹625, losses ₹3,844 fewer. Blank on every row unless set.
+ *
  * Read from the desk's own minute record (`sideReadings`, distance-delta.ts), as the replay read it; a minute it cannot
  * give sells as before. Kept per account (`DISTANCE_SKIP_KEY`); off until it is switched on. Open trades are not touched.
  */
-export type DistanceSkipRow = { from: string; to: string | null; atLeast: number };
+export type DistanceSkipRow = { from: string; to: string | null; atLeast: number; under: number | null };
 export type DistanceSkip = { on: boolean; ref: number; rows: DistanceSkipRow[] };
 export const DISTANCE_SKIP_KEY = 'signal_distance_skip';
 /** The replay's sessions and lines, offered when it is switched on. */
 export const DISTANCE_SKIP_DEFAULT: DistanceSkip = {
   on: false, ref: 0.14,
-  rows: [{ from: '07:00', to: '10:00', atLeast: 4.3 }, { from: '10:00', to: '13:00', atLeast: 3.5 }, { from: '13:00', to: '15:00', atLeast: 3 }, { from: '15:00', to: null, atLeast: 2.5 }],
+  rows: [
+    { from: '07:00', to: '10:00', atLeast: 4.3, under: null }, { from: '10:00', to: '13:00', atLeast: 3.5, under: null },
+    { from: '13:00', to: '15:00', atLeast: 3, under: null }, { from: '15:00', to: null, atLeast: 2.5, under: null },
+  ],
 };
 
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -44,6 +54,12 @@ export function distanceSkipProblems(x: unknown): string[] {
     if (r.to !== null && (typeof r.to !== 'string' || !HM.test(r.to))) { bad.push(`${n} ends at a time, HH:MM, or at the close.`); return; }
     if (r.to !== null && mins(r.to) <= mins(r.from)) bad.push(`${n} ends after it starts.`);
     if (!num(r.atLeast, 0.5, 10)) bad.push(`${n}'s line is 0.5% to 10%.`);
+    // The line underneath (13 Dec 2026): absent or blank is none; else 0.1% to 5%, and under the line above.
+    const u = (r as { under?: unknown }).under;
+    if (u !== undefined && u !== null) {
+      if (!num(u, 0.1, 5)) bad.push(`${n}'s too-close line is 0.1% to 5%, or blank for none.`);
+      else if (num(r.atLeast, 0.5, 10) && !(u < r.atLeast)) bad.push(`${n}'s too-close line is under its too-far line.`);
+    }
     if (prevEnd === null && i > 0) bad.push(`Only the last session runs to the close.`);
     else if (prevEnd !== null && mins(r.from) < prevEnd) bad.push(`${n} starts before the one above it ends.`);
     prevEnd = r.to === null ? null : mins(r.to);
@@ -62,7 +78,7 @@ export function parseDistanceSkip(raw: string | null | undefined): DistanceSkip 
 }
 /** Only the setting's own fields, as kept. */
 export const keptDistanceSkip = (v: DistanceSkip): DistanceSkip =>
-  ({ on: v.on, ref: v.ref, rows: v.rows.map((r) => ({ from: r.from, to: r.to, atLeast: r.atLeast })) });
+  ({ on: v.on, ref: v.ref, rows: v.rows.map((r) => ({ from: r.from, to: r.to, atLeast: r.atLeast, under: r.under ?? null })) });
 
 /** The session the clock is in (IST minutes of the day), or null: none covers it, and nothing is skipped. */
 export function skipRowAt(s: DistanceSkip, istMin: number): DistanceSkipRow | null {
@@ -72,12 +88,15 @@ const span = (r: DistanceSkipRow) => `${r.from}–${r.to ?? 'close'}`;
 
 /**
  * Why a sale on this side is not made now, in words; null when it is made: the rule off, no session now, no reading of
- * the side, or the side under the line.
+ * the side, or the side between the session's lines (at or over `under` where it has one, and under `atLeast`).
  */
 export function distanceSkipWhy(s: DistanceSkip, side: 'CE' | 'PE', dist: number | null, istMin: number): string | null {
   if (!s.on) return null;
   const r = skipRowAt(s, istMin);
   if (!r || dist === null) return null;
+  if (r.under !== null && r.under !== undefined && dist < r.under - 1e-9) {
+    return `distance skip: the ${side} ${s.ref} delta strike is ${dist.toFixed(2)}% from BTC, under ${r.under}% (${span(r)}) -- too close to sell now`;
+  }
   if (dist < r.atLeast - 1e-9) return null;
   return `distance skip: the ${side} ${s.ref} delta strike is ${dist.toFixed(2)}% from BTC, at or over ${r.atLeast}% (${span(r)}) -- too far out to sell now`;
 }

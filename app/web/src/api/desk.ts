@@ -269,7 +269,8 @@ export type DistanceReading = {
 export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting; reading?: DistanceReading }>(withAccount('/api/desk/distance-delta'));
 export const saveDistanceDelta = (setting: DistanceDeltaSetting) => post<{ ok: true; setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'), setting);
 /** The distance skip (7 Dec 2026, server strategy/distance-skip.ts): no new sale while its own side sits at or over the session's line from BTC. */
-export type DistanceSkipRow = { from: string; to: string | null; atLeast: number };
+/** `under` (13 Dec 2026): the too-close line, null for none -- no sale while the side is nearer BTC than it. */
+export type DistanceSkipRow = { from: string; to: string | null; atLeast: number; under: number | null };
 export type DistanceSkipSetting = { on: boolean; ref: number; rows: DistanceSkipRow[] };
 /** Each side's distance now (per cent), the session in force (null: none), and whether a sale on each side would be skipped now. */
 export type DistanceSkipReading = { at: number; ce: number | null; pe: number | null; row: DistanceSkipRow | null; skipCe: boolean; skipPe: boolean };

@@ -666,7 +666,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
 
   /*
    * The distance skip of the account asked for (7 Dec 2026, strategy/distance-skip.ts): off until set. `POST` with
-   * `{ on, ref, rows: [{ from, to, atLeast }] }`, checked, then kept; refused (400) with the reason. `GET` says the reading
+   * `{ on, ref, rows: [{ from, to, atLeast, under }] }` (`under`: the too-close line, 13 Dec 2026; null for none), checked, then kept; refused (400) with the reason. `GET` says the reading
    * now too -- each side's distance, the session in force and whether a sale on each side would be skipped -- whether the
    * rule is on or not, so the screen can show what it would do.
    */

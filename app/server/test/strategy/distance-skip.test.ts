@@ -15,7 +15,10 @@ after(async () => { await closePool(); });
 test('[critical] the setting: off until set, with the replay\'s sessions; refused in words; unreadable reads as off', () => {
   assert.deepEqual(DISTANCE_SKIP_DEFAULT, {
     on: false, ref: 0.14,
-    rows: [{ from: '07:00', to: '10:00', atLeast: 4.3 }, { from: '10:00', to: '13:00', atLeast: 3.5 }, { from: '13:00', to: '15:00', atLeast: 3 }, { from: '15:00', to: null, atLeast: 2.5 }],
+    rows: [
+      { from: '07:00', to: '10:00', atLeast: 4.3, under: null }, { from: '10:00', to: '13:00', atLeast: 3.5, under: null },
+      { from: '13:00', to: '15:00', atLeast: 3, under: null }, { from: '15:00', to: null, atLeast: 2.5, under: null },
+    ],
   });
   assert.deepEqual(distanceSkipProblems(ON), []);
   assert.match(distanceSkipProblems({ ...ON, on: 1 }).join(' '), /on or off/);
@@ -32,7 +35,28 @@ test('[critical] the setting: off until set, with the replay\'s sessions; refuse
   assert.deepEqual(parseDistanceSkip(JSON.stringify({ ...ON, rows: [{ from: 'x', to: null, atLeast: 3 }] })), DISTANCE_SKIP_DEFAULT);
   assert.deepEqual(parseDistanceSkip(null), DISTANCE_SKIP_DEFAULT);
   // Only its own fields kept.
-  assert.deepEqual(keptDistanceSkip({ ...ON, extra: 1, rows: [{ from: '07:00', to: null, atLeast: 3, note: 'x' }] } as never), { on: true, ref: 0.14, rows: [{ from: '07:00', to: null, atLeast: 3 }] });
+  assert.deepEqual(keptDistanceSkip({ ...ON, extra: 1, rows: [{ from: '07:00', to: null, atLeast: 3, note: 'x' }] } as never), { on: true, ref: 0.14, rows: [{ from: '07:00', to: null, atLeast: 3, under: null }] });
+});
+
+test('[critical] the too-close line (13 Dec 2026): saved before it existed reads as none; 0.1–5%, under the too-far line; a side nearer BTC is not sold', () => {
+  // A setting kept before 13 Dec (no `under`): read as before, every session with none -- live behaviour unchanged.
+  const old = { on: true, ref: 0.14, rows: [{ from: '07:00', to: '10:00', atLeast: 4.3 }, { from: '15:00', to: null, atLeast: 2.5 }] };
+  const read = parseDistanceSkip(JSON.stringify(old));
+  assert.deepEqual(read.rows.map((r) => r.under), [null, null]);
+  assert.equal(distanceSkipWhy(read, 'CE', 0.2, m('16:00')), null, 'no too-close line: a near strike sells as before');
+  const near: DistanceSkip = { ...ON, rows: ON.rows.map((r) => (r.from >= '13:00' ? { ...r, under: 0.6 } : r)) };
+  assert.deepEqual(distanceSkipProblems(near), []);
+  assert.match(distanceSkipProblems({ ...ON, rows: [{ from: '07:00', to: null, atLeast: 3, under: 0.05 }] }).join(' '), /too-close line is 0.1% to 5%/);
+  assert.match(distanceSkipProblems({ ...ON, rows: [{ from: '07:00', to: null, atLeast: 3, under: 3 }] }).join(' '), /under its too-far line/);
+  assert.match(distanceSkipProblems({ ...ON, rows: [{ from: '07:00', to: null, atLeast: 3, under: 'x' }] }).join(' '), /0.1% to 5%, or blank/);
+  assert.deepEqual(parseDistanceSkip(JSON.stringify(near)), near);
+  // 13 Dec 2026: the call 0.57% from BTC at 16:00 (line under 0.6%) -- skipped, said so; 0.6% exactly sells; before 13:00 no line.
+  assert.equal(distanceSkipWhy(near, 'CE', 0.57, m('16:00')), 'distance skip: the CE 0.14 delta strike is 0.57% from BTC, under 0.6% (15:00–close) -- too close to sell now');
+  assert.equal(distanceSkipWhy(near, 'CE', 0.6, m('16:00')), null);
+  assert.equal(distanceSkipWhy(near, 'PE', 0.45, m('09:00')), null, 'the morning session has no too-close line');
+  assert.match(distanceSkipWhy(near, 'PE', 2.6, m('16:00'))!, /at or over 2.5%/, 'the too-far line still holds');
+  assert.equal(distanceSkipWhy({ ...near, on: false }, 'CE', 0.2, m('16:00')), null, 'off');
+  assert.deepEqual(signalReasons('skipped', `#55 Pulled wall SELL | ${distanceSkipWhy(near, 'CE', 0.57, m('16:00'))} · block 2, from 1:00 PM`), ['distance-skip']);
 });
 
 test('[critical] the session the clock is in: from its start up to (not at) its end; the last to the close; none before 07:00', () => {

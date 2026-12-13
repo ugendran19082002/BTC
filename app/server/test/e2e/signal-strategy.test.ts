@@ -2663,6 +2663,16 @@ test('[critical] the distance skip (7 Dec 2026, "csc"): a sale is not made while
     assert.notEqual(call.status, 'skipped', call.detail);
     assert.doesNotMatch(call.detail, /distance skip/);
     assert.equal((await api('GET', '/api/desk/distance-skip')).body.setting.on, true);
+    // The too-close line (13 Dec 2026): 10:00–13:00 under 3% -- the call at 2.47% is now too near BTC: skipped, said why.
+    const near = { ...DISTANCE_SKIP_DEFAULT, on: true, rows: DISTANCE_SKIP_DEFAULT.rows.map((r) => (r.from === '10:00' ? { ...r, under: 3 } : r)) };
+    assert.equal((await api('POST', '/api/desk/distance-skip', { ...near, rows: [{ from: '07:00', to: null, atLeast: 2, under: 2.5 }] })).status, 400, 'under the too-far line');
+    assert.equal((await api('POST', '/api/desk/distance-skip', near)).status, 200);
+    assert.deepEqual((await api('GET', '/api/desk/distance-skip')).body.setting, near);
+    await runner.onSignal(signal({ dir: 'short', plan: { entryLo: 85_000, entryHi: 85_050, stop: 85_400, tp1: 84_500, tp2: 84_100, tp3: null, tpWhy: [], rr: 1.25 } }));
+    const close = (await runsOf(id)).at(-1)!;
+    assert.equal(close.status, 'skipped', close.detail);
+    assert.match(close.detail, /distance skip: the CE 0.14 delta strike is 2.4\d% from BTC, under 3% \(10:00–13:00\) -- too close to sell now/);
+    assert.deepEqual(signalReasons('skipped', close.detail), ['distance-skip']);
     // Off: the put sells again.
     assert.equal((await api('POST', '/api/desk/distance-skip', DISTANCE_SKIP_DEFAULT)).status, 200);
     await runner.onSignal(signal());
