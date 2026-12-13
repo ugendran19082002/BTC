@@ -951,9 +951,11 @@ test('[critical] the afternoon flow skip (11 Dec 2026, on by default): funding o
     await query('DELETE FROM strategy_signal_runs WHERE strategy_id = $1', [id]);
   }
 });
-test('[critical] the BTC-level delta (11 Dec 2026): the account\'s table names the delta by BTC and time; lower only keeps a lower own; off, the strategy\'s own', async () => {
+test('[critical] the BTC-level delta (11 Dec 2026; by the fall from the 30-day high, 13 Dec): the account\'s table names the delta by the fall and time; no high keeps the strategy\'s own; lower only; off, the strategy\'s own', async () => {
   await freshAccount();
-  const { BTC_LEVEL_DELTA_DEFAULT } = await import('../../src/strategy/btc-level-delta.js');
+  const { BTC_LEVEL_DELTA_DEFAULT, resetBtcHighCacheForTest } = await import('../../src/strategy/btc-level-delta.js');
+  const { flowSchema } = await import('../../src/market/flow.js');
+  await flowSchema();
   for (const [strike, pid, bid] of [[83_600, 7111, 9], [83_000, 7112, 5]] as const) {
     const symbol = `P-BTC-${strike}-${EXPIRY}`;
     paper().addProduct({ symbol, productId: pid, underlying: 'BTC', optionSide: 'PE', strike, expiryTs: EXPIRY_TS, tickSize: 0.1, lotSize: 1, contractValue: 0.001, state: 'live' });
@@ -971,9 +973,13 @@ test('[critical] the BTC-level delta (11 Dec 2026): the account\'s table names t
   };
   const r = new StrategyRunner(strategyStore(), () => clock, async () => deltas);
   const last = async () => (await runsOf('sig-level')).at(-1)!;
-  // BTC 85,000 at 10:00: the morning's 80,000+ cell is 0.05 here; the afternoon's 0.14.
-  const table = { on: true, lowerOnly: false, sessions: [{ from: '17:30', to: '13:00' }, { from: '13:00', to: '17:30' }], levels: [{ from: 0, deltas: [0.03, null] }, { from: 80_000, deltas: [0.05, 0.14] }] };
+  // BTC 85,000 at 10:00; the 30-day high 100,000 (one row a day): 15% below, the 10% row's morning cell 0.08.
+  const day = 86_400_000;
+  const perpWindow = [TEN - 31 * day, TEN] as const;
+  const table = { on: true, lowerOnly: false, windowDays: 30, sessions: [{ from: '07:00', to: '13:00' }, { from: '13:00', to: '17:30' }], levels: [{ from: 0, deltas: [0.13, null] }, { from: 10, deltas: [0.08, 0.11] }] };
   try {
+    await query('DELETE FROM perp_snapshots WHERE at > $1 AND at <= $2', perpWindow);
+    resetBtcHighCacheForTest();
     await api('POST', '/api/strategies/sig-level/enabled', { enabled: true });
     await tradingService().settings.set('scheduler_enabled', '1');
     clock = TEN;
@@ -981,21 +987,30 @@ test('[critical] the BTC-level delta (11 Dec 2026): the account\'s table names t
     assert.deepEqual((await api('GET', '/api/desk/btc-level-delta')).body.setting, BTC_LEVEL_DELTA_DEFAULT);
     await r.onSignal(signal());
     assert.match((await last()).detail, /would sell PE 83600 /);
-    // Refused in words; then on: 0.05 sells 83,000, and the line says why.
-    const bad = await api('POST', '/api/desk/btc-level-delta', { ...table, levels: [{ from: 0, deltas: [0.9, null] }] });
+    // Refused in words (the morning's limits).
+    const bad = await api('POST', '/api/desk/btc-level-delta', { ...table, levels: [{ from: 0, deltas: [0.05, null] }] });
     assert.equal(bad.status, 400);
-    assert.match(bad.body.error, /0.02 to 0.5, or blank/);
+    assert.match(bad.body.error, /0.08 to 0.13, or blank/);
     assert.equal((await api('POST', '/api/desk/btc-level-delta', table)).status, 200);
+    // On, but no perp record: the 30-day high is unavailable, the strategy's own 0.1, and the line says why.
+    await r.onSignal(signal());
+    assert.match((await last()).detail, /would sell PE 83600 /);
+    assert.match((await last()).detail, /BTC level: 30-day high unavailable: the strategy's own/);
+    // The record kept: 0.08 sells 83,000, and the line says why.
+    for (let k = 0; k < 30; k++) await query('INSERT INTO perp_snapshots (at, spot) VALUES ($1, $2)', [TEN - k * day - 3_600_000, 100_000]);
+    resetBtcHighCacheForTest();
     await r.onSignal(signal());
     const on = await last();
     assert.match(on.detail, /would sell PE 83000 /);
-    assert.match(on.detail, /BTC level: BTC 85,000 in 80,000\+, 17:30–13:00 → delta 0.05/);
+    assert.match(on.detail, /BTC level: 15% below 30-day high \(1,00,000\), row 10%, 07:00–13:00 → delta 0.08/);
     // Lower only, a cell over the strategy's own: its own 0.1 again.
-    assert.equal((await api('POST', '/api/desk/btc-level-delta', { ...table, lowerOnly: true, levels: [{ from: 0, deltas: [0.14, null] }] })).status, 200);
+    assert.equal((await api('POST', '/api/desk/btc-level-delta', { ...table, lowerOnly: true, levels: [{ from: 0, deltas: [0.13, null] }] })).status, 200);
     await r.onSignal(signal());
     assert.match((await last()).detail, /would sell PE 83600 /);
     assert.doesNotMatch((await last()).detail, /BTC level/);
   } finally {
+    await query('DELETE FROM perp_snapshots WHERE at > $1 AND at <= $2', perpWindow);
+    resetBtcHighCacheForTest();
     await api('POST', '/api/desk/btc-level-delta', BTC_LEVEL_DELTA_DEFAULT);
     await api('POST', '/api/strategies/sig-level/enabled', { enabled: false });
   }

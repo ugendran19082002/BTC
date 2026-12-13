@@ -70,7 +70,7 @@ export function AccountScreen() {
         <WipeSkipCard several={p.shown === 'all'} />
       </Panel>
 
-      {/* The BTC-level delta (11 Dec 2026): the delta by BTC price level and time session, every figure typed in. */}
+      {/* The BTC-level delta (11 Dec 2026; by % below the 30-day high since 13 Dec): the delta by the fall and time session, every figure typed in. */}
       <Panel title="BTC-level delta">
         <BtcLevelDeltaCard several={p.shown === 'all'} />
       </Panel>

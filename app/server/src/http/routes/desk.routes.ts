@@ -18,7 +18,7 @@ import { lastOptionSnapshot } from '../../market/option-snapshots.js';
 import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, optionFlowSummary, perpOiChange } from '../../market/flow.js';
 import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/distance-delta.js';
 import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
-import { btcLevelPick } from '../../strategy/btc-level-delta.js';
+import { btcHighAt, btcLevelPick } from '../../strategy/btc-level-delta.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
 import { trendGuardWhy } from '../../strategy/trend-guard.js';
 import { wipeSkipHours, wipeSkipWhy } from '../../strategy/wipe-skip.js';
@@ -761,8 +761,11 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const setting = tradingService().btcLevelDeltaSetting;
     const at = Date.now();
     const btc = lastPerp()?.price ?? null;
-    const r = btcLevelPick({ ...setting, on: true, lowerOnly: false }, btc, istMinutes(at), null);
-    return { setting, reading: { at, btc, session: r.session, level: r.level, delta: r.delta, why: r.why } };
+    const hi = await btcHighAt(at, setting.windowDays);
+    const r = btcLevelPick({ ...setting, on: true, lowerOnly: false }, btc, hi.high, istMinutes(at), null);
+    // The row's cell for every session too, for the card's line ("row 25% → S1 0.11 / S2 0.09").
+    const row = r.level !== null ? setting.levels[r.level]!.deltas : null;
+    return { setting, reading: { at, btc, high: hi.high, days: hi.days, below: r.below, session: r.session, level: r.level, row, delta: r.delta, why: r.why } };
   });
   app.post('/api/desk/btc-level-delta', async (req, reply) => {
     const res = await tradingService().setBtcLevelDelta(req.body ?? null);

@@ -1,7 +1,7 @@
 import { liveChain, WHOLE_BOARD } from '../market/chain.js';
 import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelta, sideReadings } from './distance-delta.js';
 import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from './distance-skip.js';
-import { BTC_LEVEL_DELTA_KEY, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
+import { BTC_LEVEL_DELTA_KEY, btcHighAt, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
 import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
 import { TREND_GUARD_KEY, parseTrendGuard, trendGuardWhy } from './trend-guard.js';
 import { WIPE_SKIP_KEY, parseWipeSkip, wipeSkipHours, wipeSkipWhy } from './wipe-skip.js';
@@ -949,14 +949,16 @@ export class StrategyRunner {
     const dist = parseDistanceDelta(accountSetting(svc.settings, DISTANCE_DELTA_KEY, svc.accountId));
     let pickNow = at.pick, distWords = '';
     /*
-     * The BTC-level delta (owner, 11 Dec 2026; strategy/btc-level-delta.ts): the delta read from the account's table of BTC
-     * levels by time sessions, in place of the strategy's own; a blank cell keeps it. Off until set. Read before the
-     * distance rule, which wins where it fires.
+     * The BTC-level delta (owner, 11 Dec 2026, by the fall from BTC's 30-day high since 13 Dec; strategy/btc-level-delta.ts):
+     * the delta read from the account's table of rows by time sessions, in place of the strategy's own; a blank cell keeps
+     * it. Off until set. Read before the distance rule, which wins where it fires.
      */
     const lvl = parseBtcLevelDelta(accountSetting(svc.settings, BTC_LEVEL_DELTA_KEY, svc.accountId));
     if (lvl.on && pickNow.strikeRule === 'delta') {
-      const r = btcLevelPick(lvl, snap.spot ?? null, istMinutes(now), pickNow.delta?.max ?? null);
+      const hi = await btcHighAt(now, lvl.windowDays);
+      const r = btcLevelPick(lvl, snap.spot ?? null, hi.high, istMinutes(now), pickNow.delta?.max ?? null);
       if (r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords = ` · BTC level: ${r.why}`; }
+      else if (hi.high === null) distWords = ` · BTC level: ${r.why}`;
     }
     if (dist.on && pickNow.strikeRule === 'delta') {
       const rd = await distanceReadings(now, dist.ref);
