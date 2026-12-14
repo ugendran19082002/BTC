@@ -728,6 +728,22 @@ export async function perpOiChange(nowMs: number, live: { oiContracts: number | 
   };
 }
 
+/**
+ * The perp's open interest change, per cent, over the `minutes` before `atMs − 1 min` -- the BTC-move exit's OI check
+ * (trading/move-exit.ts, 14 Dec 2026), as the study read it: `oi_usd` of the last snapshot at or before each end, each
+ * within 10 minutes of it; null when either is missing.
+ */
+export async function perpOiUsdChangePct(atMs: number, minutes: number): Promise<number | null> {
+  await flowSchema();
+  const at = async (ms: number) => {
+    const r = await one<{ at: number; oi: number }>('SELECT at, oi_usd AS oi FROM perp_snapshots WHERE at <= $1 AND oi_usd > 0 ORDER BY at DESC LIMIT 1', [ms]);
+    return r && ms - Number(r.at) <= 600_000 ? Number(r.oi) : null;
+  };
+  const t1 = atMs - 60_000;
+  const [o1, o0] = await Promise.all([at(t1), at(t1 - minutes * 60_000)]);
+  return o1 && o0 ? ((o1 - o0) / o0) * 100 : null;
+}
+
 /** One five-minute bucket of funding, OI, turnover and the book. Idempotent per bucket. */
 export async function capturePerpSnapshot(nowMs: number): Promise<{ at: number } | null> {
   await flowSchema();

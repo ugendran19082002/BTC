@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getMoveExit, saveMoveExit, type MoveExitSetting, type MoveSession } from '@/api/desk';
+import { getMoveExit, saveMoveExit, type MoveExitSetting, type MoveOiSkip, type MoveSession, type MoveSlow } from '@/api/desk';
 import { usePoll } from '@/hooks/usePoll';
 import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
@@ -26,7 +26,23 @@ const TOS: (string | null)[] = [null, '16:30'];
 const norm = (x: MoveExitSetting): MoveExitSetting => ({
   on: x.on, pct: x.pct, minutes: x.minutes, nearPct: x.nearPct, from: x.from ?? null, to: x.to ?? null,
   ...(x.sessions && x.sessions.length ? { sessions: x.sessions.map((r) => ({ from: r.from, to: r.to ?? null, pct: r.pct, minutes: r.minutes, nearPct: r.nearPct })) } : {}),
+  ...(x.oiSkip ? { oiSkip: { on: x.oiSkip.on, pct: x.oiSkip.pct, minutes: x.oiSkip.minutes } } : {}),
+  ...(x.slow ? { slow: { on: x.slow.on, pct: x.slow.pct, minutes: x.slow.minutes, nearPct: x.slow.nearPct, from: x.slow.from ?? null, to: x.slow.to ?? null } } : {}),
 });
+/*
+ * The OI check and the slow exit (owner, 14 Dec 2026: "fake move ku exit adika kudathu"; the 13 Oct - 13 Dec replay):
+ * the fast exit's hits let go while the perp's OI is rising into the move (+₹2.2k, ₹0.9k less loss); a slower test beside
+ * it, 1.5% in 90 min, strikes within 1.7%, from 09:00 (+₹5.3k, ₹8.7k less loss, worst day −6.0k → −5.1k). Off until set.
+ */
+export const OI_SKIP_OFFER: MoveOiSkip = { on: true, pct: 0, minutes: 30 };
+export const SLOW_OFFER: MoveSlow = { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null };
+const OI_PCTS = [0, 0.5, 1];
+const OI_MINUTES = [30, 60];
+const SLOW_MOVES = [1.2, 1.5, 2.0];
+const SLOW_WINDOWS = [60, 90, 120];
+const SLOW_NEARS = [1.5, 1.7, 2.0];
+const SLOW_FROMS: (string | null)[] = [null, '09:00', '12:00'];
+const SLOW_TOS: (string | null)[] = [null, '15:00'];
 const same = (a: MoveExitSetting, b: MoveExitSetting) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
 /** "From 12:00 to the 17:30 expiry" / "All day": the hours watched, in words. */
 const hoursWords = (x: MoveExitSetting) => (!x.from && !x.to ? 'All day' : `From ${x.from ?? 'the day\'s start'} to ${x.to ?? 'the 17:30 expiry'}`);
@@ -41,6 +57,9 @@ export const MOVE_CUSTOM = {
   pct: { min: 0.2, max: 5, unit: '%' },
   minutes: { min: 1, max: 60, whole: true, unit: 'min' },
   nearPct: { min: 0.2, max: 10, unit: '%' },
+  oiPct: { min: 0, max: 10, unit: '%' },
+  oiMinutes: { min: 5, max: 120, whole: true, unit: 'min' },
+  slowMinutes: { min: 10, max: 180, whole: true, unit: 'min' },
 } as const satisfies Record<string, Custom>;
 /** Why a typed figure cannot be taken, or null with the number it reads as. */
 export function customProblem(text: string, c: Custom): { why: string } | { n: number } {
@@ -196,6 +215,44 @@ function MoveRows({ rows, onChange }: { rows: RowText[]; onChange: (rows: RowTex
   );
 }
 
+/** The OI check and the slow exit (14 Dec 2026), under the move exit's own numbers: each a switch, its numbers a tap each. */
+function MoveExtras({ draft, set }: { draft: MoveExitSetting; set: (patch: Partial<MoveExitSetting>) => void }) {
+  const oi = draft.oiSkip ?? null, slow = draft.slow ?? null;
+  const setOi = (patch: Partial<MoveOiSkip>) => set({ oiSkip: { ...(oi ?? OI_SKIP_OFFER), ...patch } });
+  const setSlow = (patch: Partial<MoveSlow>) => set({ slow: { ...(slow ?? SLOW_OFFER), ...patch } });
+  return (
+    <div className="mt-1 grid gap-1.5 border-0 border-t border-solid border-border pt-2">
+      <Switch
+        label="Skip when OI is rising" checked={!!oi?.on} onCheckedChange={(v) => setOi({ on: v })}
+        description={oi?.on
+          ? `The move exit above is let go while the perp's open interest has risen more than ${oi.pct}% in ${oi.minutes} min -- new positions piling into the move, which mostly runs back. The sale keeps its own stop. The slow exit is not held back.`
+          : 'Off: every move-exit hit buys back.'}
+      />
+      {oi?.on && (
+        <>
+          <Chips label="OI rise over" value={oi.pct} choices={OI_PCTS} word={(c) => `${c}%`} onPick={(c) => setOi({ pct: c })} custom={MOVE_CUSTOM.oiPct} />
+          <Chips label="OI over" value={oi.minutes} choices={OI_MINUTES} word={(c) => `${c} min`} onPick={(c) => setOi({ minutes: c })} custom={MOVE_CUSTOM.oiMinutes} />
+        </>
+      )}
+      <Switch
+        label="Slow exit" checked={!!slow?.on} onCheckedChange={(v) => setSlow({ on: v })}
+        description={slow?.on
+          ? `${hoursWords({ ...draft, from: slow.from ?? null, to: slow.to ?? null })}: when BTC moves ${slow.pct}% against a sale within ${slow.minutes} min, the sales with a strike within ${slow.nearPct}% of BTC are bought back too -- the slow runs the fast exit misses.`
+          : 'Off: only the move exit above.'}
+      />
+      {slow?.on && (
+        <>
+          <Chips label="Slow: BTC move" value={slow.pct} choices={SLOW_MOVES} word={(c) => `${c}%`} onPick={(c) => setSlow({ pct: c })} custom={MOVE_CUSTOM.pct} />
+          <Chips label="Slow: within" value={slow.minutes} choices={SLOW_WINDOWS} word={(c) => `${c} min`} onPick={(c) => setSlow({ minutes: c })} custom={MOVE_CUSTOM.slowMinutes} />
+          <Chips label="Slow: strikes near" value={slow.nearPct} choices={SLOW_NEARS} word={(c) => `${c}%`} onPick={(c) => setSlow({ nearPct: c })} custom={MOVE_CUSTOM.nearPct} />
+          <Chips label="Slow: from" value={slow.from ?? null} choices={SLOW_FROMS} word={(c) => c ?? 'All day'} onPick={(c) => setSlow({ from: c })} />
+          <Chips label="Slow: until" value={slow.to ?? null} choices={SLOW_TOS} word={(c) => c ?? 'Expiry 17:30'} onPick={(c) => setSlow({ to: c })} />
+        </>
+      )}
+    </div>
+  );
+}
+
 export function MoveExitCard({ several = false }: { several?: boolean }) {
   const { data, error, refresh } = usePoll(getMoveExit, 30_000, { enabled: !several });
   const kept = data?.setting ?? null;
@@ -261,6 +318,7 @@ export function MoveExitCard({ several = false }: { several?: boolean }) {
               <Chips label="Until" value={draft.to ?? null} choices={TOS} word={(c) => c ?? 'Expiry 17:30'} onPick={(c) => set({ to: c })} />
             </>
           )}
+          <MoveExtras draft={draft} set={set} />
         </div>
       )}
       {rowsProblem && <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{rowsProblem}</p>}

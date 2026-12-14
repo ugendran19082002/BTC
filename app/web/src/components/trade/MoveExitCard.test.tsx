@@ -183,4 +183,41 @@ describe('BTC-move exit, a custom figure (owner, 27 Nov 2026: "add custom, 0.7%"
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveMoveExit).toHaveBeenCalledWith({ on: true, pct: 0.7, minutes: 10, nearPct: 1.5, from: null, to: null, sessions: undefined }));
   });
+
+  it('[critical] OI check and slow exit (14 Dec 2026): off and not sent until switched on; then the study\'s numbers, saved with the rest', async () => {
+    getMoveExit.mockResolvedValue({ setting: { ...OFF, on: true } });
+    render(<MoveExitCard />);
+    const oi = await screen.findByRole('switch', { name: /^Skip when OI is rising/ });
+    const slow = screen.getByRole('switch', { name: /^Slow exit/ });
+    expect(oi).toHaveAttribute('aria-checked', 'false');
+    expect(slow).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(oi);
+    expect(within(screen.getByRole('group', { name: 'OI rise over' })).getByRole('button', { name: '0%' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: 'OI over' })).getByRole('button', { name: '30 min' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(slow);
+    expect(within(screen.getByRole('group', { name: 'Slow: BTC move' })).getByRole('button', { name: '1.5%' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: 'Slow: within' })).getByRole('button', { name: '90 min' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: 'Slow: strikes near' })).getByRole('button', { name: '1.7%' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(screen.getByRole('group', { name: 'Slow: from' })).getByRole('button', { name: '09:00' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/From 09:00 to the 17:30 expiry: when BTC moves 1.5% against a sale within 90 min, the sales with a strike within 1.7% of BTC are bought back too/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveMoveExit).toHaveBeenCalledWith({
+      ...OFF, on: true, sessions: undefined,
+      oiSkip: { on: true, pct: 0, minutes: 30 },
+      slow: { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null },
+    }));
+  });
+
+  it('a kept OI check / slow exit reads as unchanged; switched off, kept off with its numbers', async () => {
+    const kept = { ...OFF, on: true, oiSkip: { on: true, pct: 0, minutes: 30 }, slow: { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null } };
+    getMoveExit.mockResolvedValue({ setting: kept });
+    render(<MoveExitCard />);
+    expect(await screen.findByRole('switch', { name: /^Slow exit/ })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: /^Slow exit/ }));
+    expect(screen.queryByRole('group', { name: 'Slow: BTC move' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveMoveExit).toHaveBeenCalledWith({ ...kept, sessions: undefined, slow: { ...kept.slow, on: false } }));
+  });
 });

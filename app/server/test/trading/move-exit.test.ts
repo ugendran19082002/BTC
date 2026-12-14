@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MOVE_EXIT_DEFAULT, MoveExitWatch, inMoveHours, keptMoveExit, moveExitProblems, moveExitWhy, movePicks, moveSettingAt, parseMoveExit, type MoveExit, type MovePick,
+  MOVE_EXIT_DEFAULT, MOVE_OI_SKIP_DEFAULT, MOVE_SLOW_DEFAULT, MoveExitWatch, inMoveHours, keptMoveExit, moveExitProblems, moveExitWhy, movePicks, moveSettingAt, oiHolds, parseMoveExit, slowPicks, type MoveExit, type MovePick,
 } from '../../src/trading/move-exit.js';
 
 /**
@@ -288,4 +288,112 @@ test('rows checked: times, numbers in range, from before until, no overlap, at m
   assert.match(p([r({}), r({ from: '11:00', to: null })]), /07:00 – 12:00 and 11:00 – 17:30 overlap/);
   assert.match(p([r({ from: '09:00', to: null }), r({ from: '13:00', to: null })]), /overlap/, 'two rows to the expiry overlap');
   assert.match(p(Array.from({ length: 7 }, (_, i) => r({ from: `0${i}:00`, to: `0${i}:30` }))), /At most 6/);
+});
+
+/*
+ * The OI check and the slow exit (owner, 14 Dec 2026: "fake move ku exit adika kudathu"; the 13 Oct - 13 Dec replay): the
+ * fast exit's hits let go while the perp's OI is rising into the move; a second, slower test (1.5% in 90 min, strikes
+ * within 1.7%, from 09:00) beside it. Both off by default and absent from a setting kept before them.
+ */
+const SLOW_ON: MoveExit = { ...LIVE, slow: { ...MOVE_SLOW_DEFAULT, on: true } };
+
+test('[critical] OI check and slow exit: off by default; a setting from before them reads as it was; checked', () => {
+  assert.equal(MOVE_OI_SKIP_DEFAULT.on, false);
+  assert.equal(MOVE_SLOW_DEFAULT.on, false);
+  assert.deepEqual(MOVE_SLOW_DEFAULT, { on: false, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null });
+  assert.deepEqual(MOVE_OI_SKIP_DEFAULT, { on: false, pct: 0, minutes: 30 });
+  assert.equal('oiSkip' in parseMoveExit(JSON.stringify(LIVE)), false);
+  assert.equal('slow' in parseMoveExit(JSON.stringify(LIVE)), false);
+  const both: MoveExit = { ...SLOW_ON, oiSkip: { on: true, pct: 0, minutes: 30 } };
+  assert.deepEqual(moveExitProblems(both), []);
+  assert.deepEqual(parseMoveExit(JSON.stringify(both)), { ...both, slow: { ...both.slow!, to: null } });
+  assert.deepEqual(keptMoveExit({ ...both, slow: { ...both.slow!, to: '17:30' } }).slow!.to, null, 'until 17:30 is the expiry');
+  const p = (x: Partial<MoveExit>) => moveExitProblems({ ...LIVE, ...x } as MoveExit).join(' ');
+  assert.match(p({ oiSkip: { on: 'y', pct: 0, minutes: 30 } as any }), /OI check is on or off/);
+  assert.match(p({ oiSkip: { on: true, pct: -1, minutes: 30 } }), /OI rise is 0% to 10%/);
+  assert.match(p({ oiSkip: { on: true, pct: 0, minutes: 2 } }), /OI window is 5 to 120/);
+  assert.match(p({ slow: { ...MOVE_SLOW_DEFAULT, pct: 9 } }), /slow exit's BTC move/);
+  assert.match(p({ slow: { ...MOVE_SLOW_DEFAULT, minutes: 200 } }), /slow exit's window is 10 to 180/);
+  assert.match(p({ slow: { ...MOVE_SLOW_DEFAULT, nearPct: 0 } }), /for the slow exit/);
+  assert.match(p({ slow: { ...MOVE_SLOW_DEFAULT, from: '9:00' } }), /slow exit's from is a time/);
+  assert.match(p({ slow: { ...MOVE_SLOW_DEFAULT, from: '15:00', to: '12:00' } }), /slow exit's from must come before until/);
+  assert.equal(parseMoveExit(JSON.stringify({ ...LIVE, slow: { ...MOVE_SLOW_DEFAULT, pct: 9 } })).on, false, 'a bad slow part: the whole setting off');
+});
+
+test('[critical] slow exit: 1.5% against in 90 min, strike within 1.7%, from 09:00 -- not before, not when off', () => {
+  const at = istAt('11:00');
+  const trades = [sale('c-near', 'CE', 61_000, { enteredAt: at - 120 * MIN }), sale('c-far', 'CE', 62_200, { enteredAt: at - 120 * MIN }), sale('p', 'PE', 59_000, { enteredAt: at - 120 * MIN })];
+  // BTC 60,000 ninety minutes ago, 60,900 now: +1.5%.
+  const px = (ms: number) => (ms <= at - 85 * MIN ? 60_000 : null);
+  assert.deepEqual(slowPicks(trades, SLOW_ON, at, 60_900, px).map((p) => [p.tradeId, p.slow]), [['c-near', true]], '61,000 is 0.2% away; 62,200 2.1%');
+  assert.deepEqual(slowPicks(trades, SLOW_ON, at, 60_850, px), [], '+1.42%: under');
+  assert.deepEqual(slowPicks(trades, SLOW_ON, istAt('08:30'), 60_900, (ms) => (ms <= istAt('08:30') - 85 * MIN ? 60_000 : null)), [], 'before 09:00');
+  assert.deepEqual(slowPicks(trades, { ...SLOW_ON, on: false }, at, 60_900, px), [], 'the move exit off');
+  assert.deepEqual(slowPicks(trades, { ...SLOW_ON, slow: { ...SLOW_ON.slow!, on: false } }, at, 60_900, px), [], 'the slow exit off');
+  assert.deepEqual(slowPicks(trades, LIVE, at, 60_900, px), [], 'none set');
+  // The fast test (0.7% in 10 min) sees nothing here: BTC was already 60,900 ten minutes ago.
+  assert.deepEqual(movePicks(trades, SLOW_ON, at, 60_900, (ms) => (ms <= at - 85 * MIN ? 60_000 : 60_900)), []);
+  const why = moveExitWhy(slowPicks(trades, SLOW_ON, at, 60_900, px)[0]!, 90);
+  assert.match(why, /^btc move exit \(slow\): BTC \+1\.50% in 90 min against the 61000 CE/);
+});
+
+test('[critical] OI check: holds only when on, the change known and over the line', () => {
+  const s: MoveExit = { ...LIVE, oiSkip: { on: true, pct: 0, minutes: 30 } };
+  assert.equal(oiHolds(s, 0.4), true);
+  assert.equal(oiHolds(s, 0), false, 'not over 0');
+  assert.equal(oiHolds(s, -1.2), false);
+  assert.equal(oiHolds(s, null), false, 'not known: the exit goes ahead');
+  assert.equal(oiHolds({ ...s, oiSkip: { ...s.oiSkip!, on: false } }, 5), false);
+  assert.equal(oiHolds(LIVE, 5), false);
+});
+
+/** A watch with the OI check / slow exit, its clock moved by hand. */
+function watch2(setting: MoveExit, oi: number | null, trades: Tr[]) {
+  let now = istAt('11:00') - 100 * MIN;
+  let px = 60_000;
+  const closed: string[] = []; const said: { n: number; slow: boolean; minutes: number }[] = []; const held: number[] = []; let oiReads = 0;
+  const gone = new Set<string>();
+  const w = new MoveExitWatch({
+    setting: () => setting, openTrades: async () => trades.filter((t) => !gone.has(t.state.tradeId)), perpNow: () => ({ price: px, at: now }),
+    oiChange: async () => { oiReads++; return oi; },
+    held: (r) => { held.push(r.oiChangePct); },
+    close: async (picks, why) => { for (const p of picks) { closed.push(why(p)); gone.add(p.tradeId); } return { closed: picks.map((p) => p.tradeId), failed: [] }; },
+    said: (r) => { said.push({ n: r.closed, slow: r.picks.every((p) => p.slow), minutes: r.s.minutes }); }, now: () => now,
+  });
+  return { w, closed, said, held, reads: () => oiReads, step: (ms: number, p: number) => { now = ms; px = p; } };
+}
+
+test('[critical] watch: OI rising lets the fast hit go (said once a minute, one read a minute); falling or not known, it closes', async () => {
+  const s: MoveExit = { ...LIVE, oiSkip: { on: true, pct: 0, minutes: 30 } };
+  const at = istAt('11:00');
+  const tr = () => [sale('c', 'CE', 60_400, { enteredAt: at - 120 * MIN })];
+  for (const [oi, want] of [[0.8, 0], [-0.5, 1], [null, 1]] as const) {
+    const c = watch2(s, oi, tr());
+    for (let t = at - 12 * MIN; t <= at - 5 * MIN; t += MIN) { c.step(t, 59_726); await c.w.tick(); }
+    c.step(at, 60_206); await c.w.tick();
+    c.step(at + 5_000, 60_210); await c.w.tick();
+    await c.w.closesDone();
+    assert.equal(c.closed.length, want, `OI ${oi}`);
+    if (oi === 0.8) { assert.deepEqual(c.held, [0.8], 'said once in the minute'); assert.equal(c.reads(), 1, 'read once in the minute'); }
+  }
+  // The check off: OI never read.
+  const off = watch2({ ...s, oiSkip: { on: false, pct: 0, minutes: 30 } }, 0.8, tr());
+  for (let t = at - 12 * MIN; t <= at - 5 * MIN; t += MIN) { off.step(t, 59_726); await off.w.tick(); }
+  off.step(at, 60_206); await off.w.tick(); await off.w.closesDone();
+  assert.equal(off.closed.length, 1); assert.equal(off.reads(), 0);
+});
+
+test('[critical] watch: the slow exit closes what the fast one missed (or the OI check let go), with its own reason and message', async () => {
+  const s: MoveExit = { ...LIVE, oiSkip: { on: true, pct: 0, minutes: 30 }, slow: { ...MOVE_SLOW_DEFAULT, on: true } };
+  const at = istAt('11:00');
+  const c = watch2(s, 0.8, [sale('c', 'CE', 61_000, { enteredAt: at - 120 * MIN }), sale('far', 'CE', 62_500, { enteredAt: at - 120 * MIN })]);
+  // A slow climb: 60,000 → 61,000 over 95 minutes, never 0.7% in 10; 1.5% over 90 minutes from about the 88th.
+  for (let k = 0; k <= 95; k++) { c.step(at - 95 * MIN + k * MIN, 60_000 + Math.round((1000 * k) / 95)); await c.w.tick(); await c.w.closesDone(); }
+  await c.w.closesDone();
+  assert.equal(c.closed.length, 1, 'the near call only, once');
+  assert.match(c.closed[0]!, /^btc move exit \(slow\): BTC \+1\.5\d% in 90 min against the 61000 CE/);
+  assert.deepEqual(c.said, [{ n: 1, slow: true, minutes: 90 }]);
+  assert.equal(c.reads(), 0, 'no fast hit: OI not read');
+  const { exitByOf } = await import('../../src/strategy/store.js');
+  assert.equal(exitByOf(c.closed[0]!, null), 'btc-move', 'History reads it as a BTC move');
 });

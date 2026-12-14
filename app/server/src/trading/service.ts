@@ -23,7 +23,7 @@ import { fillReport, worstIndex, type SquareOffFill } from './worst-first.js';
 import { istDate, startOfDayIst } from '../strategy/schedule.js';
 import type { MtmSample } from './pnl-history.js';
 import { cachedAsks, cachedQuote, candles } from '../market/delta.js';
-import { lastPerp, onPerpPrint, perpRange } from '../market/flow.js';
+import { lastPerp, onPerpPrint, perpOiUsdChangePct, perpRange } from '../market/flow.js';
 import { perpAtMinutes } from '../market/perp-minute.js';
 import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, keptMoveExit, moveExitProblems, parseMoveExit, type MoveExit, type MovePick } from './move-exit.js';
 import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type DistanceDelta } from '../strategy/distance-delta.js';
@@ -474,6 +474,9 @@ export class TradingService {
     openTrades: () => this.openTrades(),
     perpNow: () => lastPerp(),
     perpAtMinute: async (minute) => (await perpAtMinutes([minute])).get(minute) ?? null,
+    // The OI check (14 Dec 2026): read from the desk's own perp record, only while the fast exit has hits.
+    oiChange: (at, minutes) => perpOiUsdChangePct(at, minutes),
+    held: (r) => this.sayMoveHeld(r),
     close: async (picks, why) => {
       const byId = new Map(picks.map((p) => [p.tradeId, p] as const));
       const done = await this.closeAll(picks.map((p) => p.tradeId), (id) => why(byId.get(id)!), 'worst-first');
@@ -578,12 +581,19 @@ export class TradingService {
     return { ok: true, btcLevelDelta: this.btcLevelDeltaSetting };
   }
 
+  /** The OI check letting the fast exit's hits go (14 Dec 2026): the log only, once a minute at most. */
+  private sayMoveHeld(r: { picks: MovePick[]; oiChangePct: number; s: MoveExit; at: number }): void {
+    const sides = [...new Set(r.picks.map((p) => p.side))].join(' and ');
+    deskLog('info', `BTC-move exit held: OI +${r.oiChangePct.toFixed(2)}% in ${r.s.oiSkip?.minutes ?? 30} min (over ${r.s.oiSkip?.pct ?? 0}%) -- ${r.picks.length} ${sides} sales left to their own stops.`,
+      { moveExit: 'held', accountId: this.currentAccountId, picks: r.picks.length, oiChangePct: r.oiChangePct });
+  }
+
   /** A BTC-move exit, said: the log, the error page, the phone. */
   private sayMoveExit(r: { picks: MovePick[]; closed: number; failed: number; s: MoveExit; at: number }): void {
     const sides = [...new Set(r.picks.map((p) => p.side))].join(' and ');
     const move = r.picks[0]!.movePct;
     const hours = r.s.from || r.s.to ? ` (watching ${r.s.from ?? 'all night'} – ${r.s.to ?? '17:30'})` : '';
-    const message = `BTC-move exit: BTC ${move >= 0 ? '+' : ''}${move.toFixed(2)}% in ${r.s.minutes} min -- ${r.closed} of ${r.picks.length} ${sides} sales within ${r.s.nearPct}% of BTC bought back${r.failed ? `, ${r.failed} failed` : ''}${hours}.`;
+    const message = `BTC-move exit${r.picks.some((p) => p.slow) ? ' (slow)' : ''}: BTC ${move >= 0 ? '+' : ''}${move.toFixed(2)}% in ${r.s.minutes} min -- ${r.closed} of ${r.picks.length} ${sides} sales within ${r.s.nearPct}% of BTC bought back${r.failed ? `, ${r.failed} failed` : ''}${hours}.`;
     deskLog('warn', message, { moveExit: 'closed', accountId: this.currentAccountId, picks: r.picks, closed: r.closed, failed: r.failed, setting: r.s });
     noteError({ source: 'trading', level: 'warn', where: 'move-exit', message, context: { accountId: this.currentAccountId, closed: r.closed, failed: r.failed, setting: r.s } });
     if (this.notifier && this.alertsOn) this.notifier.notify(moveExitAlert(r, this.alertContext()));
