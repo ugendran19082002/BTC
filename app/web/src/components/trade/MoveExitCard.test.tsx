@@ -205,8 +205,21 @@ describe('BTC-move exit, a custom figure (owner, 27 Nov 2026: "add custom, 0.7%"
     await waitFor(() => expect(saveMoveExit).toHaveBeenCalledWith({
       ...OFF, on: true, sessions: undefined,
       oiSkip: { on: true, pct: 0, minutes: 30 },
-      slow: { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null },
+      slow: { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null, minute: true },
     }));
+  });
+
+  it('[critical] the slow exit\'s BTC price (14 Dec 2026): a kept setting without it reads as the last trade; the 1-min average a tap', async () => {
+    const kept = { ...OFF, on: true, slow: { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null } };
+    getMoveExit.mockResolvedValue({ setting: kept });
+    render(<MoveExitCard />);
+    const g = await screen.findByRole('group', { name: 'Slow: BTC price' });
+    expect(within(g).getByRole('button', { name: 'Last trade' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(within(g).getByRole('button', { name: '1-min average' }));
+    expect(screen.getByText(/one stray trade cannot fire it/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveMoveExit).toHaveBeenCalledWith({ ...kept, sessions: undefined, slow: { ...kept.slow, minute: true } }));
   });
 
   it('a kept OI check / slow exit reads as unchanged; switched off, kept off with its numbers', async () => {

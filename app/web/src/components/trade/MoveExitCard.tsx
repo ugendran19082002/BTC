@@ -27,7 +27,7 @@ const norm = (x: MoveExitSetting): MoveExitSetting => ({
   on: x.on, pct: x.pct, minutes: x.minutes, nearPct: x.nearPct, from: x.from ?? null, to: x.to ?? null,
   ...(x.sessions && x.sessions.length ? { sessions: x.sessions.map((r) => ({ from: r.from, to: r.to ?? null, pct: r.pct, minutes: r.minutes, nearPct: r.nearPct })) } : {}),
   ...(x.oiSkip ? { oiSkip: { on: x.oiSkip.on, pct: x.oiSkip.pct, minutes: x.oiSkip.minutes } } : {}),
-  ...(x.slow ? { slow: { on: x.slow.on, pct: x.slow.pct, minutes: x.slow.minutes, nearPct: x.slow.nearPct, from: x.slow.from ?? null, to: x.slow.to ?? null } } : {}),
+  ...(x.slow ? { slow: { on: x.slow.on, pct: x.slow.pct, minutes: x.slow.minutes, nearPct: x.slow.nearPct, from: x.slow.from ?? null, to: x.slow.to ?? null, minute: !!x.slow.minute } } : {}),
 });
 /*
  * The OI check and the slow exit (owner, 14 Dec 2026: "fake move ku exit adika kudathu"; the 13 Oct - 13 Dec replay):
@@ -35,7 +35,12 @@ const norm = (x: MoveExitSetting): MoveExitSetting => ({
  * it, 1.5% in 90 min, strikes within 1.7%, from 09:00 (+₹5.3k, ₹8.7k less loss, worst day −6.0k → −5.1k). Off until set.
  */
 export const OI_SKIP_OFFER: MoveOiSkip = { on: true, pct: 0, minutes: 30 };
-export const SLOW_OFFER: MoveSlow = { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null };
+export const SLOW_OFFER: MoveSlow = { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null, minute: true };
+/**
+ * What the slow exit judges BTC on (14 Dec 2026: one stray print fired it on Medium alone): the finished minute's average --
+ * every account alike, as the replay reads it -- or the last print.
+ */
+const SLOW_PRICES = [true, false] as const;
 const OI_PCTS = [0, 0.5, 1];
 const OI_MINUTES = [30, 60];
 const SLOW_MOVES = [1.2, 1.5, 2.0];
@@ -237,7 +242,7 @@ function MoveExtras({ draft, set }: { draft: MoveExitSetting; set: (patch: Parti
       <Switch
         label="Slow exit" checked={!!slow?.on} onCheckedChange={(v) => setSlow({ on: v })}
         description={slow?.on
-          ? `${hoursWords({ ...draft, from: slow.from ?? null, to: slow.to ?? null })}: when BTC moves ${slow.pct}% against a sale within ${slow.minutes} min, the sales with a strike within ${slow.nearPct}% of BTC are bought back too -- the slow runs the fast exit misses.`
+          ? `${hoursWords({ ...draft, from: slow.from ?? null, to: slow.to ?? null })}: when BTC moves ${slow.pct}% against a sale within ${slow.minutes} min, the sales with a strike within ${slow.nearPct}% of BTC are bought back too -- the slow runs the fast exit misses. ${slow.minute ? 'BTC is read as each finished minute\'s average, so one stray trade cannot fire it.' : 'BTC is read as the last trade.'}`
           : 'Off: only the move exit above.'}
       />
       {slow?.on && (
@@ -247,6 +252,7 @@ function MoveExtras({ draft, set }: { draft: MoveExitSetting; set: (patch: Parti
           <Chips label="Slow: strikes near" value={slow.nearPct} choices={SLOW_NEARS} word={(c) => `${c}%`} onPick={(c) => setSlow({ nearPct: c })} custom={MOVE_CUSTOM.nearPct} />
           <Chips label="Slow: from" value={slow.from ?? null} choices={SLOW_FROMS} word={(c) => c ?? 'All day'} onPick={(c) => setSlow({ from: c })} />
           <Chips label="Slow: until" value={slow.to ?? null} choices={SLOW_TOS} word={(c) => c ?? 'Expiry 17:30'} onPick={(c) => setSlow({ to: c })} />
+          <Chips<string> label="Slow: BTC price" value={slow.minute ? 'minute' : 'print'} choices={SLOW_PRICES.map((m) => (m ? 'minute' : 'print'))} word={(c) => (c === 'minute' ? '1-min average' : 'Last trade')} onPick={(c) => setSlow({ minute: c === 'minute' })} />
         </>
       )}
     </div>

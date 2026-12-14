@@ -54,7 +54,17 @@ export type MoveExit = {
   slow?: MoveSlow | null;
 };
 export type MoveOiSkip = { on: boolean; pct: number; minutes: number };
-export type MoveSlow = { on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null };
+export type MoveSlow = {
+  on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null;
+  /**
+   * Judged on the finished minute's average price (owner, 14 Dec 2026: at 14:11:54 one stray print, 46,850 -- under the
+   * minute's own low -- fired it on Medium alone, −1.504% against a 1.50% line; the other three looked a second later and
+   * saw −1.42%): BTC now = the last finished minute's vwap (`trade_flow_1m`), BTC then = the minute finished before the
+   * window's start -- as the replay reads it. Every account sees the same two numbers. Absent or false: the last print, as
+   * before.
+   */
+  minute?: boolean;
+};
 /** What the 14 Dec study chose, offered when switched on; off until then. */
 export const MOVE_OI_SKIP_DEFAULT: MoveOiSkip = { on: false, pct: 0, minutes: 30 };
 export const MOVE_SLOW_DEFAULT: MoveSlow = { on: false, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null };
@@ -164,6 +174,7 @@ export function moveExitProblems(x: unknown): string[] {
     if (!num(o.pct, MOVE_PCT_MIN, MOVE_PCT_MAX)) bad.push(`The slow exit's BTC move is ${MOVE_PCT_MIN}% to ${MOVE_PCT_MAX}%.`);
     if (!num(o.minutes, MOVE_SLOW_MINUTES_MIN, MOVE_SLOW_MINUTES_MAX) || !Number.isInteger(o.minutes)) bad.push(`The slow exit's window is ${MOVE_SLOW_MINUTES_MIN} to ${MOVE_SLOW_MINUTES_MAX} whole minutes.`);
     if (!num(o.nearPct, MOVE_NEAR_MIN, MOVE_NEAR_MAX)) bad.push(`How near a strike must be for the slow exit is ${MOVE_NEAR_MIN}% to ${MOVE_NEAR_MAX}% of BTC.`);
+    if (o.minute !== undefined && typeof o.minute !== 'boolean') bad.push('The slow exit\'s minute average is on or off.');
     if (!time(o.from)) bad.push('The slow exit\'s from is a time, HH:MM (IST), or all day.');
     if (!time(o.to)) bad.push('The slow exit\'s until is a time, HH:MM (IST), or the expiry.');
     if (typeof o.from === 'string' && typeof o.to === 'string' && HHMM.test(o.from) && HHMM.test(o.to)
@@ -184,7 +195,10 @@ export function keptMoveExit(v: MoveExit): MoveExit {
     on: v.on, pct: v.pct, minutes: v.minutes, nearPct: v.nearPct, from: v.from ?? null, to: v.to ?? null, ...(rows ? { sessions: rows } : {}),
     // The OI check and the slow exit (14 Dec 2026): kept only when given, so a setting from before them reads as it was.
     ...(v.oiSkip ? { oiSkip: { on: v.oiSkip.on, pct: v.oiSkip.pct, minutes: v.oiSkip.minutes } } : {}),
-    ...(v.slow ? { slow: { on: v.slow.on, pct: v.slow.pct, minutes: v.slow.minutes, nearPct: v.slow.nearPct, from: v.slow.from ?? null, to: v.slow.to && v.slow.to !== '17:30' ? v.slow.to : null } } : {}),
+    ...(v.slow ? { slow: {
+      on: v.slow.on, pct: v.slow.pct, minutes: v.slow.minutes, nearPct: v.slow.nearPct, from: v.slow.from ?? null, to: v.slow.to && v.slow.to !== '17:30' ? v.slow.to : null,
+      ...(typeof v.slow.minute === 'boolean' ? { minute: v.slow.minute } : {}),
+    } } : {}),
   };
 }
 
@@ -278,6 +292,8 @@ export type MoveExitDeps = {
   perpNow: () => { price: number; at: number } | null;
   /** The perp's price in a past minute from the record (`perpAtMinutes`), for a window older than the samples kept. */
   perpAtMinute?: (minute: number) => Promise<number | null>;
+  /** The perp's average price in each of these minutes from the record (`perpAtMinutes`): the slow exit by the minute (14 Dec 2026). */
+  perpMinutes?: (minutes: number[]) => Promise<Map<number, number>>;
   /**
    * The perp's open interest change, per cent, over the `minutes` before `at − 1 min` (`perp_snapshots.oi_usd`), null when
    * not known: the OI check (14 Dec 2026). Absent: the check never holds an exit back.
@@ -303,6 +319,8 @@ export class MoveExitWatch {
   /** The OI change by minute (14 Dec 2026): a DB read once a minute at most, and only when the fast exit has hits. */
   private oiCache: { minute: number; minutes: number; v: number | null } | null = null;
   private heldSaid = -1;
+  /** The minutes' average prices read for the slow exit by the minute (14 Dec 2026): only prices known are kept. */
+  private readonly vwapCache = new Map<number, number>();
   private ticking = false;
   /** The closes sent by the last look that named any, while they run: for a test to wait on. */
   private running: Promise<void> | null = null;
@@ -322,6 +340,34 @@ export class MoveExitWatch {
     while (lo <= hi) { const m = (lo + hi) >> 1; if (xs[m]!.at <= ms) { k = m; lo = m + 1; } else hi = m - 1; }
     // A sample a minute older than the moment is no price for it.
     return k >= 0 && ms - xs[k]!.at <= 60_000 ? xs[k]!.px : null;
+  }
+
+  /**
+   * The slow exit judged on finished minutes (14 Dec 2026): BTC now = the minute finished before now, BTC then = the minute
+   * finished before the window's start (`max(now − minutes, the sale's entry)`), each its average price from the record.
+   * Nothing is judged until the last minute is on the record; minutes not known are read together, once.
+   */
+  private async slowByMinute(trades: readonly Pick<TradeRecord, 'state' | 'plan'>[], s: MoveExit, now: number): Promise<MovePick[]> {
+    const w = s.slow;
+    if (!s.on || !w?.on || !inMoveHours(w, now) || !this.d.perpMinutes) return [];
+    const finished = (ms: number) => Math.floor(ms / 60_000) * 60_000 - 60_000;
+    const read = async (ms: readonly number[]) => {
+      const want = [...new Set(ms)].filter((m) => !this.vwapCache.has(m));
+      if (!want.length) return;
+      const got = await this.d.perpMinutes!(want).catch(() => new Map<number, number>());
+      for (const [m, v] of got) if (v > 0) this.vwapCache.set(m, v);
+      if (this.vwapCache.size > 600) for (const k of [...this.vwapCache.keys()].slice(0, 300)) this.vwapCache.delete(k);
+    };
+    const last = finished(now);
+    await read([last]);
+    const nowPx = this.vwapCache.get(last);
+    if (nowPx === undefined) return [];
+    const need: number[] = [];
+    const pxAt = (ms: number): number | null => { const m = finished(ms); const v = this.vwapCache.get(m); if (v === undefined) { need.push(m); return null; } return v; };
+    const first = slowPicks(trades, s, now, nowPx, pxAt);
+    if (!need.length) return first;
+    await read(need);
+    return slowPicks(trades, s, now, nowPx, pxAt);
   }
 
   /** One look. Never throws. Returns the trades it sent to be closed. */
@@ -349,13 +395,15 @@ export class MoveExitWatch {
         needed.add(minute);
         return null;
       };
+      // The slow exit by the minute (14 Dec 2026): the finished minutes' average prices, not the last print.
+      const byMinute = !!s.slow?.on && !!s.slow.minute;
       let fast = movePicks(trades, s, now, fresh.price, pxAt);
-      let slow = slowPicks(trades, s, now, fresh.price, pxAt);
+      let slow = byMinute ? await this.slowByMinute(trades, s, now) : slowPicks(trades, s, now, fresh.price, pxAt);
       if (needed.size && this.d.perpAtMinute) {
         for (const m of needed) this.minuteCache.set(m, await this.d.perpAtMinute(m).catch(() => null));
         if (this.minuteCache.size > 240) for (const k of [...this.minuteCache.keys()].slice(0, 120)) this.minuteCache.delete(k);
         fast = movePicks(trades, s, now, fresh.price, pxAt);
-        slow = slowPicks(trades, s, now, fresh.price, pxAt);
+        if (!byMinute) slow = slowPicks(trades, s, now, fresh.price, pxAt);
       }
       // The OI check (14 Dec 2026): the fast exit's hits let go while OI is rising into the move; the slow exit's are not.
       if (fast.length && s.oiSkip?.on && this.d.oiChange) {

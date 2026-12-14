@@ -397,3 +397,51 @@ test('[critical] watch: the slow exit closes what the fast one missed (or the OI
   const { exitByOf } = await import('../../src/strategy/store.js');
   assert.equal(exitByOf(c.closed[0]!, null), 'btc-move', 'History reads it as a BTC move');
 });
+
+/*
+ * The slow exit by the minute (owner, 14 Dec 2026): at 14:11:54 one stray print (46,850, under the minute's own low) fired
+ * it on Medium alone (−1.504% on a 1.50% line). Judged on finished minutes' averages, a print cannot, and every account
+ * sees the same numbers.
+ */
+test('[critical] slow exit by the minute: one stray print does not fire it; the minute average past the line does', async () => {
+  const at = istAt('14:11') + 54_000;
+  const s: MoveExit = { ...LIVE, slow: { ...MOVE_SLOW_DEFAULT, on: true, minute: true } };
+  assert.deepEqual(moveExitProblems(s), []);
+  assert.equal(parseMoveExit(JSON.stringify(s)).slow!.minute, true);
+  assert.match(moveExitProblems({ ...s, slow: { ...s.slow!, minute: 'yes' as any } }).join(' '), /minute average is on or off/);
+  const fin = (ms: number) => Math.floor(ms / 60_000) * 60_000 - 60_000;
+  const run = async (minuteNow: number) => {
+    const reads: number[][] = []; const closed: string[] = [];
+    const tr = [sale('p', 'PE', 46_400, { enteredAt: at - 120 * MIN })];
+    const w = new MoveExitWatch({
+      setting: () => s, openTrades: async () => tr, perpNow: () => ({ price: 46_850, at }), now: () => at,
+      perpMinutes: async (ms) => { reads.push([...ms]); return new Map(ms.map((m) => [m, m === fin(at) ? minuteNow : 47_565] as const)); },
+      close: async (picks, why) => { for (const p of picks) closed.push(why(p)); return { closed: picks.map((p) => p.tradeId), failed: [] }; },
+    });
+    await w.tick(); await w.closesDone();
+    return { closed, reads };
+  };
+  const stray = await run(46_947); // the 14:11 minute's average: −1.30%
+  assert.equal(stray.closed.length, 0, 'the print at 46,850 is not the price judged');
+  assert.deepEqual(stray.reads, [[fin(at)], [fin(at - 90 * MIN)]], 'now first, then the window start, each once');
+  const real = await run(46_850); // the minute itself averaged −1.50%
+  assert.equal(real.closed.length, 1);
+  assert.match(real.closed[0]!, /^btc move exit \(slow\): BTC -1\.50% in 90 min against the 46400 PE/);
+});
+
+test('slow exit by the minute: nothing judged until the last minute is on the record; known minutes not read again', async () => {
+  const at = istAt('11:00') + 5_000;
+  const s: MoveExit = { ...LIVE, slow: { ...MOVE_SLOW_DEFAULT, on: true, minute: true } };
+  let have = false; const reads: number[][] = []; let now = at;
+  const w = new MoveExitWatch({
+    setting: () => s, openTrades: async () => [sale('c', 'CE', 61_000, { enteredAt: at - 120 * MIN })], perpNow: () => ({ price: 60_900, at: now }), now: () => now,
+    perpMinutes: async (ms) => { reads.push([...ms]); return new Map(ms.filter((m) => have || m !== Math.floor(at / 60_000) * 60_000 - 60_000).map((m) => [m, 60_000] as const)); },
+    close: async (picks) => ({ closed: picks.map((p) => p.tradeId), failed: [] }),
+  });
+  assert.deepEqual(await w.tick(), [], 'the last minute not written yet');
+  have = true; now = at + 5_000;
+  await w.tick();
+  now = at + 10_000;
+  await w.tick();
+  assert.equal(reads.length, 3, 'the last minute asked again until known; the window start once');
+});

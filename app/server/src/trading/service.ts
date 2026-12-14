@@ -474,6 +474,8 @@ export class TradingService {
     openTrades: () => this.openTrades(),
     perpNow: () => lastPerp(),
     perpAtMinute: async (minute) => (await perpAtMinutes([minute])).get(minute) ?? null,
+    // The slow exit by the minute (14 Dec 2026): the record's minute averages, read together.
+    perpMinutes: (minutes) => perpAtMinutes(minutes),
     // The OI check (14 Dec 2026): read from the desk's own perp record, only while the fast exit has hits.
     oiChange: (at, minutes) => perpOiUsdChangePct(at, minutes),
     held: (r) => this.sayMoveHeld(r),

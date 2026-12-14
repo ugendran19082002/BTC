@@ -261,7 +261,8 @@ export type MoveExitSetting = {
 };
 export type MoveSession = { from: string; to: string | null; pct: number; minutes: number; nearPct: number };
 export type MoveOiSkip = { on: boolean; pct: number; minutes: number };
-export type MoveSlow = { on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null };
+/** `minute` (14 Dec 2026): judged on finished minutes' average prices, not the last print. */
+export type MoveSlow = { on: boolean; pct: number; minutes: number; nearPct: number; from?: string | null; to?: string | null; minute?: boolean };
 export const getMoveExit = () => json<{ setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'));
 export const saveMoveExit = (setting: MoveExitSetting) => post<{ ok: true; setting: MoveExitSetting }>(withAccount('/api/desk/move-exit'), setting);
 /** The distance rule (30 Nov 2026, server strategy/distance-delta.ts): a smaller delta while the reference strike is near BTC or closing in. */
