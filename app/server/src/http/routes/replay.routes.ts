@@ -7,6 +7,8 @@ import { rows } from '../../db/pool.js';
 import { EXIT_KINDS, realSignals, realTrades, type ExitKind } from '../../replay/real.js';
 import { sumReal, sumReplay, type ReplaySkips, type SignalCompare } from '../../replay/skip-reasons.js';
 import type { SignalCounts } from '../../strategy/signal-reasons.js';
+import { BURST_BUY_2_KEY, BURST_BUY_KEY, parseBurstBuy } from '../../strategy/burst-buy.js';
+import { burstOfDay, type BurstAccount, type BurstReplayRow } from '../../replay/burst.js';
 import { changesBetween } from '../../replay/changes.js';
 import { planOf, secondsPerDay, settingsDiff, settingsNow, workerState, type DayState, type PlanCell } from '../../replay/plan.js';
 import {
@@ -184,6 +186,46 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     return { from: days[0], to: today, account, with: p.with, marks };
   });
 
+  /*
+   * Burst buys in the replay (owner, 15 Dec 2026: "add enable/disable replay for burst buy"): each day's burst buys worked
+   * out from the replayed closes of every account (a burst is desk-wide, whichever account is shown), with the burst-buy
+   * settings as they are now (`replay/burst.ts`). A day counts the closes of the accounts replayed with the settings
+   * picked; `counted` says which. Read-only; a finished day's answer is kept in memory.
+   */
+  app.get('/api/replay/burst', async (req, reply) => {
+    const range = rangeOf(req.query, reply);
+    if ('error' in range) return range;
+    const account = accountOf(req.query);
+    const all = accountsOf(null);
+    const p = await pickOf(req.query, all);
+    if ('error' in p) return refuse(reply, 404, p);
+    const [trades, saved, st] = await Promise.all([
+      replayTrades(range.from, range.to, null, p.pick), replayDays(range.from, range.to, null, p.pick),
+      rows<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key LIKE 'signal_burst_buy%'"),
+    ]);
+    // As the desk reads it: the desk-wide setting, else the account's own.
+    const settingOf = (key: string, id: number) => {
+      const v = st.find((r) => r.key === key)?.value ?? st.find((r) => r.key === `${key}@${id}`)?.value ?? null;
+      return v === null ? null : parseBurstBuy(v);
+    };
+    const accs: BurstAccount[] = all.map((id) => ({ id, rule: settingOf(BURST_BUY_KEY, id), rule2: settingOf(BURST_BUY_2_KEY, id) }));
+    const now = Date.now();
+    const days = [];
+    for (const d of daysOf(range.from, range.to)) {
+      const counted = [...new Set(saved.filter((x) => x.day === d).map((x) => x.account))].sort((a, b) => a - b);
+      if (!counted.length) { days.push({ day: d, counted, book: null, rows: [] as BurstReplayRow[], ...burstSum([]) }); continue; }
+      const hits = trades.filter((t) => t.day === d).map((t) => ({ at: t.exitAt, side: t.side, by: t.by }));
+      const r = await burstOfDay(d, hits, accs, now);
+      const shown = account === null ? r.rows : r.rows.filter((x) => x.account === account);
+      days.push({ day: d, counted, book: r.book10s ? '10s' as const : '1m' as const, rows: shown, ...burstSum(shown) });
+    }
+    return {
+      from: range.from, to: range.to, account, with: p.with, accounts: all,
+      rules: { 1: accs[0]?.rule ?? null, 2: accs[0]?.rule2 ?? null },
+      days, totals: burstSum(days.flatMap((d) => d.rows)),
+    };
+  });
+
   app.get('/api/replay/trades', async (req, reply) => {
     const range = rangeOf(req.query, reply);
     if ('error' in range) return range;
@@ -270,4 +312,18 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     if (!(await cancelRun(id))) return refuse(reply, 409, { error: 'That run is not waiting or running.' });
     return { ok: true };
   });
+}
+
+/** The money of some burst rows: net, loss, buys (an account's trigger bought), rows bought (`legRows`), wins, skipped; and per rule. */
+export function burstSum(xs: readonly BurstReplayRow[]) {
+  const one = (ys: readonly BurstReplayRow[]) => {
+    const got = ys.filter((x) => x.status !== 'skipped');
+    const key = (x: BurstReplayRow) => `${x.account}|${x.ruleNo}|${x.side}|${x.triggerAt}`;
+    return {
+      net: got.reduce((n, x) => n + x.netInr, 0), loss: got.reduce((n, x) => n + Math.min(0, x.netInr), 0),
+      buys: new Set(got.map(key)).size, legRows: got.length, wins: got.filter((x) => x.netInr > 0).length,
+      open: got.filter((x) => x.status === 'open').length, skipped: new Set(ys.filter((x) => x.status === 'skipped').map(key)).size,
+    };
+  };
+  return { ...one(xs), byRule: { 1: one(xs.filter((x) => x.ruleNo === 1)), 2: one(xs.filter((x) => x.ruleNo === 2)) } };
 }

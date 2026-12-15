@@ -162,10 +162,12 @@ export type BurstDeps = {
 
 const CV = 0.001;
 const chargesInr = (price: number, lots: number, spot: number | null) => fillChargesUsd({ price, contracts: lots, contractValue: CV, spot }).totalUsd * USDINR;
-const money = (entry: number, exit: number, lots: number, spotIn: number | null, spotOut: number | null) => {
+/** A row's money in rupees, bought at `entry` and sold at `exit` (the replay's burst buys count it the same way). */
+export const burstMoney = (entry: number, exit: number, lots: number, spotIn: number | null, spotOut: number | null) => {
   const gross = (exit - entry) * lots * CV * USDINR, ch = chargesInr(entry, lots, spotIn) + chargesInr(exit, lots, spotOut);
   return { gross, charges: ch, net: gross - ch };
 };
+const money = burstMoney;
 
 export const dbDeps = (accounts: BurstDeps['accounts'], desk?: BurstDeps['desk']): BurstDeps => ({
   now: () => Date.now(),

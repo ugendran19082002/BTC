@@ -23,6 +23,12 @@ export type { Mode };
 /** The replay engine's version: a replay made by another is run again. The worker writes the one it is. */
 export const ENGINE = 'study-1';
 
+/**
+ * Settings the replay engine does not read, left out of a replay's settings: changing one does not make a saved replay
+ * old. The burst buys (15 Dec 2026) are worked out from a replay when the screen asks (`burst.ts`), with today's.
+ */
+const NOT_REPLAYED = new Set(['signal_burst_buy', 'signal_burst_buy_2']);
+
 /** One account's settings as one value: its own settings and the desk-wide ones, its strategies (switch and config). */
 export function settingsOfAccount(seen: readonly Seen[], account: number): { settings: Record<string, unknown>; strategies: Record<string, unknown> } {
   const settings: Record<string, unknown> = {};
@@ -33,6 +39,7 @@ export function settingsOfAccount(seen: readonly Seen[], account: number): { set
       // An account's own value (`key@N`) wins over the desk-wide one (`key`), whichever is read first.
       const own = s.key.endsWith(`@${account}`), desk = !/@\d+$/.test(s.key);
       const base = s.key.replace(/@\d+$/, '');
+      if (NOT_REPLAYED.has(base)) continue;
       if (own) { settings[base] = s.value; ownKeys.add(base); } else if (desk && !ownKeys.has(base)) settings[base] = s.value;
     } else if (s.account === account) {
       // The name is a label; it does not change a trade.
