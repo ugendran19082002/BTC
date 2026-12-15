@@ -220,6 +220,38 @@ test('[critical] the rows (owner\'s example): 12 lots in 3 rows -- 4 and 4 at +1
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] each row its accounts (owner: "row la account choose"): a row bought only on its accounts, none chosen is every account; an account no row is for writes nothing', async () => {
+  assert.deepEqual(B.burstBuyProblems({ ...rule, legs: [{ lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [] }] }), ['Row 1: its accounts are one or more accounts, each once, or every account.']);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, legs: [{ lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [2, 2] }] }), ['Row 1: its accounts are one or more accounts, each once, or every account.']);
+  assert.deepEqual(B.keptBurstBuy({ ...rule, legs: [{ lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [3, 1] }] }).legs[0]!.accounts, [1, 3]);
+  assert.equal('accounts' in B.keptBurstBuy({ ...rule, legs: [{ lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: null }] }).legs[0]!, false, 'every account: nothing kept');
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  const legs = [
+    { lots: 25, targetPct: 100, stopPct: 50, holdMin: null, trail: null },
+    { lots: 5, targetPct: null, stopPct: 50, holdMin: null, trail: null, accounts: [1, 3] },
+    { lots: 7, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [9] },
+  ];
+  const one = { ...rule, legs };
+  const w = W.startBurstWatch({
+    now: () => e, accounts: () => [1, 2, 3, 4].map((id) => ({ id, rule: one })), inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => [],
+  });
+  await w.buy('CE', e - 30_000, 125, e);
+  const made = await rows<{ a: string; leg: number; lots: number }>('SELECT broker_account_id AS a, leg, lots FROM burst_buys ORDER BY broker_account_id, leg');
+  assert.deepEqual(made.map((x) => [Number(x.a), x.leg, x.lots]), [[1, 1, 25], [1, 2, 5], [2, 1, 25], [3, 1, 25], [3, 2, 5], [4, 1, 25]]);
+  // A row only for account 9: accounts 1-4 with no other row would write nothing at all.
+  await query('DELETE FROM burst_buys');
+  const w2 = W.startBurstWatch({
+    now: () => e, accounts: () => [{ id: 1, rule: { ...rule, legs: [legs[2]!] } }], inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => [],
+  });
+  await w2.buy('CE', e - 30_000, 125, e);
+  assert.equal((await rows('SELECT 1 FROM burst_buys')).length, 0);
+  w.stop(); w2.stop();
+});
+
 test('[critical] live: each row its own buy on the desk at the offer + 2%, its fill what it cost; at its exit the desk closes it, at the close\'s fill; refused or not filled: said, nothing followed', async () => {
   await W.burstSchema();
   await query('DELETE FROM burst_buys');

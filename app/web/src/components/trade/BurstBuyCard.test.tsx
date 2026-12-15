@@ -42,7 +42,7 @@ describe('Burst buy', () => {
     expect(screen.getByRole('radio', { name: 'Paper' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByText(/No order is sent to Delta/)).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Burst buy exit rows' })).toBeNull();
-    expect(screen.getByLabelText('Burst buy now')).toHaveTextContent('Hits in the last 3 min: CE 12/125 (last 10:02) · PE 3/125 · rule off');
+    expect(screen.getByLabelText('Burst buy now')).toHaveTextContent('Hits in the last 3 min, all accounts together: CE 12/125 (last 10:02) · PE 3/125 · rule off');
     expect(screen.getByText('No trigger today.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   });
@@ -136,8 +136,27 @@ describe('Burst buy', () => {
     expect(getBurstBuy).toHaveBeenCalledWith(1);
   });
 
+  it('[critical] each row its accounts: All by default; a name chosen buys that row on it only; none left is All again; kept with the setting', async () => {
+    getBurstBuy.mockResolvedValue(view({ ...OFF, on: true, legs: [{ lots: 25, targetPct: 100, stopPct: 50, holdMin: null, trail: null }] }));
+    render(<BurstBuyCard accounts={[{ id: 1, name: 'High' }, { id: 2, name: 'Medium' }]} />);
+    const pick = await screen.findByRole('group', { name: 'Row 1 accounts' });
+    expect(within(pick).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Burst buy total lots')).toHaveTextContent('Total 25 lots in 1 row · each trigger: High 25, Medium 25');
+    fireEvent.click(within(pick).getByRole('button', { name: 'Medium' }));
+    expect(within(pick).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(pick).getByRole('button', { name: 'Medium' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText('Burst buy total lots')).toHaveTextContent('each trigger: High 0, Medium 25');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
+    expect(saveBurstBuy.mock.calls[0]![0].legs).toEqual([{ lots: 25, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [2] }]);
+    // Medium off again: no account left is every account.
+    fireEvent.click(within(screen.getByRole('group', { name: 'Row 1 accounts' })).getByRole('button', { name: 'Medium' }));
+    expect(within(screen.getByRole('group', { name: 'Row 1 accounts' })).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+    expect(legWords({ lots: 5, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [1, 7] }, [{ id: 1, name: 'High' }])).toBe('5 lots: +100%, −50%, to the end · on High, #7');
+  });
+
   it('fromDraft and the row in words', () => {
-    const d = { on: true, mode: 'paper' as const, hits: '125', windowMin: '3', rearmMin: '30', flowMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '4', targetPct: '', stopPct: '50', holdMin: '', move: '20', by: '10', unit: 'pt' as const }] };
+    const d = { on: true, mode: 'paper' as const, hits: '125', windowMin: '3', rearmMin: '30', flowMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '4', targetPct: '', stopPct: '50', holdMin: '', move: '20', by: '10', unit: 'pt' as const, accounts: null }] };
     expect(fromDraft(d).setting).toMatchObject({ flowMax: null, legs: [{ lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 20, by: 10, unit: 'pt' } }] });
     expect(fromDraft({ ...d, delta: '1.2' }).why).toBe('The delta is 0.10 to 0.95.');
     expect(fromDraft({ ...d, legs: [{ ...d.legs[0]!, lots: '300' }, { ...d.legs[0]!, lots: '300' }] }).why).toBe("The rows' lots together are at most 500 (now 600).");

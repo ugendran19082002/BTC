@@ -353,7 +353,8 @@ export const recomputeSessionLimit = (account?: number | null) =>
  * account following it (its own menu since 15 Dec), and every account's buys listed.
  */
 export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' };
-export type BurstLeg = { lots: number; targetPct: number | null; stopPct: number | null; holdMin: number | null; trail: BurstTrail | null };
+/** `accounts`: the accounts the row buys on (15 Dec 2026, "row la account choose"); missing or null: every account. */
+export type BurstLeg = { lots: number; targetPct: number | null; stopPct: number | null; holdMin: number | null; trail: BurstTrail | null; accounts?: number[] | null };
 export type BurstBuySetting = {
   on: boolean; mode: 'paper' | 'live'; hits: number; windowMin: number; rearmMin: number; flowMax: number | null;
   delta: number; legs: BurstLeg[]; lastEntry: string;

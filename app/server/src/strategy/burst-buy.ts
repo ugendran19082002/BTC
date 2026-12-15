@@ -47,7 +47,14 @@ export type BurstLeg = {
   holdMin: number | null;
   /** null: the stop stays where it was put. */
   trail: BurstTrail | null;
+  /**
+   * The accounts this row buys on (owner, 15 Dec 2026: "row la account choose"); missing or null: every account the desk
+   * runs. Kept only when chosen, so a row from before reads as every account.
+   */
+  accounts?: number[] | null;
 };
+/** Whether a row buys on this account. */
+export const legOnAccount = (l: BurstLeg, account: number): boolean => !l.accounts || l.accounts.includes(account);
 export const BURST_LEGS_MAX = 6;
 export type BurstBuy = {
   on: boolean;
@@ -96,6 +103,10 @@ function legProblems(l: unknown, n: number): string[] {
     }
     if (v.stopPct === null) bad.push(`Row ${n}: a trail moves the stop: give the stop too.`);
   }
+  const a = v.accounts;
+  if (a !== null && a !== undefined && (!Array.isArray(a) || a.length < 1 || a.length > 50 || !a.every((x) => int(x, 1, 2 ** 31 - 1)) || new Set(a).size !== a.length)) {
+    bad.push(`Row ${n}: its accounts are one or more accounts, each once, or every account.`);
+  }
   return bad;
 }
 /** What is wrong with a setting, in words; empty when it can be kept. */
@@ -128,6 +139,7 @@ export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
       trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
+      ...(Array.isArray(l.accounts) ? { accounts: [...l.accounts].sort((x, y) => x - y) } : {}),
     })),
     lastEntry: v.lastEntry,
   };

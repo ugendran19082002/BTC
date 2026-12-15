@@ -7,6 +7,7 @@ import { kindOfTrade } from '../replay/real.js';
 import {
   BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, pickBurstStrike, sessionContract, sessionEndOf,
   type BookRow, type BurstBuy, type BurstLeg,
+  legOnAccount,
 } from '../strategy/burst-buy.js';
 
 /**
@@ -192,6 +193,7 @@ export class BurstWatch {
     const contract = sessionContract(buyAt);
     for (const a of this.d.accounts().filter((x) => x.rule.on)) {
       const s = keptBurstBuy(a.rule);
+      if (!s.legs.some((l) => legOnAccount(l, a.id))) continue;   // no row buys on this account: nothing written
       const base = { account: a.id, mode: s.mode, side, triggerAt, hits, flow, setting: s };
       if (s.flowMax !== null && !(flow < s.flowMax)) { await insert({ ...base, status: 'skipped', skipWhy: `flow rising ${flow.toFixed(2)}, not under ${s.flowMax}` }); continue; }
       const k = pickBurstStrike(book, side, contract, s.delta);
@@ -201,6 +203,7 @@ export class BurstWatch {
       if (s.mode === 'live' && !desk) { await insert({ ...base, status: 'skipped', skipWhy: 'live, but this account\'s desk is not running here: nothing sent' }); continue; }
       const row = { ...base, symbol: k.symbol, strike, delta: k.delta, entryAt: buyAt, entry: k.ask!, spotIn: k.spot, endAt: sessionEndOf(contract), checkedAt: buyAt };
       for (const [i, l] of s.legs.entries()) {
+        if (!legOnAccount(l, a.id)) continue;   // the row is for other accounts
         const leg = { n: i + 1, of: s.legs.length, rule: l };
         if (!desk) { await insert({ ...row, status: 'open', lots: l.lots, leg }); continue; }
         const r = await desk.place({
