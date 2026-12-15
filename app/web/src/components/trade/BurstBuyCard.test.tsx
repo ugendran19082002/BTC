@@ -68,7 +68,7 @@ describe('Burst buy', () => {
         { lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null },
         { lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 50, by: 25, unit: 'pct' } },
       ],
-    }));
+    }, 1));
   });
 
   it('a row taken off; the last one cannot be', async () => {
@@ -87,7 +87,7 @@ describe('Burst buy', () => {
     expect(screen.getByText(/real buy order on Delta at the offer \(\+2%, 30 s to fill\).*Real money/)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /^Burst buy \(LIVE\)/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save — live orders' }));
-    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith({ ...OFF, on: true, mode: 'live' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith({ ...OFF, on: true, mode: 'live' }, 1));
   });
 
   it('a figure that will not read: said with its row, and Save held; a trail with no stop refused', async () => {
@@ -122,7 +122,7 @@ describe('Burst buy', () => {
   it('the range: 7 days asked for', async () => {
     render(<BurstBuyCard />);
     fireEvent.click(await screen.findByRole('button', { name: '7 days' }));
-    await waitFor(() => expect(getBurstBuy).toHaveBeenLastCalledWith(7));
+    await waitFor(() => expect(getBurstBuy).toHaveBeenLastCalledWith(7, 1));
   });
 
   it('[critical] one setting for the whole desk: every account named, each buy under its account', async () => {
@@ -134,7 +134,7 @@ describe('Burst buy', () => {
     expect(within(table).getByText('High')).toBeInTheDocument();
     expect(within(table).getByText('Medium')).toBeInTheDocument();
     expect(within(table).getByText('#9')).toBeInTheDocument();
-    expect(getBurstBuy).toHaveBeenCalledWith(1);
+    expect(getBurstBuy).toHaveBeenCalledWith(1, 1);
   });
 
   it('[critical] each row its accounts: All by default; a name chosen buys that row on it only; none left is All again; kept with the setting', async () => {
