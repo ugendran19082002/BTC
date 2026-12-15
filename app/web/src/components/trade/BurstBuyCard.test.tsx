@@ -32,6 +32,7 @@ beforeEach(() => {
   saveBurstBuy.mockImplementation(async (setting) => ({ ok: true, setting }));
 });
 
+const draftOf = () => ({ on: true, mode: 'paper' as const, hits: '125', windowMin: '3', rearmMin: '30', flowMax: '2', blowMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '4', targetPct: '100', stopPct: '50', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] });
 const turnOn = async () => fireEvent.click(await screen.findByRole('switch', { name: /^Burst buy/ }));
 
 describe('Burst buy', () => {
@@ -167,8 +168,25 @@ describe('Burst buy', () => {
     await waitFor(() => expect(getBurstBuy).toHaveBeenLastCalledWith(7));
   });
 
+  it('[critical] not blown up: blank is off; a line typed is kept, said in words; each buy shows its 07:00 delta-0.14 strike\'s rise', async () => {
+    getBurstBuy.mockResolvedValue(view({ ...OFF, on: true }, [row({ blow: 70 }), row({ id: 2, blow: null })]));
+    render(<BurstBuyCard />);
+    const box = await screen.findByLabelText('Burst buy blown up');
+    expect(box).toHaveValue(null);
+    fireEvent.change(box, { target: { value: '60' } });
+    expect(screen.getByRole('switch', { name: /^Burst buy/ })).toHaveAccessibleDescription(/and the side is not blown up \(its 07:00 delta-0\.14 strike up 60% or less\)/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
+    expect(saveBurstBuy.mock.calls[0]![0].blowMax).toBe(60);
+    const table = screen.getByRole('table', { name: 'Burst buys' });
+    expect(within(table).getByRole('columnheader', { name: '07:00 Δ0.14' })).toBeInTheDocument();
+    expect(within(table).getByText('+70%')).toBeInTheDocument();
+    expect(fromDraft({ ...draftOf(), blowMax: '-5' }).why).toBe('The blown-up line is 0% to 10,000%, or blank (not checked).');
+    expect(fromDraft({ ...draftOf(), blowMax: '' }).setting?.blowMax).toBeNull();
+  });
+
   it('fromDraft and the row in words', () => {
-    const d = { on: true, mode: 'paper' as const, hits: '125', windowMin: '3', rearmMin: '30', flowMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '4', targetPct: '', stopPct: '50', holdMin: '', move: '20', by: '10', unit: 'pt' as const, accounts: null }] };
+    const d = { on: true, mode: 'paper' as const, hits: '125', windowMin: '3', rearmMin: '30', flowMax: '', blowMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '4', targetPct: '', stopPct: '50', holdMin: '', move: '20', by: '10', unit: 'pt' as const, accounts: null }] };
     expect(fromDraft(d).setting).toMatchObject({ flowMax: null, legs: [{ lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 20, by: 10, unit: 'pt' } }] });
     expect(fromDraft({ ...d, delta: '1.2' }).why).toBe('The delta is 0.10 to 0.95.');
     expect(fromDraft({ ...d, legs: [{ ...d.legs[0]!, lots: '300' }, { ...d.legs[0]!, lots: '300' }] }).why).toBe("The rows' lots together are at most 500 (now 600).");
