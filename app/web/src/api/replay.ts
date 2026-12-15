@@ -18,15 +18,30 @@ export type DaySummary = {
   net: number; profit: number; loss: number; charges: number; trades: number; wins: number; winPct: number;
   byExit: Record<ExitKind, { n: number; inr: number }>;
 };
+/** Against the settings as they are now: saved with them, saved only with older ones, by an older engine, or never. */
+export type DayState = 'fresh' | 'old-settings' | 'old-engine' | 'missing';
 export type CompareDay = {
   day: string; real: DaySummary; replay: DaySummary | null;
-  replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; note: string }[];
-  missing: number[]; changes: number;
+  replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; settingsHash: string; own: boolean; note: string }[];
+  missing: number[]; states: { account: number; state: DayState }[]; changes: number;
 };
+/** What a run of the range would do: account-days reused, to run again (old settings), new; and how long. */
+export type Plan = { fresh: number; old: number; missing: number; toRun: number; secondsPerDay: number; measured: boolean; estimateSeconds: number };
+/** Which saved replay the replay side shows: the settings now, each day's own, or one saved set (its fingerprint). */
+export type With = 'now' | 'own' | string;
 export type Compare = {
-  from: string; to: string; account: number | null; accounts: number[]; days: CompareDay[];
+  from: string; to: string; account: number | null; accounts: number[]; with: With; days: CompareDay[];
+  settingsNow: Record<string, string>; plan: Plan;
   totals: { real: DaySummary; replay: DaySummary; realOnReplayed: DaySummary; replayedDays: number };
 };
+/** One field that differs between a saved replay's settings and now's. */
+export type SettingDiff = { field: string; before: unknown; after: unknown };
+/** One set of settings replays were saved under: the replay log. */
+export type SavedReplay = {
+  hash: string; account: number; firstSeen: number; label: string; days: number; ownDays: number; from: string | null; to: string | null;
+  lastReplayedAt: number | null; net: number; trades: number; current: boolean; changesToNow: SettingDiff[]; changesToNowCount: number;
+};
+export type WorkerState = { alive: boolean; seenAt: number | null; engine: string | null; note: string };
 export type Side = 'real' | 'replay';
 export type ReplayTrade = {
   id: string; account: number; day: string; side: 'CE' | 'PE'; strike: number; lots: number;
@@ -42,10 +57,15 @@ export type SettingChange = {
 };
 export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 export type ReplayRun = {
-  id: number; kind: 'nightly' | 'button' | 'backfill'; from: string; to: string; accounts: number[]; status: RunStatus;
+  id: number; kind: 'nightly' | 'button' | 'backfill'; mode: 'now' | 'then'; from: string; to: string; accounts: number[]; status: RunStatus;
+  /** Account-days done of `totalDays` (each account's day is one). */
   doneDays: number; totalDays: number; currentDay: string | null; error: string | null;
   requestedAt: number; startedAt: number | null; finishedAt: number | null;
+  /** Account-days of the range already saved with these settings, reused. */
+  reused: number;
 };
+export type Runs = { runs: ReplayRun[]; worker: WorkerState; secondsPerDay: number; measured: boolean };
+export type Asked = { upToDate: boolean; reused: number; created: boolean; run: ReplayRun | null; estimateSeconds: number };
 
 export type Range = { from: string; to: string };
 const q = (r: Range, account: number | null, extra: Record<string, string> = {}) => {
@@ -54,10 +74,12 @@ const q = (r: Range, account: number | null, extra: Record<string, string> = {})
   return p.toString();
 };
 
-export const getCompare = (r: Range, account: number | null) => json<Compare>(`/api/replay/compare?${q(r, account)}`);
-export const getTrades = (r: Range, account: number | null, side: Side, by: ExitKind | null) =>
-  json<TradeList>(`/api/replay/trades?${q(r, account, by ? { side, by } : { side })}`);
+export const getCompare = (r: Range, account: number | null, w: With = 'now') => json<Compare>(`/api/replay/compare?${q(r, account, { with: w })}`);
+export const getTrades = (r: Range, account: number | null, side: Side, by: ExitKind | null, w: With = 'now') =>
+  json<TradeList>(`/api/replay/trades?${q(r, account, { side, with: w, ...(by ? { by } : {}) })}`);
+export const getSaved = (r: Range, account: number | null) => json<{ saved: SavedReplay[]; settingsNow: Record<string, string> }>(`/api/replay/saved?${q(r, account)}`);
+export const labelSaved = (hash: string, label: string) => post<{ ok: true }>(`/api/replay/saved/${hash}/label`, { label });
 export const getTimeline = (r: Range, account: number | null) => json<{ from: string; to: string; changes: SettingChange[] }>(`/api/replay/timeline?${q(r, account)}`);
-export const getRuns = () => json<{ runs: ReplayRun[] }>('/api/replay/runs');
-export const askRun = (r: Range, account: number | null) => post<{ run: ReplayRun; created: boolean }>('/api/replay/runs', { ...r, account });
+export const getRuns = () => json<Runs>('/api/replay/runs');
+export const askRun = (r: Range, account: number | null, mode: 'now' | 'then' = 'now') => post<Asked>('/api/replay/runs', { ...r, account, mode });
 export const cancelRun = (id: number) => post<{ ok: true }>(`/api/replay/runs/${id}/cancel`, {});

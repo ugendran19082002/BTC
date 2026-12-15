@@ -3,24 +3,32 @@ import { refuse } from '../refuse.js';
 import { accountOf } from '../account-query.js';
 import { istDate } from '../../strategy/schedule.js';
 import { brokerAccounts } from '../../delta/accounts.js';
+import { rows } from '../../db/pool.js';
 import { EXIT_KINDS, realTrades, type ExitKind } from '../../replay/real.js';
 import { changesBetween } from '../../replay/changes.js';
+import { planOf, secondsPerDay, settingsDiff, settingsNow, workerState, type DayState, type PlanCell } from '../../replay/plan.js';
 import {
-  RANGE_MAX_DAYS, askRun, cancelRun, daysIn, listRuns, replayDays, replayTrades, summarise, type DaySummary,
+  RANGE_MAX_DAYS, askRun, cancelRun, daysIn, labelSettings, listRuns, replayDays, replayTrades, savedReplays, summarise,
+  type DaySummary, type Pick,
 } from '../../replay/store.js';
 
 /**
- * The Replay screen's routes (owner, 15 Dec 2026): each session day's real trades beside the same day replayed with the
- * settings live that day, the counts and money of every kind of exit on both sides, each trade behind a count, the
- * settings timeline, and the replay runs -- asked for here, done by the replay worker.
+ * The Replay screen's routes (owner, 15 Dec 2026): each session day's real trades beside the same day replayed, the
+ * counts and money of every kind of exit on both sides, each trade behind a count, the settings timeline, the runs --
+ * and every replay saved under the settings it was run with (the replay log), so the screen can show the current
+ * settings' replay, a day's own settings' replay, or any older saved one; days already replayed with the same
+ * settings are reused, not run again; a run says how long it should take.
  *
  * Everything is read for a range of session days (`from`, `to`, YYYY-MM-DD, at most `RANGE_MAX_DAYS`) and one account
- * (`?account=`) or all of them.
+ * (`?account=`) or all of them. `with`: `now` (default, the settings as they are), `own` (each day's own) or a saved
+ * settings fingerprint.
  */
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const HASH = /^[0-9a-f]{16}$/;
 const IST_MS = 5.5 * 3_600_000;
 const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const daysOf = (from: string, to: string) => { const out: string[] = []; for (let d = from; d <= to; d = shift(d, 1)) out.push(d); return out; };
 
 /** The range a request asks for, or the refusal to send. Defaults to the last seven days. */
 function rangeOf(q: unknown, reply: FastifyReply): { from: string; to: string } | { error: string } {
@@ -34,46 +42,77 @@ function rangeOf(q: unknown, reply: FastifyReply): { from: string; to: string } 
   return { from, to };
 }
 
+const accountsOf = (account: number | null) => account === null ? [...brokerAccounts().list()].filter((a) => a.active).map((a) => a.id) : [account];
+
+/** Which saved replay a request means: now's settings, each day's own, or one saved fingerprint (one account's). */
+async function pickOf(q: unknown, accounts: readonly number[]): Promise<{ pick: Pick; with: string; now: Map<number, string> } | { error: string }> {
+  const w = typeof (q as { with?: unknown } | null)?.with === 'string' ? (q as { with: string }).with : 'now';
+  const now = await settingsNow(accounts);
+  if (w === 'now') return { pick: now, with: 'now', now };
+  if (w === 'own') return { pick: 'own', with: 'own', now };
+  if (!HASH.test(w)) return { error: 'No such saved replay.' };
+  const r = await rows<{ account_id: string }>('SELECT account_id FROM replay_settings WHERE hash = $1', [w]);
+  if (!r[0]) return { error: 'No such saved replay.' };
+  return { pick: new Map([[Number(r[0].account_id), w]]), with: w, now };
+}
+
 export type CompareDay = {
   day: string;
   real: DaySummary;
-  /** Null: no account's day is replayed yet. */
+  /** Null: no account's day is replayed with the settings picked. */
   replay: DaySummary | null;
-  /** Each account's replay of the day: which book it read and when it ran. */
-  replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; note: string }[];
-  /** Accounts asked for whose day is not replayed. */
+  /** Each account's replay of the day: which book it read, when it ran, with which settings. */
+  replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; settingsHash: string; own: boolean; note: string }[];
+  /** Accounts asked for whose day is not replayed with the settings picked. */
   missing: number[];
+  /** Per account, against now's settings: saved with them, only with older ones, or not at all. */
+  states: { account: number; state: DayState }[];
   changes: number;
 };
+
+function planSummary(cells: readonly PlanCell[], perDay: { seconds: number; measured: boolean }, today: string) {
+  const past = cells.filter((c) => c.day <= today);
+  const fresh = past.filter((c) => c.state === 'fresh').length;
+  const old = past.filter((c) => c.state === 'old-settings' || c.state === 'old-engine').length;
+  const missing = past.filter((c) => c.state === 'missing').length;
+  const toRun = old + missing;
+  return { fresh, old, missing, toRun, secondsPerDay: perDay.seconds, measured: perDay.measured, estimateSeconds: toRun * perDay.seconds };
+}
 
 export function registerReplayRoutes(app: FastifyInstance): void {
   app.get('/api/replay/compare', async (req, reply) => {
     const range = rangeOf(req.query, reply);
     if ('error' in range) return range;
     const account = accountOf(req.query);
-    const accounts = account === null ? [...brokerAccounts().list()].filter((a) => a.active).map((a) => a.id) : [account];
-    const [real, rep, days, changes] = await Promise.all([
-      realTrades(range.from, range.to, account), replayTrades(range.from, range.to, account),
-      replayDays(range.from, range.to, account),
+    const accounts = accountsOf(account);
+    const p = await pickOf(req.query, accounts);
+    if ('error' in p) return refuse(reply, 404, p);
+    const days = daysOf(range.from, range.to);
+    const [real, rep, saved, cells, changes, perDay] = await Promise.all([
+      realTrades(range.from, range.to, account), replayTrades(range.from, range.to, account, p.pick),
+      replayDays(range.from, range.to, account, p.pick), planOf(days, accounts, p.now),
       changesBetween(Date.parse(`${range.from}T00:00:00Z`) - IST_MS - 6.5 * 3_600_000, Date.parse(`${range.to}T00:00:00Z`) - IST_MS + 17.5 * 3_600_000, account),
+      secondsPerDay(),
     ]);
-    const out: CompareDay[] = [];
-    for (let d = range.from; d <= range.to; d = shift(d, 1)) {
-      const dr = days.filter((x) => x.day === d);
+    const out: CompareDay[] = days.map((d) => {
+      const dr = saved.filter((x) => x.day === d);
       // A session day runs 17:30 IST the evening before to 17:30 IST: the changes made in it.
       const s = Date.parse(`${d}T00:00:00Z`) - IST_MS - 6.5 * 3_600_000, e = s + 86_400_000;
-      out.push({
+      return {
         day: d,
         real: summarise(real.filter((t) => t.day === d)),
         replay: dr.length ? summarise(rep.filter((t) => t.day === d)) : null,
-        replayed: dr.map((x) => ({ account: x.account, book: x.book, replayedAt: x.replayedAt, settingsAt: x.settingsAt, note: x.note })),
+        replayed: dr.map((x) => ({ account: x.account, book: x.book, replayedAt: x.replayedAt, settingsAt: x.settingsAt, settingsHash: x.settingsHash, own: x.own, note: x.note })),
         missing: accounts.filter((a) => !dr.some((x) => x.account === a)),
+        states: cells.filter((c) => c.day === d).map((c) => ({ account: c.account, state: c.state })),
         changes: changes.filter((c) => c.at >= s && c.at < e).length,
-      });
-    }
+      };
+    });
     const replayedDays = new Set(out.filter((d) => d.replay).map((d) => d.day));
     return {
-      from: range.from, to: range.to, account, accounts, days: out,
+      from: range.from, to: range.to, account, accounts, with: p.with, days: out,
+      settingsNow: Object.fromEntries(p.now),
+      plan: planSummary(cells, perDay, istDate(Date.now())),
       totals: {
         real: summarise(real),
         replay: summarise(rep),
@@ -91,7 +130,13 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     const side = q.side === 'replay' ? 'replay' : 'real';
     const by = typeof q.by === 'string' && (EXIT_KINDS as readonly string[]).includes(q.by) ? (q.by as ExitKind) : null;
     const account = accountOf(req.query);
-    const list = side === 'real' ? await realTrades(range.from, range.to, account) : await replayTrades(range.from, range.to, account);
+    let list;
+    if (side === 'real') list = await realTrades(range.from, range.to, account);
+    else {
+      const p = await pickOf(req.query, accountsOf(account));
+      if ('error' in p) return refuse(reply, 404, p);
+      list = await replayTrades(range.from, range.to, account, p.pick);
+    }
     const shown = by ? list.filter((t) => t.by === by) : list;
     // 20,000 (15 Dec 2026): the screen matches both sides' whole lists, and a week of every account is ~12,600 real trades.
     return { side, by, from: range.from, to: range.to, total: shown.length, trades: shown.slice(0, 20_000) };
@@ -105,18 +150,57 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     return { from: range.from, to: range.to, changes: await changesBetween(s, e, accountOf(req.query)) };
   });
 
-  app.get('/api/replay/runs', async () => ({ runs: await listRuns(30) }));
+  /** The replay log: every set of settings replays were saved under, with what differs from now. */
+  app.get('/api/replay/saved', async (req, reply) => {
+    const range = rangeOf(req.query, reply);
+    if ('error' in range) return range;
+    const account = accountOf(req.query);
+    const now = await settingsNow(accountsOf(account));
+    const list = await savedReplays(account, range.from, range.to);
+    const out = [];
+    for (const s of list) {
+      const cur = now.get(s.account) ?? null;
+      const diff = cur && cur !== s.hash ? await settingsDiff(s.hash, cur) : [];
+      out.push({ ...s, current: cur === s.hash, changesToNow: (diff ?? []).slice(0, 40), changesToNowCount: diff?.length ?? 0 });
+    }
+    return { from: range.from, to: range.to, account, settingsNow: Object.fromEntries(now), saved: out };
+  });
 
+  app.post('/api/replay/saved/:hash/label', async (req, reply) => {
+    const hash = (req.params as { hash?: string }).hash ?? '';
+    const label = (req.body as { label?: unknown } | null)?.label;
+    if (!HASH.test(hash) || typeof label !== 'string') return refuse(reply, 400, { error: 'A saved replay and a label are needed.' });
+    if (!(await labelSettings(hash, label.trim()))) return refuse(reply, 404, { error: 'No such saved replay.' });
+    return { ok: true };
+  });
+
+  app.get('/api/replay/runs', async () => {
+    const [runs, worker, perDay] = await Promise.all([listRuns(30), workerState(), secondsPerDay()]);
+    return { runs, worker, secondsPerDay: perDay.seconds, measured: perDay.measured };
+  });
+
+  /**
+   * A run asked for: only the account-days not already saved with the settings asked for. Everything saved already:
+   * nothing is queued, and the answer says so.
+   */
   app.post('/api/replay/runs', async (req, reply) => {
-    const b = (req.body ?? {}) as { from?: unknown; to?: unknown; account?: unknown };
+    const b = (req.body ?? {}) as { from?: unknown; to?: unknown; account?: unknown; mode?: unknown };
     const range = rangeOf({ from: b.from, to: b.to }, reply);
     if ('error' in range) return range;
     if (range.to > istDate(Date.now())) return refuse(reply, 400, { error: 'A day still to come cannot be replayed.' });
+    const mode = b.mode === 'then' ? 'then' : 'now';
     const account = accountOf({ account: b.account === undefined || b.account === null ? undefined : String(b.account) });
-    const accounts = account === null ? [...brokerAccounts().list()].filter((a) => a.active).map((a) => a.id) : [account];
-    const r = await askRun('button', range.from, range.to, accounts);
+    const accounts = accountsOf(account);
+    const now = await settingsNow(accounts);
+    const cells = await planOf(daysOf(range.from, range.to), accounts, mode === 'now' ? now : null);
+    const work = cells.filter((c) => c.state !== 'fresh').map((c) => ({ account: c.account, day: c.day }));
+    const reused = cells.length - work.length;
+    const perDay = await secondsPerDay();
+    if (work.length === 0) return { upToDate: true, reused, run: null, created: false, estimateSeconds: 0 };
+    const hashes = mode === 'now' ? Object.fromEntries([...now].map(([a, h]) => [String(a), h])) : {};
+    const r = await askRun('button', mode, range.from, range.to, accounts, hashes, work, reused);
     if ('refused' in r) return refuse(reply, 429, { error: r.refused });
-    return r;
+    return { ...r, upToDate: false, reused, estimateSeconds: work.length * perDay.seconds };
   });
 
   app.post('/api/replay/runs/:id/cancel', async (req, reply) => {

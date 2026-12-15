@@ -26,6 +26,7 @@ const { initStrategyStore } = await import('../../src/http/routes/strategy.route
 const C = await import('../../src/replay/changes.js');
 const R = await import('../../src/replay/real.js');
 const S = await import('../../src/replay/store.js');
+const P = await import('../../src/replay/plan.js');
 
 await initTradingService();
 await initStrategyStore();
@@ -104,18 +105,24 @@ test('the watcher: the first look only takes the picture; then each changed fiel
   assert.equal(await C.backfillChanges([past, past]), 1);
 });
 
-test('runs: one per range while waiting, cancelled by id; the queue has a ceiling', async () => {
-  const a = await S.askRun('button', '2026-12-01', '2026-12-03', [1, 2]);
+test('runs: one per piece of work while waiting, cancelled by id; bad ranges refused', async () => {
+  const work = [{ account: 1, day: '2026-12-01' }, { account: 2, day: '2026-12-01' }];
+  const a = await S.askRun('button', 'now', '2026-12-01', '2026-12-03', [1, 2], { 1: 'aaaaaaaaaaaaaaaa' }, work, 4);
   assert.ok('run' in a && a.created);
-  const b = await S.askRun('button', '2026-12-01', '2026-12-03', [2, 1]);
-  assert.ok('run' in b && !b.created && b.run.id === (a as any).run.id, 'the same range is the same run');
-  assert.equal((a as any).run.totalDays, 3);
+  const b = await S.askRun('button', 'now', '2026-12-01', '2026-12-03', [2, 1], { 1: 'aaaaaaaaaaaaaaaa' }, work, 4);
+  assert.ok('run' in b && !b.created && b.run.id === (a as any).run.id, 'the same range and settings is the same run');
+  assert.equal((a as any).run.totalDays, 2);
+  assert.equal((a as any).run.reused, 4);
   assert.equal(await S.cancelRun((a as any).run.id), true);
   assert.equal(await S.cancelRun((a as any).run.id), false);
   const r = await call('POST', '/api/replay/runs', { from: '2026-12-05', to: '2026-12-04' });
   assert.equal(r.status, 400);
   const tooFar = await call('POST', '/api/replay/runs', { from: '2099-01-01', to: '2099-01-02' });
   assert.equal(tooFar.status, 400);
+});
+
+const tradeOf = (o: Partial<Parameters<typeof S.saveReplayDay>[1][number]> = {}) => ({
+  side: 'CE' as const, strike: 95000, lots: 1, entryAt: 0, entry: 40, exitAt: 1, exit: 4, by: 'tgt' as const, reason: 'option-tgt', netInr: 3, chargesInr: 0.1, method: 'mss', tf: '5m', ...o,
 });
 
 test('compare: real and replay side by side, every exit kind counted and valued; trades behind a count', async () => {
@@ -134,10 +141,11 @@ test('compare: real and replay side by side, every exit kind counted and valued;
   };
   await query(`INSERT INTO trades (trade_id, symbol, phase, position, plan, state, updated_at, broker_account_id) VALUES ($1, $2, 'flat', 0, '{}', $3, $4, 1)`,
     [id, 'C-BTC-95000-101226', JSON.stringify(state), at + 3_600_000]);
-  // The replay of the same day: a target and a BTC move exit.
-  await S.saveReplayDay({ account: 1, day, runId: 1, book: '10s', settingsAt: at, replayedAt: at + 86_400_000, note: '' }, [
-    { side: 'CE', strike: 95000, lots: 1, entryAt: at, entry: 40, exitAt: at + 3_000_000, exit: 4, by: 'tgt', reason: 'option-tgt', netInr: 3, chargesInr: 0.1, method: 'mss', tf: '5m' },
-    { side: 'PE', strike: 88000, lots: 1, entryAt: at + 60_000, entry: 30, exitAt: at + 600_000, exit: 45, by: 'btc-move', reason: 'btc-move', netInr: -1.3, chargesInr: 0.1, method: 'orb', tf: '3m' },
+  // The replay of the same day with the settings as they are now: a target and a BTC move exit.
+  const now = await P.settingsNow([1]);
+  await S.saveReplayDay({ account: 1, day, settingsHash: now.get(1)!, own: false, runId: 1, book: '10s', settingsAt: at, replayedAt: at + 86_400_000, note: '', engine: P.ENGINE }, [
+    tradeOf({ entryAt: at, exitAt: at + 3_000_000 }),
+    tradeOf({ side: 'PE', strike: 88000, entryAt: at + 60_000, entry: 30, exitAt: at + 600_000, exit: 45, by: 'btc-move', reason: 'btc-move', netInr: -1.3, method: 'orb', tf: '3m' }),
   ]);
   R.clearRealKept();
   const r = await call('GET', `/api/replay/compare?from=${day}&to=${day}&account=1`);
@@ -150,6 +158,7 @@ test('compare: real and replay side by side, every exit kind counted and valued;
   assert.equal(d.replay.byExit['btc-move'].n, 1);
   assert.equal(Math.round(d.replay.byExit['btc-move'].inr * 10) / 10, -1.3);
   assert.equal(d.replayed[0].book, '10s');
+  assert.deepEqual(d.states, [{ account: 1, state: 'fresh' }]);
   assert.equal(r.body.totals.replayedDays, 1);
   const list = await call('GET', `/api/replay/trades?from=${day}&to=${day}&account=1&side=replay&by=btc-move`);
   assert.equal(list.body.total, 1);
@@ -158,6 +167,64 @@ test('compare: real and replay side by side, every exit kind counted and valued;
   assert.equal(real.body.trades[0].id, id);
   const bad = await call('GET', '/api/replay/compare?from=2026-01-01&to=2026-12-31');
   assert.equal(bad.status, 400);
+});
+
+test('[critical] saved per settings: a new settings replay is added beside the old, never over it; the same settings are reused, not run again', async () => {
+  const day = '2026-11-20';
+  await query(`INSERT INTO settings (key, value) VALUES ('signal_max_open@1', '150') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  const before = (await P.settingsNow([1])).get(1)!;
+  await S.saveReplayDay({ account: 1, day, settingsHash: before, own: true, runId: 1, book: '1m', settingsAt: 1, replayedAt: 2, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 5 })]);
+  // Same settings: nothing to run.
+  const same = await call('POST', '/api/replay/runs', { from: day, to: day, account: 2 });
+  assert.equal(same.status, 200, JSON.stringify(same.body));
+  assert.equal(same.body.upToDate, true);
+  assert.equal(same.body.reused, 1);
+  // The settings change: the old replay stays, says "old settings", and a run is queued for the new ones.
+  await query(`UPDATE settings SET value = '120' WHERE key = 'signal_max_open@1'`);
+  const after = (await P.settingsNow([1])).get(1)!;
+  assert.notEqual(after, before);
+  const cmp = await call('GET', `/api/replay/compare?from=${day}&to=${day}&account=1`);
+  assert.deepEqual(cmp.body.days[0].states, [{ account: 1, state: 'old-settings' }]);
+  assert.equal(cmp.body.days[0].replay, null, 'nothing saved with the settings as they are now');
+  assert.equal(cmp.body.plan.toRun, 1);
+  const own = await call('GET', `/api/replay/compare?from=${day}&to=${day}&account=1&with=own`);
+  assert.equal(own.body.days[0].replay.net, 5, "the day's own settings' replay is still there");
+  const old = await call('GET', `/api/replay/compare?from=${day}&to=${day}&account=1&with=${before}`);
+  assert.equal(old.body.days[0].replay.net, 5, 'and readable by its fingerprint');
+  const ask = await call('POST', '/api/replay/runs', { from: day, to: day, account: 2 });
+  assert.equal(ask.body.upToDate, false);
+  assert.deepEqual(ask.body.run.work, [{ account: 1, day }]);
+  assert.ok(ask.body.estimateSeconds > 0);
+  await S.saveReplayDay({ account: 1, day, settingsHash: after, own: false, runId: ask.body.run.id, book: '1m', settingsAt: 3, replayedAt: 4, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 9 })]);
+  const both = await call('GET', `/api/replay/saved?from=${day}&to=${day}&account=1`);
+  const nets = Object.fromEntries(both.body.saved.map((x: any) => [x.hash, x.net]));
+  assert.equal(nets[before], 5);
+  assert.equal(nets[after], 9);
+  const oldRow = both.body.saved.find((x: any) => x.hash === before);
+  assert.equal(oldRow.current, false);
+  assert.deepEqual(oldRow.changesToNow.map((c: any) => [c.field, c.before, c.after]), [['settings.signal_max_open', 150, 120]]);
+  const lab = await call('POST', `/api/replay/saved/${before}/label`, { label: 'max open 150' });
+  assert.equal(lab.status, 200);
+  await S.cancelRun(ask.body.run.id);
+});
+
+test('the worker queue: one run at a time, progress, stop between days; how long a day takes, from finished runs', async () => {
+  for (const r of await S.listRuns(100)) if (r.status === 'queued' || r.status === 'running') await S.cancelRun(r.id);
+  const a = await S.askRun('button', 'now', '2026-11-01', '2026-11-02', [3], { 3: 'bbbbbbbbbbbbbbbb' }, [{ account: 3, day: '2026-11-01' }, { account: 3, day: '2026-11-02' }], 0, 1_000);
+  const b = await S.askRun('button', 'now', '2026-11-03', '2026-11-03', [3], { 3: 'bbbbbbbbbbbbbbbb' }, [{ account: 3, day: '2026-11-03' }], 0, 2_000);
+  const took = await S.takeRun(10_000);
+  assert.equal(took?.id, (a as any).run.id);
+  assert.equal(await S.takeRun(10_001), null, 'one at a time');
+  assert.equal(await S.runProgress(took!.id, 1, '2026-11-02'), true);
+  await S.finishRun(took!.id, null, 10_000 + 2 * 30_000);
+  const perDay = await P.secondsPerDay();
+  assert.ok(perDay.measured);
+  assert.equal(await S.takeRun(70_001).then((r) => r?.id), (b as any).run.id);
+  await S.cancelRun((b as any).run.id);
+  assert.equal(await S.runProgress((b as any).run.id, 1, null), false, 'a stopped run tells the worker to stop');
+  await P.workerSeen('idle', 100);
+  assert.equal((await P.workerState(100 + 60_000)).alive, true);
+  assert.equal((await P.workerState(100 + P.WORKER_STALE_MS + 1)).alive, false);
 });
 
 test('the timeline backfill: two evening snapshots give what changed between them; the desk\'s own loss-limit pin is not a change', async () => {

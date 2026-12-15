@@ -101,10 +101,10 @@ export function listNote(before: unknown, after: unknown): string {
 const accountOfKey = (key: string): number | null => { const m = /@(\d+)$/.exec(key); return m ? Number(m[1]) : null; };
 const parse = (s: string): unknown => { try { return JSON.parse(s); } catch { return s; } };
 
-type Seen = { kind: 'setting' | 'strategy'; key: string; account: number | null; value: unknown };
+export type Seen = { kind: 'setting' | 'strategy'; key: string; account: number | null; value: unknown };
 
 /** What the desk is set to now: every setting, and every strategy (its switch, its name and its whole config). */
-async function current(): Promise<Seen[]> {
+export async function current(): Promise<Seen[]> {
   const st = await rows<{ key: string; value: string }>('SELECT key, value FROM settings');
   const sg = await rows<{ id: string; broker_account_id: string | null; enabled: boolean; name: string; config: unknown }>(
     'SELECT id, broker_account_id, enabled, name, config FROM strategies');
