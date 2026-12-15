@@ -77,8 +77,9 @@ function planSummary(cells: readonly PlanCell[], perDay: { seconds: number; meas
   const fresh = past.filter((c) => c.state === 'fresh').length;
   const old = past.filter((c) => c.state === 'old-settings' || c.state === 'old-engine').length;
   const missing = past.filter((c) => c.state === 'missing').length;
-  const toRun = old + missing;
-  return { fresh, old, missing, toRun, secondsPerDay: perDay.seconds, measured: perDay.measured, estimateSeconds: toRun * perDay.seconds };
+  const partial = past.filter((c) => c.state === 'partial').length;
+  const toRun = old + missing + partial;
+  return { fresh, old, missing, partial, toRun, secondsPerDay: perDay.seconds, measured: perDay.measured, estimateSeconds: toRun * perDay.seconds };
 }
 
 export function registerReplayRoutes(app: FastifyInstance): void {

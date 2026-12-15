@@ -149,6 +149,13 @@ describe('the Replay menu', () => {
     expect(screen.getAllByText('up to date').length).toBeGreaterThan(0);
   });
 
+  it('a day replayed before it ended: the button offers to replay it again (no "Up to date")', async () => {
+    getCompare.mockResolvedValue({ ...compare, days: [compare.days[1]!], plan: { ...compare.plan, old: 0, missing: 0, partial: 1, toRun: 1, fresh: 0, estimateSeconds: 60 } });
+    render(<ReplayScreen account={1} />);
+    expect(await screen.findByRole('button', { name: /Replay again 1 account-day/ })).toBeTruthy();
+    expect(screen.getByText(/replayed before the day ended/)).toBeTruthy();
+  });
+
   it('nothing to run: the button is "Up to date" and cannot be pressed', async () => {
     getCompare.mockResolvedValue({ ...compare, days: [compare.days[1]!], plan: { ...compare.plan, old: 0, toRun: 0, fresh: 1, estimateSeconds: 0 } });
     render(<ReplayScreen account={1} />);

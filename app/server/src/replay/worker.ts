@@ -109,7 +109,7 @@ export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => 
     }
     if (!value) { errors.push(`account ${w.account} ${w.day}: the settings are not kept`); done++; continue; }
     // Saved meanwhile (a run picked up again after a stop, or another run): reused, not run again.
-    const have = (await planOf([w.day], [w.account], new Map([[w.account, hash]])))[0];
+    const have = (await planOf([w.day], [w.account], new Map([[w.account, hash]]), now()))[0];
     if (have?.state === 'fresh') { done++; continue; }
     const a = await replay({ account: w.account, day: w.day, value, now: now() });
     if (!a.ok) { errors.push(`account ${w.account} ${w.day}: ${a.error}`); done++; continue; }
@@ -129,7 +129,7 @@ export async function nightly(t = Date.now()): Promise<boolean> {
   if (min < NIGHTLY_AT || await nightlyAsked(day)) return false;
   const acc = (await rows<{ id: string }>('SELECT id FROM broker_accounts WHERE active ORDER BY id')).map((r) => Number(r.id));
   if (!acc.length) return false;
-  const cells = await planOf([day], acc, null);
+  const cells = await planOf([day], acc, null, t);
   const work = cells.filter((c) => c.state !== 'fresh').map((c) => ({ account: c.account, day: c.day }));
   const r = await askRun('nightly', 'then', day, day, acc, {}, work, cells.length - work.length, t);
   return 'run' in r && r.created;

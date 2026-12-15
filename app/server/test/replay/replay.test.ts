@@ -173,7 +173,7 @@ test('[critical] saved per settings: a new settings replay is added beside the o
   const day = '2026-11-20';
   await query(`INSERT INTO settings (key, value) VALUES ('signal_max_open@1', '150') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
   const before = (await P.settingsNow([1])).get(1)!;
-  await S.saveReplayDay({ account: 1, day, settingsHash: before, own: true, runId: 1, book: '1m', settingsAt: 1, replayedAt: 2, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 5 })]);
+  await S.saveReplayDay({ account: 1, day, settingsHash: before, own: true, runId: 1, book: '1m', settingsAt: 1, replayedAt: P.dayEndMs(day) + 60_000, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 5 })]);
   // Same settings: nothing to run.
   const same = await call('POST', '/api/replay/runs', { from: day, to: day, account: 2 });
   assert.equal(same.status, 200, JSON.stringify(same.body));
@@ -195,7 +195,7 @@ test('[critical] saved per settings: a new settings replay is added beside the o
   assert.equal(ask.body.upToDate, false);
   assert.deepEqual(ask.body.run.work, [{ account: 1, day }]);
   assert.ok(ask.body.estimateSeconds > 0);
-  await S.saveReplayDay({ account: 1, day, settingsHash: after, own: false, runId: ask.body.run.id, book: '1m', settingsAt: 3, replayedAt: 4, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 9 })]);
+  await S.saveReplayDay({ account: 1, day, settingsHash: after, own: false, runId: ask.body.run.id, book: '1m', settingsAt: 3, replayedAt: P.dayEndMs(day) + 120_000, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 9 })]);
   const both = await call('GET', `/api/replay/saved?from=${day}&to=${day}&account=1`);
   const nets = Object.fromEntries(both.body.saved.map((x: any) => [x.hash, x.net]));
   assert.equal(nets[before], 5);
@@ -322,4 +322,15 @@ test('[critical] the worker: each account-day saved under its settings and reuse
   assert.equal(pick((await P.seenAt(T - 1)).seen), 150, 'before it: the value it had');
   await query(`DELETE FROM settings WHERE key = 'signal_replay_knob@1'`);
   await query(`DELETE FROM settings_changes WHERE key = 'signal_replay_knob@1'`);
+});
+
+test('[critical] a replay saved before its day ended is part of the day: run again after the day ends, or once 15 min old', async () => {
+  const { isPartial, dayEndMs, PARTIAL_RERUN_MS } = await import('../../src/replay/plan.js');
+  const end = dayEndMs('2026-12-15');
+  assert.equal(end, Date.parse('2026-12-15T12:00:00Z'));
+  const at = end - 5 * 3_600_000;                                   // saved 12:30 IST
+  assert.equal(isPartial('2026-12-15', at, at + 60_000), false);      // just saved: keep it
+  assert.equal(isPartial('2026-12-15', at, at + PARTIAL_RERUN_MS), true);
+  assert.equal(isPartial('2026-12-15', end - 60_000, end + 1), true); // day over: always run again
+  assert.equal(isPartial('2026-12-15', end + 600_000, end + 3_600_000), false); // saved after the day ended
 });

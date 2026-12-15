@@ -18,8 +18,8 @@ export type DaySummary = {
   net: number; profit: number; loss: number; charges: number; trades: number; wins: number; winPct: number;
   byExit: Record<ExitKind, { n: number; inr: number }>;
 };
-/** Against the settings as they are now: saved with them, saved only with older ones, by an older engine, or never. */
-export type DayState = 'fresh' | 'old-settings' | 'old-engine' | 'missing';
+/** Against the settings as they are now: saved with them, saved before the day ended (part of it), saved only with older ones, by an older engine, or never. */
+export type DayState = 'fresh' | 'partial' | 'old-settings' | 'old-engine' | 'missing';
 export type CompareDay = {
   day: string; real: DaySummary; replay: DaySummary | null;
   replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; settingsHash: string; own: boolean; note: string }[];
@@ -28,7 +28,7 @@ export type CompareDay = {
   realOnReplayed: DaySummary | null;
 };
 /** What a run of the range would do: account-days reused, to run again (old settings), new; and how long. */
-export type Plan = { fresh: number; old: number; missing: number; toRun: number; secondsPerDay: number; measured: boolean; estimateSeconds: number };
+export type Plan = { fresh: number; old: number; missing: number; partial?: number; toRun: number; secondsPerDay: number; measured: boolean; estimateSeconds: number };
 /** Which saved replay the replay side shows: the settings now, each day's own, or one saved set (its fingerprint). */
 export type With = 'now' | 'own' | string;
 export type Compare = {

@@ -70,16 +70,30 @@ export async function settingsDiff(fromHash: string, toHash: string): Promise<Ch
   return diffValue(a, b);
 }
 
-export type DayState = 'fresh' | 'old-settings' | 'old-engine' | 'missing';
+export type DayState = 'fresh' | 'partial' | 'old-settings' | 'old-engine' | 'missing';
 export type PlanCell = { account: number; day: string; state: DayState; settingsHash: string | null; replayedAt: number | null };
+
+/** When a session day ends: its expiry, 17:30 IST. */
+export const dayEndMs = (day: string): number => Date.parse(`${day}T17:30:00+05:30`);
+/**
+ * A replay saved before its day ended covers only part of the day (15 Dec 2026: the 12:52 replay of a running day
+ * showed "Up to date", no button, and the 17:40 nightly would have skipped the day). It is run again once the day has
+ * ended, or while it runs once the saved one is this old -- not on every look at the screen.
+ */
+export const PARTIAL_RERUN_MS = 15 * 60_000;
+export function isPartial(day: string, replayedAt: number, now = Date.now()): boolean {
+  const end = dayEndMs(day);
+  return replayedAt < end && (now >= end || now - replayedAt >= PARTIAL_RERUN_MS);
+}
 
 /**
  * For each account and day of a range, against the settings asked for: saved with exactly them by this engine
  * (fresh: reused, not run), saved only with other settings (old-settings: those stay saved; this run adds the new
- * one), saved with them by an older engine (old-engine: run again), or never replayed (missing). `want` is the
+ * one), saved with them by an older engine (old-engine: run again), saved with them before the day ended (partial:
+ * run again, see isPartial), or never replayed (missing). `want` is the
  * fingerprint per account for `now`; for `then` it is null and a day is fresh when its own settings' replay is saved.
  */
-export async function planOf(days: readonly string[], accounts: readonly number[], want: Map<number, string> | null): Promise<PlanCell[]> {
+export async function planOf(days: readonly string[], accounts: readonly number[], want: Map<number, string> | null, now = Date.now()): Promise<PlanCell[]> {
   await replaySchema();
   const have = await rows<{ broker_account_id: string; day: string; settings_hash: string; engine: string; own: boolean; replayed_at: string }>(
     `SELECT broker_account_id, day, settings_hash, engine, own, replayed_at FROM replay_days
@@ -89,7 +103,9 @@ export async function planOf(days: readonly string[], accounts: readonly number[
     for (const a of accounts) {
       const mine = have.filter((x) => Number(x.broker_account_id) === a && x.day === d);
       const hit = want ? mine.find((x) => x.settings_hash === want.get(a)) : mine.find((x) => x.own);
-      const state: DayState = hit ? (hit.engine === ENGINE ? 'fresh' : 'old-engine') : mine.length ? 'old-settings' : 'missing';
+      const state: DayState = hit
+        ? (hit.engine !== ENGINE ? 'old-engine' : isPartial(d, Number(hit.replayed_at), now) ? 'partial' : 'fresh')
+        : mine.length ? 'old-settings' : 'missing';
       const shown = hit ?? mine.sort((x, y) => Number(y.replayed_at) - Number(x.replayed_at))[0];
       out.push({ account: a, day: d, state, settingsHash: shown?.settings_hash ?? null, replayedAt: shown ? Number(shown.replayed_at) : null });
     }

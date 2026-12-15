@@ -715,6 +715,7 @@ function bookOf(d: CompareDay): string {
 const STATE_BADGE: Record<DayState, { tone: 'up' | 'down' | 'dim' | 'accent'; text: string }> = {
   fresh: { tone: 'up', text: 'up to date' }, 'old-settings': { tone: 'down', text: 'old settings' },
   'old-engine': { tone: 'down', text: 'older replay' }, missing: { tone: 'dim', text: 'not replayed' },
+  partial: { tone: 'accent', text: 'part of the day' },
 };
 /** A day's state across its accounts: the worst one says it. */
 /** "2 of 4 accounts" when a day is replayed for some of its accounts only; null when all or none. */
@@ -724,7 +725,7 @@ export function partOf(d: CompareDay): string | null {
 }
 export function dayState(d: CompareDay): DayState {
   const s = new Set(d.states.map((x) => x.state));
-  return s.has('old-settings') ? 'old-settings' : s.has('old-engine') ? 'old-engine' : s.has('missing') ? 'missing' : 'fresh';
+  return s.has('old-settings') ? 'old-settings' : s.has('old-engine') ? 'old-engine' : s.has('missing') ? 'missing' : s.has('partial') ? 'partial' : 'fresh';
 }
 
 export function ReplayScreen({ account, accounts = [] }: { account: number | null; accounts?: { id: number; name: string }[] }) {
@@ -800,7 +801,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
 
   const button = !plan ? { text: 'Replay these days', disabled: false }
     : plan.toRun === 0 ? { text: 'Up to date', disabled: true }
-    : { text: `${plan.old && !plan.missing ? 'Replay again' : 'Replay'} ${plan.toRun} account-day${plan.toRun === 1 ? '' : 's'} · about ${span(plan.estimateSeconds)}`, disabled: false };
+    : { text: `${(plan.old || plan.partial) && !plan.missing ? 'Replay again' : 'Replay'} ${plan.toRun} account-day${plan.toRun === 1 ? '' : 's'} · about ${span(plan.estimateSeconds)}`, disabled: false };
 
   return (
     <div ref={root} className={cn('grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3', full && 'h-screen overflow-y-auto bg-background p-4')}>
@@ -832,7 +833,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
-          {plan && <span>Against the current settings: <b className="text-[var(--up)]">{plan.fresh}</b> saved and reused · <b className={plan.old ? 'text-[var(--down)]' : ''}>{plan.old}</b> with old settings · <b>{plan.missing}</b> not replayed</span>}
+          {plan && <span>Against the current settings: <b className="text-[var(--up)]">{plan.fresh}</b> saved and reused · <b className={plan.old ? 'text-[var(--down)]' : ''}>{plan.old}</b> with old settings{plan.partial ? <> · <b className="text-[var(--accent)]">{plan.partial}</b> replayed before the day ended</> : null} · <b>{plan.missing}</b> not replayed</span>}
           {runs && !runs.worker.alive && <span className="text-[var(--down)]">· the replay worker is not running</span>}
           {asking && <span className="text-foreground">{asking}</span>}
         </div>
