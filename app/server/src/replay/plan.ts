@@ -27,10 +27,13 @@ export const ENGINE = 'study-1';
 export function settingsOfAccount(seen: readonly Seen[], account: number): { settings: Record<string, unknown>; strategies: Record<string, unknown> } {
   const settings: Record<string, unknown> = {};
   const strategies: Record<string, unknown> = {};
+  const ownKeys = new Set<string>();
   for (const s of seen) {
     if (s.kind === 'setting') {
+      // An account's own value (`key@N`) wins over the desk-wide one (`key`), whichever is read first.
       const own = s.key.endsWith(`@${account}`), desk = !/@\d+$/.test(s.key);
-      if (own || desk) settings[s.key.replace(/@\d+$/, '')] = s.value;
+      const base = s.key.replace(/@\d+$/, '');
+      if (own) { settings[base] = s.value; ownKeys.add(base); } else if (desk && !ownKeys.has(base)) settings[base] = s.value;
     } else if (s.account === account) {
       // The name is a label; it does not change a trade.
       const v = s.value as { enabled?: unknown; config?: unknown };
@@ -121,4 +124,58 @@ export async function workerSeen(note: string, now = Date.now()): Promise<void> 
   await replaySchema();
   await query(`INSERT INTO replay_worker (id, seen_at, engine, note) VALUES (1, $1, $2, $3)
                ON CONFLICT (id) DO UPDATE SET seen_at = EXCLUDED.seen_at, engine = EXCLUDED.engine, note = EXCLUDED.note`, [now, ENGINE, note]);
+}
+
+/** The moment a day's own settings are read at for a `then` replay: 07:00 IST, the start of the day's main session. */
+export const thenAt = (day: string): number => Date.parse(`${day}T01:30:00Z`);
+
+/** Set a dotted path in a plain value (objects only: the settings log compares lists whole). */
+function setPath(root: Record<string, unknown>, field: string, v: unknown): void {
+  const parts = field.split('.');
+  let o = root;
+  for (const p of parts.slice(0, -1)) {
+    const next = o[p];
+    if (typeof next !== 'object' || next === null || Array.isArray(next)) o[p] = {};
+    o = o[p] as Record<string, unknown>;
+  }
+  const last = parts[parts.length - 1]!;
+  if (v === null || v === undefined) delete o[last]; else o[last] = v;
+}
+
+/**
+ * The desk's settings as they stood at a moment: today's, with every logged change since undone (newest first). Before
+ * the log reaches back (`since`), changes are not known: what was read is today's with the known ones undone, and
+ * `complete` is false.
+ */
+export async function seenAt(at: number): Promise<{ seen: Seen[]; since: number | null; complete: boolean }> {
+  await replaySchema();
+  const seen = (await current()).map((s) => ({ ...s, value: JSON.parse(JSON.stringify(s.value)) as unknown }));
+  const since = await one<{ w: string | null; c: string | null }>(
+    `SELECT (SELECT min(seen_at) FROM settings_watch) AS w, (SELECT min(at) FROM settings_changes) AS c`);
+  const start = [since?.w, since?.c].filter((x): x is string => x !== null && x !== undefined).map(Number);
+  const from = start.length ? Math.min(...start) : null;
+  const ch = await rows<{ kind: 'setting' | 'strategy'; key: string; account_id: string | null; field: string; before: unknown; after: unknown; note: string }>(
+    `SELECT kind, key, account_id, field, before, after, note FROM settings_changes WHERE at > $1 ORDER BY at DESC, id DESC`, [at]);
+  for (const c of ch) {
+    const i = seen.findIndex((s) => s.kind === c.kind && s.key === c.key);
+    if (c.field === '' && c.before === null) { if (i >= 0) seen.splice(i, 1); continue; }           // added since: not there then
+    if (c.field === '' && c.after === null) {                                                         // removed since: there then
+      if (i < 0) seen.push({ kind: c.kind, key: c.key, account: c.account_id === null ? null : Number(c.account_id), value: c.before });
+      continue;
+    }
+    if (i < 0) continue;
+    if (c.field === '') { seen[i] = { ...seen[i]!, value: c.before }; continue; }
+    const v = seen[i]!.value;
+    if (typeof v === 'object' && v !== null && !Array.isArray(v)) setPath(v as Record<string, unknown>, c.field, c.before);
+  }
+  return { seen, since: from, complete: from !== null && from <= at };
+}
+
+/** One account's settings on a day (`then`): the value, its fingerprint (kept like any other), and whether the log covers it. */
+export async function settingsThen(account: number, day: string, now = Date.now()): Promise<{ hash: string; value: ReturnType<typeof settingsOfAccount>; complete: boolean; since: number | null }> {
+  const s = await seenAt(thenAt(day));
+  const value = settingsOfAccount(s.seen, account);
+  const hash = fingerprint(value);
+  await query(`INSERT INTO replay_settings (hash, account_id, value, first_seen) VALUES ($1, $2, $3, $4) ON CONFLICT (hash) DO NOTHING`, [hash, account, JSON.stringify(value), now]);
+  return { hash, value, complete: s.complete, since: s.since };
 }

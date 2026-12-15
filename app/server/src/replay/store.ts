@@ -331,3 +331,23 @@ export async function cancelRun(id: number, now = Date.now()): Promise<boolean> 
   const r = await query(`UPDATE replay_jobs SET status = 'cancelled', finished_at = $2 WHERE id = $1 AND status IN ('queued', 'running')`, [id, now]);
   return (r.rowCount ?? 0) > 0;
 }
+
+/** A run asked for before runs carried their work (or emptied): its settings and account-days, filled in when it starts. */
+export async function setRunWork(id: number, hashes: Record<string, string>, work: readonly WorkItem[], reused: number): Promise<void> {
+  await query(`UPDATE replay_jobs SET hashes = $2::jsonb, work = $3::jsonb, total_days = $4, reused = $5 WHERE id = $1`,
+    [id, JSON.stringify(hashes), JSON.stringify(work), work.length, reused]);
+}
+
+/** A run left `running` by a worker that stopped (a restart, a crash): queued again, from its start (days saved stay). */
+export async function requeueStale(now = Date.now()): Promise<number> {
+  await replaySchema();
+  const r = await query(`UPDATE replay_jobs SET status = 'queued', started_at = NULL, current_day = NULL, done_days = 0 WHERE status = 'running'`);
+  void now;
+  return r.rowCount ?? 0;
+}
+
+/** Whether a nightly run of this day was already asked for (any outcome): one a day. */
+export async function nightlyAsked(day: string): Promise<boolean> {
+  await replaySchema();
+  return !!(await one(`SELECT 1 FROM replay_jobs WHERE kind = 'nightly' AND from_day = $1 AND to_day = $1 LIMIT 1`, [day]));
+}

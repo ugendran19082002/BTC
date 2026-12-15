@@ -49,6 +49,8 @@ const LOCK_KEY = 0x6274_6364; // 'btcd'
 
 /** Ids that ran this time. Empty means the database was already current. */
 export async function migrate(migrations: readonly Migration[]): Promise<string[]> {
+  // The replay worker's child (replay/engine/run-one.ts) reads the desk through the read-only account: it migrates nothing.
+  if (process.env.REPLAY_CHILD === '1') return [];
   const seen = new Set<string>();
   for (const m of migrations) {
     if (seen.has(m.id)) throw new Error(`two migrations share the id "${m.id}"`);
