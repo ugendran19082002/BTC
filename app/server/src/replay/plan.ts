@@ -89,14 +89,14 @@ export function isPartial(day: string, replayedAt: number, now = Date.now()): bo
 /**
  * For each account and day of a range, against the settings asked for: saved with exactly them by this engine
  * (fresh: reused, not run), saved only with other settings (old-settings: those stay saved; this run adds the new
- * one), saved with them by an older engine (old-engine: run again), saved with them before the day ended (partial:
+ * one), saved with them by an older engine or before its signals were counted (old-engine: run again), saved with them before the day ended (partial:
  * run again, see isPartial), or never replayed (missing). `want` is the
  * fingerprint per account for `now`; for `then` it is null and a day is fresh when its own settings' replay is saved.
  */
 export async function planOf(days: readonly string[], accounts: readonly number[], want: Map<number, string> | null, now = Date.now()): Promise<PlanCell[]> {
   await replaySchema();
-  const have = await rows<{ broker_account_id: string; day: string; settings_hash: string; engine: string; own: boolean; replayed_at: string }>(
-    `SELECT broker_account_id, day, settings_hash, engine, own, replayed_at FROM replay_days
+  const have = await rows<{ broker_account_id: string; day: string; settings_hash: string; engine: string; own: boolean; replayed_at: string; counted: boolean }>(
+    `SELECT broker_account_id, day, settings_hash, engine, own, replayed_at, skips IS NOT NULL AS counted FROM replay_days
       WHERE day = ANY($1::text[]) AND broker_account_id = ANY($2::bigint[])`, [days, accounts]);
   const out: PlanCell[] = [];
   for (const d of days) {
@@ -104,7 +104,9 @@ export async function planOf(days: readonly string[], accounts: readonly number[
       const mine = have.filter((x) => Number(x.broker_account_id) === a && x.day === d);
       const hit = want ? mine.find((x) => x.settings_hash === want.get(a)) : mine.find((x) => x.own);
       const state: DayState = hit
-        ? (hit.engine !== ENGINE ? 'old-engine' : isPartial(d, Number(hit.replayed_at), now) ? 'partial' : 'fresh')
+        // Saved before its signals were counted (15 Dec 2026, `replay-004-skips`; owner: "button some time vara maatikuthu"
+        // -- those days said "Up to date" with no replay side in the reasons table): an older replay, run again on asking.
+        ? (hit.engine !== ENGINE || !hit.counted ? 'old-engine' : isPartial(d, Number(hit.replayed_at), now) ? 'partial' : 'fresh')
         : mine.length ? 'old-settings' : 'missing';
       const shown = hit ?? mine.sort((x, y) => Number(y.replayed_at) - Number(x.replayed_at))[0];
       out.push({ account: a, day: d, state, settingsHash: shown?.settings_hash ?? null, replayedAt: shown ? Number(shown.replayed_at) : null });

@@ -121,6 +121,8 @@ test('runs: one per piece of work while waiting, cancelled by id; bad ranges ref
   assert.equal(tooFar.status, 400);
 });
 
+/** A replay day saved with its signals counted (`replay-004-skips`): else it is an older replay, run again. */
+const COUNTED = { taken: 1, swaps: 0, byReason: {} };
 const tradeOf = (o: Partial<Parameters<typeof S.saveReplayDay>[1][number]> = {}) => ({
   side: 'CE' as const, strike: 95000, lots: 1, entryAt: 0, entry: 40, exitAt: 1, exit: 4, by: 'tgt' as const, reason: 'option-tgt', netInr: 3, chargesInr: 0.1, method: 'mss', tf: '5m', ...o,
 });
@@ -143,7 +145,7 @@ test('compare: real and replay side by side, every exit kind counted and valued;
     [id, 'C-BTC-95000-101226', JSON.stringify(state), at + 3_600_000]);
   // The replay of the same day with the settings as they are now: a target and a BTC move exit.
   const now = await P.settingsNow([1]);
-  await S.saveReplayDay({ account: 1, day, settingsHash: now.get(1)!, own: false, runId: 1, book: '10s', settingsAt: at, replayedAt: at + 86_400_000, note: '', engine: P.ENGINE }, [
+  await S.saveReplayDay({ account: 1, day, settingsHash: now.get(1)!, own: false, runId: 1, book: '10s', settingsAt: at, replayedAt: at + 86_400_000, note: '', engine: P.ENGINE, skips: COUNTED }, [
     tradeOf({ entryAt: at, exitAt: at + 3_000_000 }),
     tradeOf({ side: 'PE', strike: 88000, entryAt: at + 60_000, entry: 30, exitAt: at + 600_000, exit: 45, by: 'btc-move', reason: 'btc-move', netInr: -1.3, method: 'orb', tf: '3m' }),
   ]);
@@ -173,7 +175,7 @@ test('[critical] saved per settings: a new settings replay is added beside the o
   const day = '2026-11-20';
   await query(`INSERT INTO settings (key, value) VALUES ('signal_max_open@1', '150') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
   const before = (await P.settingsNow([1])).get(1)!;
-  await S.saveReplayDay({ account: 1, day, settingsHash: before, own: true, runId: 1, book: '1m', settingsAt: 1, replayedAt: P.dayEndMs(day) + 60_000, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 5 })]);
+  await S.saveReplayDay({ account: 1, day, settingsHash: before, own: true, runId: 1, book: '1m', settingsAt: 1, replayedAt: P.dayEndMs(day) + 60_000, note: '', engine: P.ENGINE, skips: COUNTED }, [tradeOf({ netInr: 5 })]);
   // Same settings: nothing to run.
   const same = await call('POST', '/api/replay/runs', { from: day, to: day, account: 2 });
   assert.equal(same.status, 200, JSON.stringify(same.body));
@@ -195,7 +197,7 @@ test('[critical] saved per settings: a new settings replay is added beside the o
   assert.equal(ask.body.upToDate, false);
   assert.deepEqual(ask.body.run.work, [{ account: 1, day }]);
   assert.ok(ask.body.estimateSeconds > 0);
-  await S.saveReplayDay({ account: 1, day, settingsHash: after, own: false, runId: ask.body.run.id, book: '1m', settingsAt: 3, replayedAt: P.dayEndMs(day) + 120_000, note: '', engine: P.ENGINE }, [tradeOf({ netInr: 9 })]);
+  await S.saveReplayDay({ account: 1, day, settingsHash: after, own: false, runId: ask.body.run.id, book: '1m', settingsAt: 3, replayedAt: P.dayEndMs(day) + 120_000, note: '', engine: P.ENGINE, skips: COUNTED }, [tradeOf({ netInr: 9 })]);
   const both = await call('GET', `/api/replay/saved?from=${day}&to=${day}&account=1`);
   const nets = Object.fromEntries(both.body.saved.map((x: any) => [x.hash, x.net]));
   assert.equal(nets[before], 5);
@@ -292,7 +294,7 @@ test('[critical] the worker: each account-day saved under its settings and reuse
   const fake = async (job: { account: number; day: string; value: unknown }) => {
     asked.push(job.day);
     if (job.day === '2026-10-03') return { ok: false as const, error: 'no book' };
-    return { ok: true as const, book: '1m' as const, notes: ['n'], ms: 1, counts: {},
+    return { ok: true as const, book: '1m' as const, notes: ['n'], ms: 1, counts: {}, skips: COUNTED,
       trades: [{ side: 'CE' as const, strike: 90000, lots: 1, entryAt: 1, entry: 10, exitAt: 2, exit: 1, by: 'tgt' as const, reason: 'option-tgt', netInr: 7.5, chargesInr: 0.5, method: 'm', tf: '3m' }] };
   };
   const work = ['2026-10-01', '2026-10-02', '2026-10-03'].map((day) => ({ account: 1, day }));
@@ -384,4 +386,14 @@ test('compare: the day\'s signals, real (from the signal journal) beside the rep
   assert.equal(s.real.byReason['sl-min'], 1);
   await query(`DELETE FROM strategy_signal_runs WHERE strategy_id = 'rp-sig'`);
   await query(`DELETE FROM strategies WHERE id = 'rp-sig'`);
+});
+
+test('[critical] a day saved before its signals were counted is an older replay: the button offers to run it again (15 Dec 2026: "button some time vara maatikuthu")', async () => {
+  const day = '2026-12-12';
+  const now = await P.settingsNow([1]);
+  const save = (skips: unknown) => S.saveReplayDay({ account: 1, day, settingsHash: now.get(1)!, own: false, runId: 1, book: '1m', settingsAt: 1, replayedAt: P.dayEndMs(day) + 60_000, note: '', engine: P.ENGINE, skips: skips as never }, [tradeOf()]);
+  await save(null);
+  assert.equal((await P.planOf([day], [1], now))[0]!.state, 'old-engine');
+  await save(COUNTED);
+  assert.equal((await P.planOf([day], [1], now))[0]!.state, 'fresh');
 });
