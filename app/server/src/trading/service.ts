@@ -32,6 +32,8 @@ import { TREND_GUARD_KEY, trendGuardProblems, keptTrendGuard, parseTrendGuard, t
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
+import { BURST_BUY_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy } from '../strategy/burst-buy.js';
+import { burstWatch } from './burst-buy.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
@@ -318,6 +320,10 @@ export class TradingService {
         // A close sent -- by the stop watch, the perp's watch, the clock or a hand -- is followed up off the loop (25 Oct 2026).
         // Due its follow-up `CLOSE_FOLLOW_UP_MS` after it was sent (22 Nov 2026, `CLOSE_WATCH_PER_LOOK`).
         if (event.t === 'exit_submitted' && after.position !== 0) this.entryWatch.add(after.tradeId, true, after.closing?.submittedAt ?? event.at);
+        // A strategy's sale gone flat: a hit for the burst buy when its stop or a BTC move exit closed it (15 Dec 2026, trading/burst-buy.ts).
+        if (before.position < 0 && after.position === 0 && plan.origin === 'strategy' && (plan.optionSide === 'CE' || plan.optionSide === 'PE')) {
+          try { burstWatch()?.noteClose(event.at ?? Date.now(), plan.optionSide, after.exitWinner ?? null, after.exitReason ?? null); } catch { /* never worth a trade */ }
+        }
         // A signal strategy's trade out on its option's stop or target: the runner may sell again (1 Nov 2026, `REENTRY_KEY`).
         if (before.position !== 0 && after.position === 0 && plan.origin === 'strategy' && plan.signal) {
           const rec = after.exitWinner === 'stop_loss' ? null : await this.store.get(after.tradeId);
@@ -582,6 +588,18 @@ export class TradingService {
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(accountKey(BTC_LEVEL_DELTA_KEY, this.currentAccountId), JSON.stringify(keptBtcLevelDelta(x as BtcLevelDelta)));
     return { ok: true, btcLevelDelta: this.btcLevelDeltaSetting };
+  }
+
+  /** This account's burst buy as kept (strategy/burst-buy.ts, 15 Dec 2026); off until it is set, paper only. */
+  get burstBuySetting(): BurstBuy {
+    return parseBurstBuy(accountSetting(this.settings, BURST_BUY_KEY, this.currentAccountId));
+  }
+  /** Keep a new burst buy setting, after checking it. */
+  async setBurstBuy(x: unknown): Promise<{ ok: true; burstBuy: BurstBuy } | { ok: false; reason: string }> {
+    const bad = burstBuyProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(accountKey(BURST_BUY_KEY, this.currentAccountId), JSON.stringify(keptBurstBuy(x as BurstBuy)));
+    return { ok: true, burstBuy: this.burstBuySetting };
   }
 
   /** This account's weekend delta as kept (strategy/weekend-delta.ts, 14 Dec 2026); off until it is set. */

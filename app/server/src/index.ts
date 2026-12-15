@@ -17,6 +17,7 @@ import { errorLog } from './observability/errors.js';
 import { uiSettings } from './ui/settings.js';
 import { deskLog, hasDeskLog, setDeskLog } from './observability/desk-log.js';
 import { deskLockOk, takeDeskLock } from './db/desk-lock.js';
+import { dbDeps, startBurstWatch } from './trading/burst-buy.js';
 import { captureOptionSnapshots, optionSnapshotsSchema } from './market/option-snapshots.js';
 import { QUOTES_10S_EVERY_MS, captureQuotes10s, quotes10sSchema } from './market/quotes-10s.js';
 import { captureBoard, chainFeaturesSchema } from './market/chain-features.js';
@@ -440,6 +441,10 @@ resumeSync().catch(warn('ledger-sync'));
 // The settings timeline (replay/changes.ts, 15 Dec 2026): every setting and strategy compared once a minute with the last look,
 // each changed field written with its old and new value. Only the process holding the desk lock looks.
 setInterval(() => { watchTick(Date.now()).catch(warn('settings-watch')); }, 60_000).unref();
+// The burst buy (trading/burst-buy.ts, 15 Dec 2026, paper): hits counted as each account's sales go flat; its open buys
+// walked through the 10-second book every 10 seconds. Only the process holding the desk lock counts and writes.
+const burst = startBurstWatch(dbDeps(() => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, rule: d.burstBuySetting }))));
+setInterval(() => { burst.look().catch(warn('burst-buy')); }, 10_000).unref();
 // The paper log on the live tape: fills, stops and targets as they print (entry/live-grade.ts). Four looks a
 // second, and never two at once: a look still writing is not joined by another queued behind it.
 let grading = false;
