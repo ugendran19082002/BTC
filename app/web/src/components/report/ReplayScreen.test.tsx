@@ -361,4 +361,23 @@ describe('the Replay menu', () => {
     expect((screen.getByRole('switch', { name: 'Burst buys' }) as HTMLInputElement).checked).toBe(true);
     localStorage.clear();
   });
+
+  it('[critical] replay all again (16 Dec 2026: "not reused"): every account-day from the start, after a confirm; the main button still reuses', async () => {
+    askRun.mockReset();
+    askRun.mockResolvedValue({ upToDate: false, reused: 0, created: true, run: { id: 9, totalDays: 2 }, estimateSeconds: 120 });
+    render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+    const again = await screen.findByRole('button', { name: /Replay all again \(2\)/ });
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+    fireEvent.click(again);
+    expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/^Replay all 2 account-days of this range again from the start\? Saved replays are not reused; about 2m\.$/));
+    expect(askRun).not.toHaveBeenCalled();
+    confirm.mockReturnValueOnce(true);
+    fireEvent.click(again);
+    await waitFor(() => expect(askRun).toHaveBeenCalledWith(expect.objectContaining({ from: expect.any(String) }), 1, 'now', true));
+    expect(await screen.findByText(/Queued 2 account-days from the start/)).toBeTruthy();
+    askRun.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: /^Replay again 1 account-day/ }));
+    await waitFor(() => expect(askRun).toHaveBeenCalledWith(expect.anything(), 1, 'now', false));
+    confirm.mockRestore();
+  });
 });

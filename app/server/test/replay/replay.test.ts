@@ -507,3 +507,39 @@ test('[critical] the Replay screen\'s burst buys: worked out from every account\
     await query(`DELETE FROM settings WHERE key = 'signal_burst_buy'`);
   }
 });
+
+test('[critical] replay again from the start (16 Dec 2026: "replay again, not reused"): every account-day, the saved ones too; the default still reuses; picked up after a stop it does not redo its own', async () => {
+  const W = await import('../../src/replay/worker.js');
+  for (const r of await S.listRuns(100)) if (r.status === 'queued' || r.status === 'running') await S.cancelRun(r.id);
+  const day = '2026-09-10';
+  const h = (await P.settingsNow([1])).get(1)!;
+  await S.saveReplayDay({ account: 1, day, settingsHash: h, own: false, runId: 1, book: '1m', settingsAt: 1, replayedAt: P.dayEndMs(day) + 60_000, note: '', engine: P.ENGINE, skips: COUNTED }, [tradeOf({ netInr: 5 })]);
+  const reuse = await call('POST', '/api/replay/runs', { from: day, to: day, account: 1 });
+  assert.equal(reuse.body.upToDate, true, 'the default: saved with these settings, reused');
+  const again = await call('POST', '/api/replay/runs', { from: day, to: day, account: 1, fresh: true });
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.equal(again.body.upToDate, false);
+  assert.equal(again.body.reused, 0);
+  assert.deepEqual(again.body.run.work, [{ account: 1, day }]);
+  assert.equal(again.body.run.fresh, true);
+  const twice = await call('POST', '/api/replay/runs', { from: day, to: day, account: 1, fresh: true });
+  assert.equal(twice.body.created, false, 'the same run already waiting is that run');
+  const asked: string[] = [];
+  const fake = async (job: { day: string }) => {
+    asked.push(job.day);
+    return { ok: true as const, book: '1m' as const, notes: [], ms: 1, counts: {}, skips: COUNTED,
+      trades: [{ side: 'CE' as const, strike: 90000, lots: 1, entryAt: 1, entry: 10, exitAt: 2, exit: 1, by: 'tgt' as const, reason: 'option-tgt', netInr: 9, chargesInr: 0.5, method: 'm', tf: '3m' }] };
+  };
+  const run = (await S.takeRun(Date.now()))!;
+  assert.equal(run.id, again.body.run.id);
+  const t = run.requestedAt + 1_000;
+  await W.doRun(run, fake as any, () => t);
+  assert.deepEqual(asked, [day], 'replayed although saved');
+  const saved = await S.replayDays(day, day, 1, new Map([[1, h]]));
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0]!.replayedAt, t, 'replaced as a whole');
+  // The same run picked up again after a stop: what it saved itself is not run again.
+  asked.length = 0;
+  await W.doRun({ ...run, status: 'running' }, fake as any, () => t + 1_000);
+  assert.deepEqual(asked, []);
+});

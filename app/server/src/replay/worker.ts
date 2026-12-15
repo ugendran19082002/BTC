@@ -108,9 +108,10 @@ export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => 
       if (!t.complete) extra = `settings log starts ${t.since ? new Date(t.since + 19_800_000).toISOString().slice(0, 16).replace('T', ' ') : 'later'}: changes before it are not known, today's settings with the known changes undone were used`;
     }
     if (!value) { errors.push(`account ${w.account} ${w.day}: the settings are not kept`); done++; continue; }
-    // Saved meanwhile (a run picked up again after a stop, or another run): reused, not run again.
+    // Saved meanwhile (a run picked up again after a stop, or another run): reused, not run again. A run asked to replay
+    // from the start reuses only what it saved itself (picked up again after a stop).
     const have = (await planOf([w.day], [w.account], new Map([[w.account, hash]]), now()))[0];
-    if (have?.state === 'fresh') { done++; continue; }
+    if (have?.state === 'fresh' && (!run.fresh || (have.replayedAt ?? 0) >= run.requestedAt)) { done++; continue; }
     const a = await replay({ account: w.account, day: w.day, value, now: now() });
     if (!a.ok) { errors.push(`account ${w.account} ${w.day}: ${a.error}`); done++; continue; }
     await saveReplayDay({

@@ -287,7 +287,10 @@ export function registerReplayRoutes(app: FastifyInstance): void {
    * nothing is queued, and the answer says so.
    */
   app.post('/api/replay/runs', async (req, reply) => {
-    const b = (req.body ?? {}) as { from?: unknown; to?: unknown; account?: unknown; mode?: unknown };
+    const b = (req.body ?? {}) as { from?: unknown; to?: unknown; account?: unknown; mode?: unknown; fresh?: unknown };
+    // `fresh`: every account-day replayed again from the start, the saved ones too; else (the default, best practice)
+    // only the missing and the old, the rest reused.
+    const fresh = b.fresh === true;
     const range = rangeOf({ from: b.from, to: b.to }, reply);
     if ('error' in range) return range;
     if (range.to > istDate(Date.now())) return refuse(reply, 400, { error: 'A day still to come cannot be replayed.' });
@@ -296,12 +299,12 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     const accounts = accountsOf(account);
     const now = await settingsNow(accounts);
     const cells = await planOf(daysOf(range.from, range.to), accounts, mode === 'now' ? now : null);
-    const work = cells.filter((c) => c.state !== 'fresh').map((c) => ({ account: c.account, day: c.day }));
+    const work = cells.filter((c) => fresh || c.state !== 'fresh').map((c) => ({ account: c.account, day: c.day }));
     const reused = cells.length - work.length;
     const perDay = await secondsPerDay();
     if (work.length === 0) return { upToDate: true, reused, run: null, created: false, estimateSeconds: 0 };
     const hashes = mode === 'now' ? Object.fromEntries([...now].map(([a, h]) => [String(a), h])) : {};
-    const r = await askRun('button', mode, range.from, range.to, accounts, hashes, work, reused);
+    const r = await askRun('button', mode, range.from, range.to, accounts, hashes, work, reused, Date.now(), fresh);
     if ('refused' in r) return refuse(reply, 429, { error: r.refused });
     return { ...r, upToDate: false, reused, estimateSeconds: work.length * perDay.seconds };
   });

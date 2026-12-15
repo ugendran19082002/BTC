@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { History, Maximize2, Minimize2, Play, Square } from 'lucide-react';
+import { History, Maximize2, Minimize2, Play, RotateCcw, Square } from 'lucide-react';
 import {
   EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCalendar, getCompare, getReplayBurst, getRuns, getSaved, getTimeline, getTrades, labelSaved,
   type BurstReplay, type CalendarMarks, type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
@@ -616,6 +616,7 @@ function Runs({ data, onCancel, names }: { data: RunsAnswer | null; onCancel: (i
                     <td className="whitespace-nowrap">
                       <span className="inline-flex items-center gap-2">
                         <Badge tone={RUN_TONE[r.status]}>{RUN_WORDS[r.status]}</Badge>
+                        {r.fresh && <Badge tone="dim">from the start</Badge>}
                         {live && <button type="button" className="inline-flex items-center gap-1 text-[var(--accent)]" onClick={() => onCancel(r.id)}><Square size={11} aria-hidden /> Stop</button>}
                       </span>
                     </td>
@@ -910,12 +911,14 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const [wasBusy, setWasBusy] = useState(false);
   useEffect(() => { if (wasBusy && !busy) load(); setWasBusy(busy); }, [busy]);
 
-  const ask = async () => {
+  // The default (best practice): only the days missing or replayed with old settings, the rest reused. `fresh` (owner,
+  // 16 Dec 2026: "replay again, not reused"): every day of the range again from the start, asked for with a confirm.
+  const ask = async (fresh = false) => {
     setAsking('Asking…');
     try {
-      const r = await askRun({ from: range.from, to: range.to > today ? today : range.to }, account);
+      const r = await askRun({ from: range.from, to: range.to > today ? today : range.to }, account, 'now', fresh);
       setAsking(r.upToDate ? `Already up to date: all ${r.reused} account-days are saved with the current settings.`
-        : r.created ? `Queued ${r.run?.totalDays ?? 0} account-days (about ${span(r.estimateSeconds)})${r.reused ? `; ${r.reused} reused` : ''}.`
+        : r.created ? `Queued ${r.run?.totalDays ?? 0} account-days${fresh ? ' from the start' : ''} (about ${span(r.estimateSeconds)})${r.reused ? `; ${r.reused} reused` : ''}.`
         : 'These days are already waiting or running.');
       setRuns(await getRuns());
       if (r.upToDate) load();
@@ -936,6 +939,12 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const burstDay = dayRow ? burstOf(dayRow.day) : null;
   const t = data?.totals;
   const plan = data?.plan;
+  // Every account-day of the range up to today: what "Replay all again" runs.
+  const allDays = plan ? plan.fresh + plan.old + plan.missing + (plan.partial ?? 0) : 0;
+  const askFresh = () => {
+    if (!allDays) return;
+    if (window.confirm(`Replay all ${allDays} account-days of this range again from the start? Saved replays are not reused; about ${span(allDays * (plan?.secondsPerDay ?? 60))}.`)) void ask(true);
+  };
   const who = account === null ? 'All accounts' : names.get(account) ?? `Account ${account}`;
   const openRange = (by: ExitKind | null, title: string) => setOpened({ from: range.from, to: range.to, by, title });
   const oldDays = data ? data.days.filter((d) => dayState(d) === 'old-settings').length : 0;
@@ -973,9 +982,15 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
             Burst buys
           </label>
           <button type="button" onClick={() => void ask()} disabled={asking === 'Asking…' || button.disabled}
+            title="Replays only the days missing or replayed with older settings; days already replayed with the current settings are reused (best practice)"
             className={cn('inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-semibold disabled:opacity-60',
               button.disabled ? 'border border-[var(--up)] text-[var(--up)]' : 'bg-[var(--accent)] text-black')}>
             {button.disabled ? '✓' : <Play size={13} aria-hidden />} {button.text}
+          </button>
+          <button type="button" onClick={askFresh} disabled={asking === 'Asking…' || !allDays}
+            title="Every day of this range replayed again from the start, the saved ones too"
+            className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[12.5px] hover:border-[var(--accent)] disabled:opacity-50">
+            <RotateCcw size={13} aria-hidden /> Replay all again{allDays ? ` (${allDays})` : ''}
           </button>
           {filtersKept && (
             <button type="button" onClick={resetFilters} title="Back to the last 7 days, compared with the current settings"

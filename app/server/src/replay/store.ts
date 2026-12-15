@@ -113,6 +113,14 @@ const MIGRATIONS: Migration[] = [{
    */
   id: 'replay-004-skips',
   up: `ALTER TABLE replay_days ADD COLUMN IF NOT EXISTS skips JSONB;`,
+}, {
+  /*
+   * Replayed again from the start (owner, 16 Dec 2026: "replay again, not reused -- a button; clicked, replay from the
+   * first; the default the best practice"): a run asked with `fresh` replays every account-day of its range, those
+   * already saved with the same settings too (each replaced as a whole), not only the missing and the old.
+   */
+  id: 'replay-005-fresh',
+  up: `ALTER TABLE replay_jobs ADD COLUMN IF NOT EXISTS fresh BOOLEAN NOT NULL DEFAULT false;`,
 }];
 
 let ready: Promise<void> | null = null;
@@ -270,6 +278,8 @@ export type ReplayRun = {
   work: WorkItem[];
   /** Account-days of the range already replayed with these settings, reused, not run again. */
   reused: number;
+  /** Replayed again from the start: every account-day of the range, the saved ones too. */
+  fresh: boolean;
 };
 
 const runOf = (x: Record<string, unknown>): ReplayRun => ({
@@ -278,6 +288,7 @@ const runOf = (x: Record<string, unknown>): ReplayRun => ({
   currentDay: (x.current_day as string | null) ?? null, error: (x.error as string | null) ?? null, requestedAt: Number(x.requested_at),
   startedAt: x.started_at === null ? null : Number(x.started_at), finishedAt: x.finished_at === null ? null : Number(x.finished_at),
   hashes: (x.hashes as Record<string, string>) ?? {}, work: (x.work as WorkItem[]) ?? [], reused: Number(x.reused ?? 0),
+  fresh: x.fresh === true,
 });
 
 /** The newest runs, for the screen. */
@@ -301,20 +312,21 @@ export const daysIn = (from: string, to: string) => Math.round((Date.parse(`${to
  */
 export async function askRun(
   kind: RunKind, mode: 'now' | 'then', from: string, to: string, accounts: readonly number[], hashes: Record<string, string>,
-  work: readonly WorkItem[], reused: number, now = Date.now(),
+  work: readonly WorkItem[], reused: number, now = Date.now(), fresh = false,
 ): Promise<{ run: ReplayRun; created: boolean } | { refused: string }> {
   await replaySchema();
   const acc = JSON.stringify([...accounts].sort((a, b) => a - b));
   const same = await one(
     `SELECT * FROM replay_jobs WHERE status IN ('queued', 'running') AND mode = $1 AND from_day = $2 AND to_day = $3 AND accounts = $4::jsonb AND hashes = $5::jsonb
-      ORDER BY id LIMIT 1`, [mode, from, to, acc, JSON.stringify(hashes)]);
+        AND fresh = $6
+      ORDER BY id LIMIT 1`, [mode, from, to, acc, JSON.stringify(hashes), fresh]);
   if (same) return { run: runOf(same), created: false };
   const waiting = await one<{ n: string }>(`SELECT count(*) AS n FROM replay_jobs WHERE status IN ('queued', 'running')`);
   if (Number(waiting?.n ?? 0) >= QUEUE_MAX) return { refused: `${QUEUE_MAX} replays are already waiting` };
   const r = await one(
-    `INSERT INTO replay_jobs (kind, mode, from_day, to_day, accounts, hashes, work, reused, status, total_days, requested_at)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, 'queued', $9, $10) RETURNING *`,
-    [kind, mode, from, to, acc, JSON.stringify(hashes), JSON.stringify(work), reused, work.length, now]);
+    `INSERT INTO replay_jobs (kind, mode, from_day, to_day, accounts, hashes, work, reused, status, total_days, requested_at, fresh)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8, 'queued', $9, $10, $11) RETURNING *`,
+    [kind, mode, from, to, acc, JSON.stringify(hashes), JSON.stringify(work), reused, work.length, now, fresh]);
   return { run: runOf(r!), created: true };
 }
 

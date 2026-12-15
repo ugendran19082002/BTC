@@ -78,6 +78,8 @@ export type ReplayRun = {
   requestedAt: number; startedAt: number | null; finishedAt: number | null;
   /** Account-days of the range already saved with these settings, reused. */
   reused: number;
+  /** Replayed again from the start: the saved account-days too. */
+  fresh?: boolean;
 };
 export type Runs = { runs: ReplayRun[]; worker: WorkerState; secondsPerDay: number; measured: boolean };
 export type Asked = { upToDate: boolean; reused: number; created: boolean; run: ReplayRun | null; estimateSeconds: number };
@@ -103,7 +105,9 @@ export const getCalendar = (account: number | null, w: With = 'now') => {
   return json<{ from: string; to: string; marks: CalendarMarks }>(`/api/replay/calendar?${p}`);
 };
 export const getRuns = () => json<Runs>('/api/replay/runs');
-export const askRun = (r: Range, account: number | null, mode: 'now' | 'then' = 'now') => post<Asked>('/api/replay/runs', { ...r, account, mode });
+/** `fresh`: every account-day of the range replayed again from the start, the saved ones too (default: only what is missing or old). */
+export const askRun = (r: Range, account: number | null, mode: 'now' | 'then' = 'now', fresh = false) =>
+  post<Asked>('/api/replay/runs', { ...r, account, mode, ...(fresh ? { fresh: true } : {}) });
 export const cancelRun = (id: number) => post<{ ok: true }>(`/api/replay/runs/${id}/cancel`, {});
 
 /**
