@@ -60,6 +60,21 @@ const WATCH_LOCK = 0x7265_706c;
 export type Change = { field: string; before: unknown; after: unknown };
 
 /**
+ * A value as text with every object's keys in order. Postgres keeps a jsonb object's keys in its own order, not the
+ * order they were written in, so the watch's copy of a setting came back with its keys moved and read as changed: on
+ * 15 Dec 2026 the move-exit sessions and distance-skip rows of all four accounts were "changed" every minute, with
+ * nothing changed. Compared this way, the order the keys are kept in does not matter.
+ */
+export function canon(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+  if (typeof v === 'object' && v !== null) {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).filter((k) => o[k] !== undefined).sort().map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v ?? null);
+}
+
+/**
  * The fields that differ between two values: objects are walked, anything else (numbers, strings, lists -- a list of
  * methods, a ladder of steps) is compared whole and reported as one field. `field` is the dotted path, '' for the whole.
  */
@@ -72,7 +87,7 @@ export function diffValue(before: unknown, after: unknown, path = ''): Change[] 
     }
     return out;
   }
-  return JSON.stringify(before ?? null) === JSON.stringify(after ?? null) ? [] : [{ field: path, before: before ?? null, after: after ?? null }];
+  return canon(before) === canon(after) ? [] : [{ field: path, before: before ?? null, after: after ?? null }];
 }
 
 /** For a list of names (a strategy's methods): what came in and what went out, as the timeline says it. */
@@ -131,7 +146,7 @@ export async function watchTick(now = Date.now()): Promise<number> {
           [now, s.kind, s.key, s.account, JSON.stringify(s.value)]);
         written++;
       }
-      if (before === undefined || JSON.stringify(before) !== JSON.stringify(s.value)) {
+      if (before === undefined || canon(before) !== canon(s.value)) {
         await c.query(
           `INSERT INTO settings_watch (kind, key, value, seen_at) VALUES ($1, $2, $3, $4)
            ON CONFLICT (kind, key) DO UPDATE SET value = EXCLUDED.value, seen_at = EXCLUDED.seen_at`,
@@ -154,18 +169,21 @@ export async function watchTick(now = Date.now()): Promise<number> {
 export type ChangeRow = {
   id: number; at: number; kind: 'setting' | 'strategy'; key: string; accountId: number | null; field: string;
   before: unknown; after: unknown; source: 'watch' | 'backfill'; note: string;
+  /** A strategy's name now ("3m time"), for a strategy row; absent otherwise or once the strategy is gone. */
+  name?: string | null;
 };
 
 /** The timeline between two moments (ms), oldest first; one account's and the desk-wide ones, or every account's. */
 export async function changesBetween(fromMs: number, toMs: number, account: number | null, limit = 5_000): Promise<ChangeRow[]> {
   await changesSchema();
-  const r = await rows<{ id: string; at: string; kind: 'setting' | 'strategy'; key: string; account_id: string | null; field: string; before: unknown; after: unknown; source: 'watch' | 'backfill'; note: string }>(
-    `SELECT id, at, kind, key, account_id, field, before, after, source, note FROM settings_changes
-      WHERE at >= $1 AND at < $2 AND ($3::bigint IS NULL OR account_id IS NULL OR account_id = $3)
-      ORDER BY at, id LIMIT $4`, [fromMs, toMs, account, limit]);
+  const r = await rows<{ id: string; at: string; kind: 'setting' | 'strategy'; key: string; account_id: string | null; field: string; before: unknown; after: unknown; source: 'watch' | 'backfill'; note: string; name: string | null }>(
+    `SELECT c.id, c.at, c.kind, c.key, c.account_id, c.field, c.before, c.after, c.source, c.note, s.name
+       FROM settings_changes c LEFT JOIN strategies s ON c.kind = 'strategy' AND s.id = c.key
+      WHERE c.at >= $1 AND c.at < $2 AND ($3::bigint IS NULL OR c.account_id IS NULL OR c.account_id = $3)
+      ORDER BY c.at, c.id LIMIT $4`, [fromMs, toMs, account, limit]);
   return r.map((x) => ({
     id: Number(x.id), at: Number(x.at), kind: x.kind, key: x.key, accountId: x.account_id === null ? null : Number(x.account_id),
-    field: x.field, before: x.before, after: x.after, source: x.source, note: x.note,
+    field: x.field, before: x.before, after: x.after, source: x.source, note: x.note, name: x.name,
   }));
 }
 

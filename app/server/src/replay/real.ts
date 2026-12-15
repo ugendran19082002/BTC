@@ -58,17 +58,33 @@ const KEEP_MAX = 2_000;
 async function readDays(days: readonly string[]): Promise<Map<string, RealTrade[]>> {
   const out = new Map<string, RealTrade[]>(days.map((d) => [d, []]));
   if (days.length === 0) return out;
-  const r = await rows<{ trade_id: string; account: string | null; state: TradeState; reason: string | null; tf: string | null; mode: string | null; method: string | null }>(
-    `SELECT t.trade_id, t.broker_account_id AS account, t.state,
-            (SELECT e.event->>'reason' FROM trade_events e
-              WHERE e.trade_id = t.trade_id AND e.kind = 'exit_submitted'
-                AND coalesce(e.event->>'reason', '') NOT LIKE 'the rest of a close%'
-              ORDER BY e.seq LIMIT 1) AS reason,
-            s.tf, s.mode, s.method
-       FROM trades t
-       LEFT JOIN LATERAL (SELECT tf, mode, method FROM strategy_signal_runs x WHERE x.trade_id = t.trade_id LIMIT 1) s ON true
-      WHERE t.phase = 'flat' AND split_part(t.trade_id, '-', 4) = ANY($1::text[])`,
+  /*
+   * Three reads joined here, not one joined in the database (15 Dec 2026): strategy_signal_runs has no index on
+   * trade_id, and a lateral join on it scanned its 370k rows once a trade -- a week of 12,600 trades ran past the
+   * 15-second statement timeout on the live desk. The runs are read once by their time (indexed) around the days
+   * asked for; the exit reasons once, by the (trade_id, seq) index.
+   */
+  const t = await rows<{ trade_id: string; account: string | null; state: TradeState }>(
+    `SELECT trade_id, broker_account_id AS account, state FROM trades
+      WHERE phase = 'flat' AND split_part(trade_id, '-', 4) = ANY($1::text[])`,
     [days.map(ddmmyy)]);
+  const ids = t.map((x) => x.trade_id);
+  const sorted = [...days].sort();
+  const fromMs = Date.parse(`${sorted[0]}T00:00:00+05:30`) - 86_400_000;
+  const toMs = Date.parse(`${sorted.at(-1)}T00:00:00+05:30`) + 86_400_000;
+  const [why, runs] = ids.length === 0 ? [[], []] : await Promise.all([
+    rows<{ trade_id: string; reason: string | null }>(
+      `SELECT DISTINCT ON (trade_id) trade_id, event->>'reason' AS reason FROM trade_events
+        WHERE trade_id = ANY($1::text[]) AND kind = 'exit_submitted' AND coalesce(event->>'reason', '') NOT LIKE 'the rest of a close%'
+        ORDER BY trade_id, seq`, [ids]),
+    rows<{ trade_id: string; tf: string | null; mode: string | null; method: string | null }>(
+      `SELECT trade_id, tf, mode, method FROM strategy_signal_runs
+        WHERE at >= $1 AND at < $2 AND trade_id IS NOT NULL ORDER BY at`, [fromMs, toMs]),
+  ]);
+  const reasonOf = new Map(why.map((x) => [x.trade_id, x.reason]));
+  const runOf = new Map<string, { tf: string | null; mode: string | null; method: string | null }>();
+  for (const x of runs) if (!runOf.has(x.trade_id)) runOf.set(x.trade_id, x);
+  const r = t.map((x) => ({ ...x, reason: reasonOf.get(x.trade_id) ?? null, tf: runOf.get(x.trade_id)?.tf ?? null, mode: runOf.get(x.trade_id)?.mode ?? null, method: runOf.get(x.trade_id)?.method ?? null }));
   for (const x of r) {
     const day = dayOfTradeId(x.trade_id);
     if (!day || !out.has(day) || x.account === null) continue;

@@ -171,7 +171,8 @@ export async function listRuns(limit = 20): Promise<ReplayRun[]> {
 /** How many runs may wait at once: a second tap on the button is the first one, not another. */
 export const QUEUE_MAX = 20;
 /** The longest range one run may ask for. */
-export const RANGE_MAX_DAYS = 92;
+// 31 (15 Dec 2026), not 92: every real trade's state of 92 days is most of the trades table (~300 MB) read into the live API at once.
+export const RANGE_MAX_DAYS = 31;
 
 export const daysIn = (from: string, to: string) => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
 

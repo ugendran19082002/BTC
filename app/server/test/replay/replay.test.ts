@@ -178,3 +178,17 @@ test('the timeline backfill: two evening snapshots give what changed between the
   assert.equal(ignoredSetting('session_loss_fixed@3'), true);
   assert.equal(ignoredSetting('signal_strike_max_fixed@3'), false);
 });
+
+test('[critical] the watcher: a list of objects whose keys Postgres keeps in another order is not a change (15 Dec 2026: 8 false rows a minute)', async () => {
+  // jsonb keeps keys shortest first: {"zzzz":1,"a":2} comes back as {"a":2,"zzzz":1}.
+  await query(`INSERT INTO settings (key, value) VALUES ('signal_move_exit@3', '{"on":true,"sessions":[{"zzzz":"13:00","pct":0.8,"a":10}]}')
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  const t0 = Date.parse('2026-12-16T04:00:00Z');
+  await C.watchTick(t0);
+  assert.equal(await C.watchTick(t0 + 60_000), 0);
+  assert.equal(await C.watchTick(t0 + 120_000), 0);
+  assert.equal(C.canon({ b: [{ y: 1, x: 2 }], a: null }), C.canon({ a: null, b: [{ x: 2, y: 1 }] }));
+  assert.deepEqual(C.diffValue([{ y: 1, x: 2 }], [{ x: 2, y: 1 }]), []);
+  await query(`UPDATE settings SET value = '{"on":true,"sessions":[{"zzzz":"13:00","pct":0.9,"a":10}]}' WHERE key = 'signal_move_exit@3'`);
+  assert.equal(await C.watchTick(t0 + 180_000), 1, 'a real change is still seen');
+});

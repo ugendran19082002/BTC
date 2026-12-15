@@ -37,6 +37,8 @@ export type TradeList = { side: Side; by: ExitKind | null; from: string; to: str
 export type SettingChange = {
   id: number; at: number; kind: 'setting' | 'strategy'; key: string; accountId: number | null; field: string;
   before: unknown; after: unknown; source: 'watch' | 'backfill'; note: string;
+  /** A strategy's name now ("3m time"). */
+  name?: string | null;
 };
 export type RunStatus = 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
 export type ReplayRun = {

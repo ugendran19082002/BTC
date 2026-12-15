@@ -93,7 +93,8 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     const account = accountOf(req.query);
     const list = side === 'real' ? await realTrades(range.from, range.to, account) : await replayTrades(range.from, range.to, account);
     const shown = by ? list.filter((t) => t.by === by) : list;
-    return { side, by, from: range.from, to: range.to, total: shown.length, trades: shown.slice(0, 5_000) };
+    // 20,000 (15 Dec 2026): the screen matches both sides' whole lists, and a week of every account is ~12,600 real trades.
+    return { side, by, from: range.from, to: range.to, total: shown.length, trades: shown.slice(0, 20_000) };
   });
 
   app.get('/api/replay/timeline', async (req, reply) => {
