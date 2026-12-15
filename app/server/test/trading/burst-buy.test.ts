@@ -252,6 +252,48 @@ test('[critical] each row its accounts (owner: "row la account choose"): a row b
   w.stop(); w2.stop();
 });
 
+test('[critical] not blown up (owner: "not blown up check build panu"): the side\'s 07:00 delta-0.14 strike up more than the line since 07:00 -- skipped, said; off, or before 07:00: bought; the figure kept either way', async () => {
+  // The measure: the 07:00 strike nearest 0.14 on the session's contract, its mark now against then.
+  const at07 = [
+    { symbol: 'C-BTC-46000-151226', bid: 9, ask: 11, delta: 0.15, spot: 1, mark: 10 },
+    { symbol: 'C-BTC-46500-151226', bid: 5, ask: 7, delta: 0.09, spot: 1, mark: 6 },
+    { symbol: 'C-BTC-46000-161226', bid: 9, ask: 11, delta: 0.14, spot: 1, mark: 99 },
+    { symbol: 'P-BTC-44000-151226', bid: 9, ask: 11, delta: -0.14, spot: 1, mark: 20 },
+  ];
+  const later = [{ symbol: 'C-BTC-46000-151226', bid: 16, ask: 18, delta: 0.3, spot: 1, mark: 17 }, { symbol: 'P-BTC-44000-151226', bid: 4, ask: 6, delta: -0.05, spot: 1, mark: 5 }];
+  assert.deepEqual(B.blowUpPct(at07, later, 'CE', '151226'), { pct: 70, symbol: 'C-BTC-46000-151226' });
+  assert.equal(Math.round(B.blowUpPct(at07, later, 'PE', '151226')!.pct), -75);
+  assert.equal(B.blowUpPct(at07, [], 'CE', '151226'), null, 'no mark now: not measured');
+  assert.equal(B.blowUpPct([{ ...at07[0]!, mark: null }], later, 'CE', '151226'), null, 'no mark at 07:00: not measured');
+  assert.equal(B.blowFromOf('151226'), IST('2026-12-15', '07:00'));
+  assert.deepEqual(B.burstBuyProblems({ ...rule, blowMax: -1 }), ['The blown-up line is 0% to 10,000%, or off.']);
+  assert.equal(B.keptBurstBuy({ ...rule }).blowMax ?? null, rule.blowMax ?? null);
+  const { blowMax: _drop, ...before } = { ...rule, blowMax: 60 };
+  assert.equal(B.keptBurstBuy(before as typeof rule).blowMax, null, 'a setting from before the line: off');
+
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  const now = [...later.map((r) => ({ ...r })), ...BOOK];
+  const w = W.startBurstWatch({
+    now: () => e, inCharge: () => true, flow: calm, quotes: async () => [],
+    accounts: () => [{ id: 1, rule: { ...rule, blowMax: 60 } }, { id: 2, rule: { ...rule, blowMax: null } }, { id: 3, rule: { ...rule, blowMax: 80 } }],
+    book: async (at) => (at < IST('2026-12-15', '07:01') ? at07 : now),
+  });
+  await w.buy('CE', e - 30_000, 125, e);
+  const got = await rows<{ a: string; status: string; skip_why: string | null; blow: number | null }>('SELECT broker_account_id AS a, status, skip_why, blow FROM burst_buys ORDER BY broker_account_id');
+  assert.deepEqual(got.map((x) => [Number(x.a), x.status, x.blow]), [[1, 'skipped', 70], [2, 'open', 70], [3, 'open', 70]]);
+  assert.equal(got[0]!.skip_why, 'blown up: C-BTC-46000-151226 (delta 0.14 at 07:00) up 70% since 07:00, over 60%');
+  assert.equal((await W.burstRows(2, e - 60_000, e + 1))[0]!.blow, 70);
+  // Before 07:00: not measured, bought.
+  await query('DELETE FROM burst_buys');
+  const early = IST('2026-12-15', '06:40');
+  await w.buy('CE', early - 30_000, 125, early);
+  assert.deepEqual((await rows<{ status: string; blow: number | null }>('SELECT status, blow FROM burst_buys WHERE broker_account_id = 1')).map((x) => [x.status, x.blow]), [['open', null]]);
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
 test('[critical] live: each row its own buy on the desk at the offer + 2%, its fill what it cost; at its exit the desk closes it, at the close\'s fill; refused or not filled: said, nothing followed', async () => {
   await W.burstSchema();
   await query('DELETE FROM burst_buys');
