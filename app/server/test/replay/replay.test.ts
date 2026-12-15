@@ -454,3 +454,56 @@ test('[critical] every switch the replay reads: on is applied, off is not (15 De
   assert.match(fri.notes.join(' | '), /daily loss limit is on: not replayed/);
   assert.equal(none.notes.length, 0, none.notes.join(' | '));
 });
+
+test('[critical] burst buys in the replay (15 Dec 2026): the burst settings are not part of a replay\'s settings, so changing one makes no saved replay old', async () => {
+  const seen = [
+    { kind: 'setting' as const, key: 'signal_trend_guard', account: null, value: { on: true, pct: 3, minutes: 240 } },
+    { kind: 'setting' as const, key: 'signal_burst_buy', account: null, value: { on: true, hits: 100 } },
+    { kind: 'setting' as const, key: 'signal_burst_buy_2', account: null, value: { on: true, hits: 100 } },
+    { kind: 'setting' as const, key: 'signal_burst_buy@7', account: 7, value: { on: false } },
+  ];
+  const v = P.settingsOfAccount(seen, 7) as any;
+  assert.deepEqual(Object.keys(v.settings), ['signal_trend_guard']);
+  const other = P.settingsOfAccount([seen[0]!, { ...seen[1]!, value: { on: false, hits: 50 } }], 7);
+  assert.equal(P.fingerprint(v), P.fingerprint(other));
+});
+
+test('[critical] the Replay screen\'s burst buys: worked out from every account\'s replayed stops, with the burst settings as they are now', async () => {
+  const day = '2026-12-08';
+  const at = Date.parse(`${day}T04:30:00Z`);   // 10:00 IST
+  // The records it reads, empty: no 10-second book that day, so the 1-minute board.
+  await (await import('../../src/market/flow.js')).flowSchema();
+  await (await import('../../src/market/quotes-10s.js')).quotes10sSchema();
+  await (await import('../../src/market/option-snapshots.js')).optionSnapshotsSchema();
+  const now = await P.settingsNow([1]);
+  // 100 replayed stops on the call side in 100 seconds: a burst.
+  await S.saveReplayDay({ account: 1, day, settingsHash: now.get(1)!, own: false, runId: 1, book: '1m', settingsAt: at, replayedAt: P.dayEndMs(day) + 60_000, note: '', engine: P.ENGINE, skips: COUNTED },
+    Array.from({ length: 100 }, (_, i) => tradeOf({ entryAt: at - 3_600_000, exitAt: at + i * 1_000, by: 'sl', reason: 'option-sl', netInr: -5 })));
+  const off = await call('GET', `/api/replay/burst?from=${day}&to=${day}`);
+  assert.equal(off.status, 200, JSON.stringify(off.body));
+  assert.deepEqual(off.body.days[0].counted, [1]);
+  assert.deepEqual(off.body.days[0].rows, [], 'the burst buy off: nothing');
+  const rule = { on: true, mode: 'paper', hits: 100, windowMin: 3, rearmMin: 30, flowMax: null, delta: 0.6, legs: [{ lots: 2, targetPct: 100, stopPct: 50, holdMin: null, trail: null }], lastEntry: '17:20' };
+  await query(`INSERT INTO settings (key, value) VALUES ('signal_burst_buy', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(rule)]);
+  try {
+    const r = await call('GET', `/api/replay/burst?from=${day}&to=${day}&account=1`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const d = r.body.days[0];
+    assert.equal(d.book, '1m');
+    assert.equal(d.rows.length, 1);
+    assert.equal(d.rows[0].ruleNo, 1);
+    assert.equal(d.rows[0].hits, 100);
+    assert.equal(d.rows[0].buyAt, at + 60_000 * 2, 'the minute after the 100th stop (10:01:39)');
+    // The test database keeps no option book: judged, and skipped for want of a strike -- said in the live words.
+    assert.equal(d.rows[0].status, 'skipped');
+    assert.match(d.rows[0].skipWhy, /^no CE strike near delta 0\.6 with an offer on the book$/);
+    assert.equal(r.body.totals.skipped, 1);
+    assert.equal(r.body.rules[1].hits, 100);
+    const still = await P.settingsNow([1]);
+    assert.equal(still.get(1), now.get(1), 'turning the burst buy on makes no saved replay old');
+    const bad = await call('GET', '/api/replay/burst?from=2026-01-01&to=2026-12-31');
+    assert.equal(bad.status, 400);
+  } finally {
+    await query(`DELETE FROM settings WHERE key = 'signal_burst_buy'`);
+  }
+});
