@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { History, Maximize2, Minimize2, Play, Square } from 'lucide-react';
 import {
-  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCalendar, getCompare, getRuns, getSaved, getTimeline, getTrades, labelSaved,
-  type CalendarMarks, type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
+  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCalendar, getCompare, getReplayBurst, getRuns, getSaved, getTimeline, getTrades, labelSaved,
+  type BurstReplay, type CalendarMarks, type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
   type SavedReplay, type SettingChange, type SettingDiff, type With,
 } from '@/api/replay';
 import { DateRangePicker, describeRange, istToday, presetOf, presetRange } from '@/components/ui/date-range-picker';
 import { usePersisted } from '@/hooks/usePersisted';
 import { SignalsTable } from './ReplaySignals';
+import { BurstRows, BurstSummary } from './ReplayBurst';
 import { Empty, Panel, When } from '@/components/mobile/parts';
 import { clock, inr, signedInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -864,6 +865,11 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const [day, setDay] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
+  // Burst buys in the replay (owner, 15 Dec 2026: "add enable/disable replay for burst buy, full screen pakthala"): off
+  // until switched on, kept switched; on, each day's burst buys are worked out and added to the replay's money.
+  const [burstOn, setBurstOn] = usePersisted<boolean>('replay-burst', false);
+  const [burst, setBurst] = useState<BurstReplay | null>(null);
+  const [burstError, setBurstError] = useState<string | null>(null);
   const names = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
   // Full screen (owner, 15 Dec 2026: "full screen"): the whole Replay screen on its own, the browser's chrome gone.
   const root = useRef<HTMLDivElement>(null);
@@ -886,8 +892,10 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
     getSaved(range, account).then((x) => { if (live) setSaved(x.saved); }, () => { if (live) setSaved([]); });
     // The calendar's marks: which days have a replay with the settings compared with.
     getCalendar(account, w).then((x) => { if (live) setMarks(x.marks); }, () => undefined);
+    setBurst(null); setBurstError(null);
+    if (burstOn) getReplayBurst(range, account, w).then((x) => { if (live) setBurst(x); }, (e: Error) => { if (live) setBurstError(e.message); });
     return () => { live = false; };
-  }, [range.from, range.to, account, w]);
+  }, [range.from, range.to, account, w, burstOn]);
   useEffect(() => load(), [load]);
 
   const busy = runs?.runs.some((r) => r.status === 'queued' || r.status === 'running') ?? false;
@@ -924,6 +932,8 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const resetFilters = () => { resetKept(); resetW(); setDay(null); setOpened(null); };
 
   const dayRow = day ? data?.days.find((d) => d.day === day) ?? null : null;
+  const burstOf = (d: string) => (burstOn ? burst?.days.find((x) => x.day === d) ?? null : null);
+  const burstDay = dayRow ? burstOf(dayRow.day) : null;
   const t = data?.totals;
   const plan = data?.plan;
   const who = account === null ? 'All accounts' : names.get(account) ?? `Account ${account}`;
@@ -957,6 +967,10 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                 <option key={s.hash} value={s.hash}>{s.label || `Settings of ${clock(s.firstSeen)}`} ({names.get(s.account) ?? `#${s.account}`})</option>
               ))}
             </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-[12.5px] text-muted-foreground" title="Add the burst buys (today's burst-buy settings) to the replay">
+            <input type="checkbox" role="switch" aria-label="Burst buys" checked={burstOn} onChange={(e) => setBurstOn(e.target.checked)} />
+            Burst buys
           </label>
           <button type="button" onClick={() => void ask()} disabled={asking === 'Asking…' || button.disabled}
             className={cn('inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-semibold disabled:opacity-60',
@@ -996,6 +1010,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
               </p>
             )}
             <Figures real={t.replayedDays > 0 ? t.realOnReplayed : t.real} replay={t.replayedDays > 0 ? t.replay : null} onOpen={openRange} />
+            {burstOn && <BurstSummary burst={burst} error={burstError} replayNet={t.replayedDays > 0 ? t.replay.net : null} realNet={t.replayedDays > 0 ? t.realOnReplayed.net : null} />}
             {t.replayedAccountDays > 0 && t.replayedAccountDays < t.accountDays && (
               <p className="m-0 mt-2 text-[12px] text-muted-foreground">
                 Like for like: both sides cover the <b className="text-foreground">{t.replayedAccountDays} of {t.accountDays}</b> account-days replayed. Real over the whole range: {signedInr(t.real.net)} on {count(t.real.trades)} trades.
@@ -1016,7 +1031,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
 
       {data && (
         <Panel title="Day by day">
-          <p className="m-0 mb-2 text-[12px] text-muted-foreground">Tap a day for its own figures and setting changes. The difference is against the real trades of the same accounts.</p>
+          <p className="m-0 mb-2 text-[12px] text-muted-foreground">Tap a day for its own figures and setting changes. The difference is against the real trades of the same accounts{burstOn ? ', with the burst buys added to the replay' : ''}.</p>
           <div className="overflow-x-auto rounded-xl border border-border">
             <table className="w-full min-w-[680px] border-collapse text-[13px] tabular-nums [&_td]:border [&_td]:border-border/70 [&_td]:px-2.5 [&_th]:border [&_th]:border-border/70 [&_th]:px-2.5" aria-label="Day by day">
               <thead className="bg-muted/50">
@@ -1024,6 +1039,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                   <th className="py-2 text-left font-semibold">Day</th>
                   <th className="py-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><Dot c={REAL_C} />Real</span></th>
                   <th className="py-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><Dot c={REPLAY_C} />Replay</span></th>
+                  {burstOn && <th className="py-2 text-right font-semibold">Burst</th>}
                   <th className="py-2 text-right font-semibold">Difference</th>
                   <th className="py-2 text-right font-semibold">SL real / replay</th>
                   <th className="py-2 text-left font-semibold">Notes</th>
@@ -1038,7 +1054,12 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                       <td className="py-2"><When>{dayName(d.day)}</When></td>
                       <td className="py-2 text-right"><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span> <span className="text-[11px] text-muted-foreground">{d.real.trades}</span></td>
                       <td className="py-2 text-right">{d.replay ? <><span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> <span className="text-[11px] text-muted-foreground">{d.replay.trades}</span></> : <span className="text-muted-foreground">—</span>}</td>
-                      <td className="py-2 text-right"><DiffBadge real={(d.realOnReplayed ?? d.real).net} replay={d.replay?.net ?? null} /></td>
+                      {burstOn && <td className="py-2 text-right">{(() => {
+                        const b = burstOf(d.day);
+                        if (!b || !d.replay) return <span className="text-muted-foreground">—</span>;
+                        return b.buys ? <><span className={toneCls(b.net)}>{signedInr(b.net)}</span> <span className="text-[11px] text-muted-foreground">{b.buys}</span></> : <span className="text-muted-foreground">0</span>;
+                      })()}</td>}
+                      <td className="py-2 text-right"><DiffBadge real={(d.realOnReplayed ?? d.real).net} replay={d.replay ? d.replay.net + (burstOf(d.day)?.net ?? 0) : null} /></td>
                       <td className="py-2 text-right">{(d.realOnReplayed ?? d.real).byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
                       <td className="py-2">
                         <span className="flex flex-wrap gap-1">
@@ -1066,10 +1087,25 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
               ? `Replayed on the ${bookOf(dayRow)} book: ${dayRow.replayed.map((x) => `${names.get(x.account) ?? `account ${x.account}`} at ${clock(x.replayedAt)}`).join(', ')}.${dayRow.missing.length ? ` Not replayed: ${dayRow.missing.map((a) => names.get(a) ?? a).join(', ')}.` : ''}`
               : `This day is not replayed with the ${withText} yet.`}
           </p>
+          {burstOn && (
+            <div className="mt-3">
+              <b className="mb-1.5 block text-[12.5px]">Burst buys{burstDay?.buys ? ` · ${signedInr(burstDay.net)}` : ''}</b>
+              {burstError ? <p className="m-0 text-[12.5px]">Could not work out the burst buys: {burstError}</p>
+                : !burst ? <p className="m-0 text-[12.5px] text-muted-foreground">Working out the burst buys…</p>
+                : !burstDay?.counted.length ? <p className="m-0 text-[12.5px] text-muted-foreground">Not replayed yet: no burst buys to work out.</p>
+                : <BurstRows rows={burstDay.rows} names={names} />}
+            </div>
+          )}
           <div className="mt-3">
             <b className="mb-1.5 block text-[12.5px]">Signals · taken and not taken, by reason</b>
             <SignalsTable s={dayRow.signals} what={dayName(dayRow.day)} />
           </div>
+        </Panel>
+      )}
+
+      {burstOn && burst && burst.totals.buys + burst.totals.skipped > 0 && (
+        <Panel title={`Burst buys · ${describeRange(range)}`}>
+          <BurstRows rows={burst.days.flatMap((d) => d.rows)} names={names} showDay />
         </Panel>
       )}
 
