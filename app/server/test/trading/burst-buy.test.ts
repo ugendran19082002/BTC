@@ -59,6 +59,16 @@ test('[critical] the trigger: 125 on one side within 3 minutes, once per 30 minu
   const late = IST('2026-12-15', '17:19');
   for (let i = 0; i < 125; i++) r = e.note(late + i * 400, 'CE', rule);
   assert.equal(r.trigger, false);
+  // The evening (17:30 on) starts the next session: early in it, not past 17:20.
+  const f = new B.BurstCounter();
+  const eve = IST('2026-12-15', '18:05');
+  for (let i = 0; i < 125; i++) r = f.note(eve + i * 400, 'CE', rule);
+  assert.equal(r.trigger, true, 'an evening burst buys');
+  assert.equal(B.beforeLastEntry(IST('2026-12-15', '17:19'), '17:20'), true);
+  assert.equal(B.beforeLastEntry(IST('2026-12-15', '17:20'), '17:20'), false);
+  assert.equal(B.beforeLastEntry(IST('2026-12-15', '17:29'), '17:20'), false);
+  assert.equal(B.beforeLastEntry(IST('2026-12-15', '17:30'), '17:20'), true);
+  assert.equal(B.beforeLastEntry(IST('2026-12-16', '02:00'), '17:20'), true);
 });
 
 test('flow rising: the last 5 minutes\' taker-buy share less the 10 before, toward the move', () => {

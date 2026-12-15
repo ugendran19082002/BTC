@@ -147,6 +147,16 @@ export function parseBurstBuy(raw: string | null | undefined): BurstBuy {
 /** IST minutes of the day. */
 export const istMin = (ms: number): number => Math.floor((((ms + 19_800_000) % 86_400_000) + 86_400_000) % 86_400_000 / 60_000);
 const minOf = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
+/**
+ * Whether a buy at `ms` is before the session's last buy (`lastEntry`, IST): counted from the session's start at 17:30, so
+ * the evening (17:30-24:00, the start of the next day's contract) is early in its session, not past 17:20. Before 15 Dec
+ * 18:10 it compared the clock alone and refused every evening trigger.
+ */
+export function beforeLastEntry(ms: number, lastEntry: string): boolean {
+  const rel = (m: number) => (m - SESSION_START_MIN + 1_440) % 1_440;
+  return rel(istMin(ms)) < rel(minOf(lastEntry));
+}
+const SESSION_START_MIN = 17 * 60 + 30;
 /** The session day a moment belongs to (17:30 IST, 12:00 UTC, starts the next), as the daily contract's `ddmmyy`. */
 export function sessionContract(ms: number): string {
   const d = new Date(ms + 12 * 3_600_000).toISOString();
@@ -171,7 +181,7 @@ export class BurstCounter {
     while (xs.length && xs[0]! < at - BurstCounter.KEEP_MS) xs.shift();
     const hits = this.count(side, at, s.windowMin);
     const buyAt = Math.floor(at / 60_000) * 60_000 + 60_000;
-    const trigger = hits >= s.hits && at - this.last[side] > s.rearmMin * 60_000 && istMin(buyAt) < minOf(s.lastEntry);
+    const trigger = hits >= s.hits && at - this.last[side] > s.rearmMin * 60_000 && beforeLastEntry(buyAt, s.lastEntry);
     if (hits >= s.hits && at - this.last[side] > s.rearmMin * 60_000) this.last[side] = at;   // as studied: re-armed from the burst, bought or not
     return { trigger, hits, buyAt };
   }
