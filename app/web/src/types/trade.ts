@@ -24,7 +24,7 @@ export type Fill = {
 };
 
 /** Where an order came from. The screens label every position and order with it. */
-export type TradeOrigin = 'manual' | 'strategy' | 'best-pick';
+export type TradeOrigin = 'manual' | 'strategy' | 'best-pick' | 'burst';
 
 export type Trade = {
   tradeId: string;

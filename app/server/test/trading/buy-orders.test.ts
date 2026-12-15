@@ -112,3 +112,41 @@ test('a close asked for a size that is not a number is refused, and sends nothin
   assert.equal(s!.position, -5, 'still held');
   assert.equal((await r.ex.getPositions()).find((p) => p.symbol === CE)?.size, -5);
 });
+
+/*
+ * The one buy taken (owner, 15 Dec 2026: "paper trade vena, live trade panunum"): the burst buy's live row, `origin: 'burst'`
+ * (trading/burst-buy.ts). Its own gate; bought at its limit, nothing put behind it and not called "not ours"; sold by the
+ * desk's close. Any other buy is refused as before.
+ */
+const burstPlan = (over: Partial<TradePlan> = {}) => planFor(ceProduct(), {
+  tradeId: 't-burst', lots: 10, action: 'buy', origin: 'burst', takeProfitPrice: null, stopPrice: null,
+  entry: { type: 'limit', limitPrice: 103, timeoutMs: 30_000, marketFallback: false, chase: null }, ...over,
+});
+
+test('[critical] the burst buy\'s live row is bought: at its limit, nothing behind it, not said as "not ours"; sold by the close', async () => {
+  const r = rig({ quotes: [quote(CE, 100, 101)] });
+  const res = await r.engine.open(burstPlan());
+  assert.equal(res.ok, true);
+  for (let i = 0; i < 3; i++) { r.advance(1_250); await r.engine.poll('t-burst'); }
+  const rec = (await r.store.get('t-burst'))!;
+  assert.equal(rec.state.position, 10, 'long 10');
+  assert.deepEqual((await r.ex.getOpenOrders(CE)).filter((o) => o.side === 'buy' || o.reduceOnly), [], 'no target, no stop on the book');
+  assert.equal(rec.events.filter((e) => e.t === 'protection_failed').length, 0, 'not "close it by hand"');
+  const closed = await r.engine.closeNow('t-burst', 'Burst buy: target reached');
+  assert.equal(closed!.position, 0);
+  assert.equal(closed!.fills.find((f) => f.role === 'exit')!.side, 'sell');
+});
+
+test('[critical] the burst buy\'s gate: refused with trading off, with a short held on the contract, past the balance; a buy from anyone else still SELL_ONLY', async () => {
+  const off = rig({ quotes: [quote(CE, 100, 101)], tradingEnabled: false });
+  assert.ok(failureCodes((await off.engine.previewOpen(burstPlan()))).includes('KILL_SWITCH'));
+  const poor = rig({ quotes: [quote(CE, 100, 101)], balanceUsd: 0.5 });
+  const p = await poor.engine.previewOpen(burstPlan());
+  assert.ok(failureCodes(p).includes('INSUFFICIENT_MARGIN'));
+  const short = rig({ quotes: [quote(CE, 100, 101)] });
+  await short.ex.placeOrder({ clientOrderId: 'sold', symbol: CE, productId: ceProduct().productId, side: 'sell', type: 'market', size: 5, role: 'entry' });
+  assert.ok(failureCodes(await short.engine.previewOpen(burstPlan())).includes('DUPLICATE_POSITION'));
+  const other = rig({ quotes: [quote(CE, 100, 101)] });
+  assert.deepEqual(failureCodes(await other.engine.previewOpen(burstPlan({ origin: 'manual' }))), ['SELL_ONLY']);
+  assert.deepEqual(failureCodes(await other.engine.previewOpen(burstPlan({ origin: 'strategy' }))), ['SELL_ONLY']);
+});

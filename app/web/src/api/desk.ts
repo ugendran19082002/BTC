@@ -347,25 +347,29 @@ export const recomputeSessionLimit = (account?: number | null) =>
 
 /**
  * The burst buy (15 Dec 2026, server strategy/burst-buy.ts and trading/burst-buy.ts): when `hits` of the desk's sales on one
- * side are stopped out (or BTC-move exited) within `windowMin` minutes, that side is bought at the strike nearest `delta`
- * and sold at the first of +`targetPct`%, −`stopPct`%, `holdMin` minutes held, or the session's end. Paper only: priced
- * on the 10-second book and written down, no order sent. Off until switched on; kept per account.
+ * side are stopped out (or BTC-move exited) within `windowMin` minutes, that side is bought at the strike nearest `delta`,
+ * split into exit rows -- each its own lots, target, stop (with a trail) and time held; a blank one is none. Paper: priced
+ * and written down; live: each row its own order on Delta. Off until switched on; kept per account.
  */
+export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' };
+export type BurstLeg = { lots: number; targetPct: number | null; stopPct: number | null; holdMin: number | null; trail: BurstTrail | null };
 export type BurstBuySetting = {
-  on: boolean; mode: 'paper'; hits: number; windowMin: number; rearmMin: number; flowMax: number | null;
-  delta: number; lots: number; targetPct: number; stopPct: number; holdMin: number | null; lastEntry: string;
+  on: boolean; mode: 'paper' | 'live'; hits: number; windowMin: number; rearmMin: number; flowMax: number | null;
+  delta: number; legs: BurstLeg[]; lastEntry: string;
 };
 export type BurstBuyRow = {
   id: number; account: number; mode: string; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number | null;
-  status: 'open' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
+  leg: number | null; legs: number | null; rule: BurstLeg | null;
+  status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
   entryAt: number | null; entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null;
-  grossInr: number | null; chargesInr: number | null; netInr: number | null; bidNow?: number | null; openNetInr?: number | null;
+  grossInr: number | null; chargesInr: number | null; netInr: number | null;
+  tradeId: string | null; peak: number | null; stopNow: number | null; bidNow?: number | null; openNetInr?: number | null;
 };
 export type BurstBuyView = {
   setting: BurstBuySetting;
   reading: { at: number; watching: boolean; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } };
   days: number; buys: BurstBuyRow[];
-  totals: { bought: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number };
+  totals: { bought: number; rows: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number };
 };
 export const getBurstBuy = (days = 1) => json<BurstBuyView>(withAccount(`/api/desk/burst-buy?days=${days}`));
 export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting }>(withAccount('/api/desk/burst-buy'), setting);

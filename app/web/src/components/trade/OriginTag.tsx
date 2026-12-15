@@ -18,6 +18,7 @@ const ORIGIN_WORDS: Record<TradeOrigin, string> = {
   manual: 'Manual',
   strategy: 'Strategy',
   'best-pick': 'Best pick',
+  burst: 'Burst buy',
 };
 
 export function OriginTag({ origin, strategyName, strategyId, className }: {
@@ -38,9 +39,9 @@ export function OriginTag({ origin, strategyName, strategyId, className }: {
 }) {
   // Absent is what every trade placed before the field existed was: by hand.
   const kind: TradeOrigin = origin ?? 'manual';
-  const Icon = kind === 'strategy' ? CalendarClock : kind === 'best-pick' ? Bot : Hand;
+  const Icon = kind === 'strategy' ? CalendarClock : kind === 'best-pick' || kind === 'burst' ? Bot : Hand;
   const named = strategyName ?? strategyId ?? null;
-  const label = kind === 'strategy' && named ? named : ORIGIN_WORDS[kind];
+  const label = (kind === 'strategy' || kind === 'burst') && named ? named : ORIGIN_WORDS[kind];
   return (
     <span
       className={cn('origin-tag', kind, className)}
@@ -50,6 +51,8 @@ export function OriginTag({ origin, strategyName, strategyId, className }: {
           + (!strategyName && strategyId ? ' Placed before the name was recorded, so this is its id.' : '')
         : kind === 'best-pick'
           ? 'Placed automatically from the best-pick card, by the rules set there.'
+          : kind === 'burst'
+            ? 'Bought by the burst buy (Account screen), and sold by it at the row\'s exit.'
           : 'Placed by hand from the order ticket.'}
     >
       <Icon size={11} aria-hidden />

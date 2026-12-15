@@ -2759,7 +2759,7 @@ test('[critical] the distance skip (7 Dec 2026, "csc"): a sale is not made while
     await query('DELETE FROM strategy_signal_runs WHERE strategy_id = $1', [id]);
   }
 });
-test('[critical] the burst buy (15 Dec 2026): off until set, paper only, kept per account; the screen reads the setting, the hits now, and the account\'s buys with their totals', async () => {
+test('[critical] the burst buy (15 Dec 2026): off until set, paper or live, its exit rows checked, kept per account; the screen reads the setting, the hits now, and the account\'s buys with their totals', async () => {
   await freshAccount();
   const { BURST_BUY_DEFAULT } = await import('../../src/strategy/burst-buy.js');
   const first = await api('GET', '/api/desk/burst-buy');
@@ -2767,19 +2767,22 @@ test('[critical] the burst buy (15 Dec 2026): off until set, paper only, kept pe
   assert.deepEqual(first.body.setting, BURST_BUY_DEFAULT);
   assert.equal(first.body.setting.on, false);
   try {
-    // Live orders are not built: refused in words, nothing kept.
-    const live = await api('POST', '/api/desk/burst-buy', { ...BURST_BUY_DEFAULT, on: true, mode: 'live' });
-    assert.equal(live.status, 400);
-    assert.match(live.body.error, /Paper only/);
+    // A row that will not read: refused in words, nothing kept.
+    const leg = BURST_BUY_DEFAULT.legs[0]!;
+    const bad = await api('POST', '/api/desk/burst-buy', { ...BURST_BUY_DEFAULT, on: true, legs: [leg, { ...leg, stopPct: 100 }] });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /Row 2: the stop is 5% to 95%/);
     assert.equal((await api('GET', '/api/desk/burst-buy')).body.setting.on, false);
-    const on = await api('POST', '/api/desk/burst-buy', { ...BURST_BUY_DEFAULT, on: true, flowMax: 0.6 });
+    // Live, split in three rows (the owner's 12 lots: 4 and 4 at +100%, 4 held to the end with a trail).
+    const legs = [{ ...leg, lots: 4, holdMin: null }, { ...leg, lots: 4, holdMin: null }, { lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 50, by: 25, unit: 'pct' } }];
+    const on = await api('POST', '/api/desk/burst-buy', { ...BURST_BUY_DEFAULT, on: true, mode: 'live', flowMax: 0.6, legs });
     assert.equal(on.status, 200);
-    assert.deepEqual(on.body.setting, { ...BURST_BUY_DEFAULT, on: true, flowMax: 0.6 });
+    assert.deepEqual(on.body.setting, { ...BURST_BUY_DEFAULT, on: true, mode: 'live', flowMax: 0.6, legs });
     // The paper desk here has no broker account: no buys listed (each account reads its own on the live desk).
     const read = (await api('GET', '/api/desk/burst-buy')).body;
     assert.equal(tradingService().accountId, null);
     assert.deepEqual(read.buys, []);
-    assert.deepEqual(read.totals, { bought: 0, open: 0, skipped: 0, closed: 0, wins: 0, net: 0, openNet: 0 });
+    assert.deepEqual(read.totals, { bought: 0, rows: 0, open: 0, skipped: 0, closed: 0, wins: 0, net: 0, openNet: 0 });
     assert.deepEqual(Object.keys(read.reading.hits), ['CE', 'PE']);
   } finally {
     await api('POST', '/api/desk/burst-buy', BURST_BUY_DEFAULT);
