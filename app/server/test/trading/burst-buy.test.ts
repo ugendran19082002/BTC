@@ -173,6 +173,7 @@ const legRows = () => rows<Row>('SELECT leg, status, lots, exit, exit_why, peak,
 
 test('[critical] the rows (owner\'s example): 12 lots in 3 rows -- 4 and 4 at +100%, 4 held to the end with no target -- each sold on its own; one trails its stop', async () => {
   await W.burstSchema();
+  await (await import('../../src/market/quotes-10s.js')).quotes10sSchema();
   await query('DELETE FROM burst_buys');
   const e = IST('2026-12-15', '10:03');
   let now = e;
