@@ -682,59 +682,124 @@ export function groupDiffs(ds: readonly SettingDiff[]): { what: string; how: str
   return [...out.values()];
 }
 
+type LogSort = { key: 'seen' | 'account' | 'days' | 'net' | 'trades'; dir: 'asc' | 'desc' };
+type LogShow = 'all' | 'current' | 'older';
+/**
+ * The replay log as a data table (owner, 15 Dec 2026: "datatable user friendly"): one saved set of settings a row --
+ * current or older, its name (tap to rename), the account, when it was first seen, its days, net and trades in the
+ * range, what differs from now (the first difference in words, the rest a tap away) and "Show this". Sorts by any
+ * number column; chips show the current or the older ones alone.
+ */
 function SavedLog({ saved, names, shown, onShow, onLabel }: {
   saved: SavedReplay[] | null; names: Map<number, string>; shown: With; onShow: (w: With) => void; onLabel: (hash: string, label: string) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ hash: string; text: string } | null>(null);
+  const [sort, setSort] = useState<LogSort>({ key: 'seen', dir: 'desc' });
+  const [which, setWhich] = useState<LogShow>('all');
   if (saved === null) return <Empty>Reading the saved replays…</Empty>;
   const used = saved.filter((s) => s.days > 0 || s.current);
   if (used.length === 0) return <Empty>Nothing saved yet. Each replay is kept here under the settings it used, so old settings' results stay to compare.</Empty>;
+  const val = (s: SavedReplay): number | string => sort.key === 'seen' ? s.firstSeen : sort.key === 'account' ? (names.get(s.account) ?? `#${s.account}`)
+    : sort.key === 'days' ? s.days : sort.key === 'net' ? s.net : s.trades;
+  const rows = used.filter((s) => which === 'all' || (which === 'current') === s.current).sort((x, y) => {
+    const a = val(x), b = val(y);
+    return (typeof a === 'string' ? a.localeCompare(b as string) : a - (b as number)) * (sort.dir === 'asc' ? 1 : -1) || y.firstSeen - x.firstSeen;
+  });
+  const by = (key: LogSort['key']) => setSort((x) => ({ key, dir: x.key === key ? (x.dir === 'desc' ? 'asc' : 'desc') : key === 'account' ? 'asc' : 'desc' }));
+  const Th = ({ k, children, right }: { k: LogSort['key']; children: ReactNode; right?: boolean }) => (
+    <th className={cn('py-2 font-semibold', right ? 'text-right' : 'text-left')} aria-sort={sort.key === k ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" onClick={() => by(k)} className="inline-flex items-center gap-1 uppercase hover:text-foreground">
+        {children}<span aria-hidden className={sort.key === k ? '' : 'opacity-40'}>{sort.key === k ? (sort.dir === 'asc' ? '↑' : '↓') : '↕'}</span>
+      </button>
+    </th>
+  );
+  const nCur = used.filter((s) => s.current).length;
   return (
-    <ul className="m-0 grid list-none gap-1.5 p-0 text-[12.5px]">
-      {used.map((s) => {
-        const g = groupDiffs(s.changesToNow);
-        return (
-          <li key={s.hash} className={cn('rounded-lg border p-2', shown === s.hash ? 'border-[var(--accent)]' : 'border-border')}>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              {s.current ? <Badge tone="up">current settings</Badge> : <Badge tone="dim">older settings</Badge>}
-              {editing?.hash === s.hash ? (
-                <form className="inline-flex gap-1" onSubmit={(e) => { e.preventDefault(); onLabel(s.hash, editing.text); setEditing(null); }}>
-                  <input autoFocus aria-label="Name" className="rounded border border-border bg-transparent px-1 text-[12.5px]" value={editing.text}
-                    onChange={(e) => setEditing({ hash: s.hash, text: e.target.value })} maxLength={80} />
-                  <button type="submit" className="text-[var(--accent)]">Save</button>
-                </form>
-              ) : (
-                <button type="button" className="font-semibold" title="Name it" onClick={() => setEditing({ hash: s.hash, text: s.label })}>
-                  {s.label || `Settings of ${clock(s.firstSeen)}`} ✎
-                </button>
-              )}
-              <span className="text-muted-foreground">{names.get(s.account) ?? `#${s.account}`} · first seen <When>{clock(s.firstSeen)}</When></span>
-              <span className="ml-auto flex items-center gap-2 tabular-nums">
-                {s.days > 0 ? <>{s.days} day{s.days === 1 ? '' : 's'} · <b className={toneCls(s.net)}>{signedInr(s.net)}</b> · {count(s.trades)} trades</> : <span className="text-muted-foreground">no day in this range</span>}
-                {!s.current && s.days > 0 && (
-                  <button type="button" className={cn('rounded border px-2 py-0.5', shown === s.hash ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-border')}
-                    onClick={() => onShow(shown === s.hash ? 'now' : s.hash)}>{shown === s.hash ? 'Showing' : 'Show this'}</button>
-                )}
-              </span>
-            </div>
-            {!s.current && s.changesToNowCount > 0 && (
-              <div className="mt-1">
-                <button type="button" className="text-[12px] text-muted-foreground underline decoration-dotted" onClick={() => setOpen(open === s.hash ? null : s.hash)}>
-                  {s.changesToNowCount} difference{s.changesToNowCount === 1 ? '' : 's'} from now
-                </button>
-                {open === s.hash && (
-                  <ul className="m-0 mt-1 list-disc pl-5 text-[12px]">
-                    {g.map((x, i) => <li key={i}><b>{x.what}</b> {x.how}{x.n > 1 ? <span className="text-muted-foreground"> · {x.n} strategies</span> : null}</li>)}
-                    {s.changesToNowCount > s.changesToNow.length && <li className="text-muted-foreground">and {s.changesToNowCount - s.changesToNow.length} more</li>}
-                  </ul>
-                )}
-              </div>
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
+        {([['all', `All ${used.length}`], ['current', `Current ${nCur}`], ['older', `Older ${used.length - nCur}`]] as [LogShow, string][]).map(([k, t]) => (
+          <button key={k} type="button" aria-pressed={which === k} onClick={() => setWhich(k)}
+            className={cn('rounded-full border px-2.5 py-0.5', which === k ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-foreground' : 'border-border text-muted-foreground hover:text-foreground')}>{t}</button>
+        ))}
+        <span className="ml-auto text-[11.5px] text-muted-foreground">Net and trades over the days chosen at the top · tap a name to rename it</span>
+      </div>
+      <div className="overflow-x-auto rounded-xl border border-border">
+        <table className="w-full min-w-[860px] border-collapse text-[12.5px] tabular-nums [&_td]:border-t [&_td]:border-border/60 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:px-2.5" aria-label="Replay log">
+          <thead className="bg-muted/50">
+            <tr className="text-[10.5px] tracking-[0.5px] text-muted-foreground">
+              <th className="py-2 text-left font-semibold uppercase">Settings</th>
+              <Th k="account">Account</Th>
+              <Th k="seen">First seen</Th>
+              <Th k="days" right>Days</Th>
+              <Th k="net" right>Net</Th>
+              <Th k="trades" right>Trades</Th>
+              <th className="py-2 text-left font-semibold uppercase">Differs from now</th>
+              <th className="py-2 text-right font-semibold uppercase" aria-label="Show" />
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((s) => {
+              const g = groupDiffs(s.changesToNow);
+              const isOpen = open === s.hash;
+              const first = g[0];
+              return [
+                <tr key={s.hash} className={cn('hover:bg-muted/25', shown === s.hash && 'bg-[var(--accent)]/10')}>
+                  <td className="whitespace-nowrap">
+                    <span className="inline-flex items-center gap-2">
+                      {s.current ? <Badge tone="up">current settings</Badge> : <Badge tone="dim">older settings</Badge>}
+                      {editing?.hash === s.hash ? (
+                        <form className="inline-flex gap-1" onSubmit={(e) => { e.preventDefault(); onLabel(s.hash, editing.text); setEditing(null); }}>
+                          <input autoFocus aria-label="Name" className="rounded border border-border bg-transparent px-1 text-[12.5px]" value={editing.text}
+                            onChange={(e) => setEditing({ hash: s.hash, text: e.target.value })} maxLength={80} />
+                          <button type="submit" className="text-[var(--accent)]">Save</button>
+                        </form>
+                      ) : (
+                        <button type="button" className="font-semibold" title="Name it" onClick={() => setEditing({ hash: s.hash, text: s.label })}>
+                          {s.label || `Settings of ${clock(s.firstSeen)}`} ✎
+                        </button>
+                      )}
+                    </span>
+                  </td>
+                  <td className="whitespace-nowrap">{names.get(s.account) ?? `#${s.account}`}</td>
+                  <td className="whitespace-nowrap"><When>{clock(s.firstSeen)}</When></td>
+                  <td className="text-right">{s.days > 0 ? s.days : <span className="text-muted-foreground">—</span>}</td>
+                  <td className="text-right">{s.days > 0 ? <b className={toneCls(s.net)}>{signedInr(s.net)}</b> : <span className="text-muted-foreground">—</span>}</td>
+                  <td className="text-right">{s.days > 0 ? count(s.trades) : <span className="text-muted-foreground">—</span>}</td>
+                  <td className="max-w-[320px]">
+                    {s.current ? <span className="text-muted-foreground">— (in use now)</span> : s.changesToNowCount === 0 ? <span className="text-muted-foreground">nothing</span> : (
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {first && <span className="truncate" title={`${first.what} ${first.how}`}><b>{first.what}</b> {first.how}</span>}
+                        <button type="button" aria-expanded={isOpen} aria-label={`${s.changesToNowCount} difference${s.changesToNowCount === 1 ? '' : 's'} from now`}
+                          className="shrink-0 whitespace-nowrap text-[12px] text-[var(--accent)] underline decoration-dotted" onClick={() => setOpen(isOpen ? null : s.hash)}>
+                          {isOpen ? 'hide' : s.changesToNowCount > 1 ? `all ${s.changesToNowCount}` : 'details'}
+                        </button>
+                      </span>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap text-right">
+                    {!s.current && s.days > 0 && (
+                      <button type="button" className={cn('rounded border px-2 py-0.5', shown === s.hash ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-border hover:border-[var(--accent)]')}
+                        onClick={() => onShow(shown === s.hash ? 'now' : s.hash)}>{shown === s.hash ? 'Showing' : 'Show this'}</button>
+                    )}
+                  </td>
+                </tr>,
+                isOpen && (
+                  <tr key={`${s.hash}-diff`} className="bg-muted/20">
+                    <td colSpan={8}>
+                      <ul className="m-0 list-disc py-1 pl-5 text-[12px]">
+                        {g.map((x, i) => <li key={i}><b>{x.what}</b> {x.how}{x.n > 1 ? <span className="text-muted-foreground"> · {x.n} strategies</span> : null}</li>)}
+                        {s.changesToNowCount > s.changesToNow.length && <li className="text-muted-foreground">and {s.changesToNowCount - s.changesToNow.length} more</li>}
+                      </ul>
+                    </td>
+                  </tr>
+                ),
+              ];
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }
 

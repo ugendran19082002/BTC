@@ -171,9 +171,16 @@ describe('the Replay menu', () => {
     render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
     expect(await screen.findByText('older settings')).toBeTruthy();
     expect(screen.getAllByText('+₹42.00').length).toBeGreaterThan(0);
+    // A data table: the older row says its first difference in its own cell; the rest opens under it.
+    const log = screen.getByRole('table', { name: 'Replay log' });
+    const row = within(log).getByText('older settings').closest('tr')!;
+    expect(within(row).getByText('High')).toBeTruthy();
+    expect(within(row).getByText('7')).toBeTruthy(); // trades
+    expect(within(row).getByText(/92% → 94%/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /2 differences from now/ }));
-    expect(screen.getByText(/92% → 94%/)).toBeTruthy();
     expect(screen.getByText(/2 strategies/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Older/ }));
+    expect(within(log).queryByText('current settings')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Show this' }));
     await waitFor(() => expect(getCompare).toHaveBeenLastCalledWith(expect.anything(), 1, 'bbbbbbbbbbbbbbbb'));
   });
