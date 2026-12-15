@@ -7,7 +7,7 @@ import { EXIT_KINDS, type ExitKind, type RealTrade } from './real.js';
  * day, every replayed trade, and the runs that made them.
  *
  * A run is asked for (the nightly one after the close, a range from the screen, the one-time backfill from 13 Oct) and
- * waits in `replay_runs` until the replay worker takes it -- one at a time, a partial unique index on `running`
+ * waits in `replay_jobs` until the replay worker takes it -- one at a time, a partial unique index on `running`
  * makes sure, whichever process asks. The worker writes each day it finishes: the day's row in `replay_days` (one per
  * account and day, the newest replay of it) and its trades in `replay_trades`, both replaced as a whole.
  */
@@ -15,7 +15,7 @@ import { EXIT_KINDS, type ExitKind, type RealTrade } from './real.js';
 const MIGRATIONS: Migration[] = [{
   id: 'replay-002-store',
   up: `
-    CREATE TABLE IF NOT EXISTS replay_runs (
+    CREATE TABLE IF NOT EXISTS replay_jobs (
       id            BIGINT  GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       kind          TEXT    NOT NULL CHECK (kind IN ('nightly', 'button', 'backfill')),
       from_day      TEXT    NOT NULL,
@@ -30,8 +30,8 @@ const MIGRATIONS: Migration[] = [{
       started_at    BIGINT,
       finished_at   BIGINT
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS replay_runs_one_running ON replay_runs ((true)) WHERE status = 'running';
-    CREATE INDEX IF NOT EXISTS replay_runs_by_time ON replay_runs (requested_at DESC);
+    CREATE UNIQUE INDEX IF NOT EXISTS replay_jobs_one_running ON replay_jobs ((true)) WHERE status = 'running';
+    CREATE INDEX IF NOT EXISTS replay_jobs_by_time ON replay_jobs (requested_at DESC);
     CREATE TABLE IF NOT EXISTS replay_days (
       broker_account_id BIGINT  NOT NULL,
       day               TEXT    NOT NULL,
@@ -165,7 +165,7 @@ const runOf = (x: Record<string, unknown>): ReplayRun => ({
 /** The newest runs, for the screen. */
 export async function listRuns(limit = 20): Promise<ReplayRun[]> {
   await replaySchema();
-  return (await rows('SELECT * FROM replay_runs ORDER BY requested_at DESC, id DESC LIMIT $1', [limit])).map(runOf);
+  return (await rows('SELECT * FROM replay_jobs ORDER BY requested_at DESC, id DESC LIMIT $1', [limit])).map(runOf);
 }
 
 /** How many runs may wait at once: a second tap on the button is the first one, not another. */
@@ -181,13 +181,13 @@ export const daysIn = (from: string, to: string) => Math.round((Date.parse(`${to
  */
 export async function askRun(kind: RunKind, from: string, to: string, accounts: readonly number[], now = Date.now()): Promise<{ run: ReplayRun; created: boolean } | { refused: string }> {
   await replaySchema();
-  const same = await one('SELECT * FROM replay_runs WHERE status IN (\'queued\', \'running\') AND from_day = $1 AND to_day = $2 AND accounts = $3::jsonb ORDER BY id LIMIT 1',
+  const same = await one('SELECT * FROM replay_jobs WHERE status IN (\'queued\', \'running\') AND from_day = $1 AND to_day = $2 AND accounts = $3::jsonb ORDER BY id LIMIT 1',
     [from, to, JSON.stringify([...accounts].sort())]);
   if (same) return { run: runOf(same), created: false };
-  const waiting = await one<{ n: string }>('SELECT count(*) AS n FROM replay_runs WHERE status IN (\'queued\', \'running\')');
+  const waiting = await one<{ n: string }>('SELECT count(*) AS n FROM replay_jobs WHERE status IN (\'queued\', \'running\')');
   if (Number(waiting?.n ?? 0) >= QUEUE_MAX) return { refused: `${QUEUE_MAX} replays are already waiting` };
   const r = await one(
-    `INSERT INTO replay_runs (kind, from_day, to_day, accounts, status, total_days, requested_at) VALUES ($1, $2, $3, $4::jsonb, 'queued', $5, $6) RETURNING *`,
+    `INSERT INTO replay_jobs (kind, from_day, to_day, accounts, status, total_days, requested_at) VALUES ($1, $2, $3, $4::jsonb, 'queued', $5, $6) RETURNING *`,
     [kind, from, to, JSON.stringify([...accounts].sort()), daysIn(from, to), now]);
   return { run: runOf(r!), created: true };
 }
@@ -195,6 +195,6 @@ export async function askRun(kind: RunKind, from: string, to: string, accounts: 
 /** A waiting run called off; a running one is told to stop (the worker checks between days). */
 export async function cancelRun(id: number, now = Date.now()): Promise<boolean> {
   await replaySchema();
-  const r = await query(`UPDATE replay_runs SET status = 'cancelled', finished_at = $2 WHERE id = $1 AND status IN ('queued', 'running')`, [id, now]);
+  const r = await query(`UPDATE replay_jobs SET status = 'cancelled', finished_at = $2 WHERE id = $1 AND status IN ('queued', 'running')`, [id, now]);
   return (r.rowCount ?? 0) > 0;
 }
