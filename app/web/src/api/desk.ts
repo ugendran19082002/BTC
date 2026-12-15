@@ -359,12 +359,16 @@ export type BurstBuySetting = {
   on: boolean; mode: 'paper' | 'live'; hits: number; windowMin: number; rearmMin: number; flowMax: number | null;
   /** The blown-up line, % (no buy when the side's 07:00 delta-0.14 strike is up more); null or missing: off. */
   blowMax?: number | null;
+  /** The "not late" line, % (no buy when BTC has already moved more than this toward the side over the last 4 hours); null or missing: off. */
+  moveMax?: number | null;
   delta: number; legs: BurstLeg[]; lastEntry: string;
 };
 export type BurstBuyRow = {
   id: number; account: number; mode: string; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number | null;
   /** How far the side's 07:00 delta-0.14 strike was up at the buy, %; null: not measured. */
   blow?: number | null;
+  /** BTC's move toward the side over the 4 hours before the buy, %; null: not measured. */
+  move4h?: number | null;
   leg: number | null; legs: number | null; rule: BurstLeg | null;
   status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
   entryAt: number | null; entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null;

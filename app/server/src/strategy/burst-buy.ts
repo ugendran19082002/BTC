@@ -69,6 +69,14 @@ export type BurstBuy = {
    * or no such strike or mark: not checked. null (or missing, on a setting from before it): off.
    */
   blowMax?: number | null;
+  /**
+   * The "not late" line (owner, 15 Dec 2026: "Wide 4h ≤ 1.5% ui backend db code"): no buy when BTC has already moved more
+   * than this % toward the side bought over the last `BURST_MOVE_MIN` minutes (up for CE, down for PE; the 10-second book's
+   * spot at the buy minute against 4 hours before) -- a late burst, the move mostly done. The replay's line was 1.5 (the
+   * "Wide" setting, 13 Oct – 14 Dec: 9 buys of 13 kept, loss −₹10.6k → −₹4.8k). No spot either time: not checked.
+   * null (or missing, on a setting from before it): off.
+   */
+  moveMax?: number | null;
   delta: number;
   /** The exit rows, 1 to `BURST_LEGS_MAX`; the buy is their lots together. */
   legs: BurstLeg[];
@@ -77,8 +85,10 @@ export type BurstBuy = {
 };
 export const BURST_BUY_KEY = 'signal_burst_buy';
 export const BURST_BUY_DEFAULT: BurstBuy = {
-  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
+  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
 };
+/** The "not late" check's look-back: BTC's move over these minutes before the buy. */
+export const BURST_MOVE_MIN = 240;
 /** The session's end: an open buy is sold here at the latest (IST minutes; the daily contract expires at 17:30). */
 export const BURST_SESSION_END_MIN = 17 * 60 + 29;
 
@@ -128,6 +138,7 @@ export function burstBuyProblems(raw: unknown): string[] {
   if (!int(v.rearmMin, 0, 600)) bad.push('Again on the same side after 0 to 600 whole minutes.');
   if (v.flowMax !== null && !num(v.flowMax, 0, 100)) bad.push('The flow line is 0 to 100, or off.');
   if (v.blowMax !== null && v.blowMax !== undefined && !num(v.blowMax, 0, 10_000)) bad.push('The blown-up line is 0% to 10,000%, or off.');
+  if (v.moveMax !== null && v.moveMax !== undefined && !num(v.moveMax, 0, 50)) bad.push('The 4-hour move line is 0% to 50%, or off.');
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
   else {
@@ -142,7 +153,7 @@ export function burstBuyProblems(raw: unknown): string[] {
 export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   const v = withLegs(raw) as BurstBuy;
   return {
-    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, delta: v.delta,
+    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
       trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
@@ -255,6 +266,20 @@ export function blowUpPct(at07: readonly BookRow[], now: readonly BookRow[], sid
   const m0 = best.mark ?? null, m1 = now.find((r) => r.symbol === best!.symbol)?.mark ?? null;
   if (!(m0 !== null && m0 > 0) || !(m1 !== null && m1 > 0)) return null;
   return { pct: (m1 / m0 - 1) * 100, symbol: best.symbol };
+}
+
+/** BTC's spot in a look of the 10-second book (every row carries it); null when none has it. */
+export function spotOf(rows: readonly BookRow[]): number | null {
+  const r = rows.find((x) => x.spot !== null && x.spot > 0);
+  return r ? r.spot : null;
+}
+/**
+ * How far BTC has moved toward the side (+ = toward it: up for CE, down for PE), in %, from `then` to `now` (the replay's
+ * `mv240`). null when either spot is missing -- not checked.
+ */
+export function moveTowardPct(then: number | null, now: number | null, side: 'CE' | 'PE'): number | null {
+  if (!(then !== null && then > 0) || !(now !== null && now > 0)) return null;
+  return (now / then - 1) * 100 * (side === 'CE' ? 1 : -1);
 }
 
 /** When a contract's session ends for a buy (17:29 IST on its expiry day), from its `ddmmyy`. */

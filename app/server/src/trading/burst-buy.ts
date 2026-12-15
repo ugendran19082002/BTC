@@ -7,7 +7,7 @@ import { kindOfTrade } from '../replay/real.js';
 import {
   BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, pickBurstStrike, sessionContract, sessionEndOf,
   type BookRow, type BurstBuy, type BurstLeg,
-  legOnAccount, blowFromOf, blowUpPct,
+  legOnAccount, blowFromOf, blowUpPct, BURST_MOVE_MIN, moveTowardPct, spotOf,
 } from '../strategy/burst-buy.js';
 
 /**
@@ -90,6 +90,10 @@ const MIGRATIONS: Migration[] = [{
   // The blown-up check (15 Dec 2026): how far the side's 07:00 delta-0.14 strike was up at the buy minute, in %; null: not measured.
   id: 'burst-003-blow',
   up: `ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS blow DOUBLE PRECISION;`,
+}, {
+  // The "not late" check (15 Dec 2026): BTC's move toward the side over the 4 hours before the buy minute, in %; null: not measured.
+  id: 'burst-004-move',
+  up: `ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS move4h DOUBLE PRECISION;`,
 }];
 let ready: Promise<void> | null = null;
 export function burstSchema(): Promise<void> {
@@ -103,6 +107,8 @@ export type BurstRow = {
   id: number; account: number; mode: string; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number | null;
   /** How far the side's 07:00 delta-0.14 strike was up at the buy minute, %; null: not measured (before 07:00, or a record from before). */
   blow: number | null;
+  /** How far BTC had moved toward the side over the 4 hours before the buy minute, %; null: not measured (no spot, or a record from before). */
+  move4h: number | null;
   /** The row (from 1) of `legs`; null on a skipped trigger. Its exit as kept (`rule`): target / stop (%), minutes held, trail. */
   leg: number | null; legs: number | null; rule: BurstLeg | null;
   status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
@@ -201,14 +207,22 @@ export class BurstWatch {
     const from = blowFromOf(contract);
     const blown = buyAt > from ? blowUpPct(await this.d.book(from + 10_000), book, side, contract) : null;
     const blow = blown === null ? null : Math.round(blown.pct * 10) / 10;
+    // BTC's move toward the side over the 4 hours before: measured once for the trigger, kept on every record.
+    const moved = moveTowardPct(spotOf(await this.d.book(buyAt - BURST_MOVE_MIN * 60_000 + 10_000)), spotOf(book), side);
+    const move4h = moved === null ? null : Math.round(moved * 100) / 100;
     for (const a of this.d.accounts().filter((x) => x.rule.on)) {
       const s = keptBurstBuy(a.rule);
       if (!s.legs.some((l) => legOnAccount(l, a.id))) continue;   // no row buys on this account: nothing written
-      const base = { account: a.id, mode: s.mode, side, triggerAt, hits, flow, blow, setting: s };
+      const base = { account: a.id, mode: s.mode, side, triggerAt, hits, flow, blow, move4h, setting: s };
       if (s.flowMax !== null && !(flow < s.flowMax)) { await insert({ ...base, status: 'skipped', skipWhy: `flow rising ${flow.toFixed(2)}, not under ${s.flowMax}` }); continue; }
       const blowMax = s.blowMax ?? null;
       if (blowMax !== null && blown !== null && blown.pct > blowMax) {
         await insert({ ...base, status: 'skipped', skipWhy: `blown up: ${blown.symbol} (delta 0.14 at 07:00) up ${blown.pct.toFixed(0)}% since 07:00, over ${blowMax}%` });
+        continue;
+      }
+      const moveMax = s.moveMax ?? null;
+      if (moveMax !== null && moved !== null && moved > moveMax) {
+        await insert({ ...base, status: 'skipped', skipWhy: `late: BTC already ${side === 'CE' ? 'up' : 'down'} ${moved.toFixed(2)}% in the last 4 hours, over ${moveMax}%` });
         continue;
       }
       const k = pickBurstStrike(book, side, contract, s.delta);
@@ -335,17 +349,17 @@ const EXIT_WORDS: Record<string, string> = { target: 'target reached', stop: 'st
 export const expiryOf = (contract: string): number => Date.parse(`20${contract.slice(4, 6)}-${contract.slice(2, 4)}-${contract.slice(0, 2)}T12:00:00Z`);
 
 async function insert(x: {
-  account: number; mode: 'paper' | 'live'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow?: number | null; status: 'open' | 'skipped'; skipWhy?: string; setting: BurstBuy;
+  account: number; mode: 'paper' | 'live'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow?: number | null; move4h?: number | null; status: 'open' | 'skipped'; skipWhy?: string; setting: BurstBuy;
   symbol?: string; strike?: number; delta?: number | null; lots?: number; entryAt?: number; entry?: number; spotIn?: number | null; endAt?: number; checkedAt?: number;
   leg?: { n: number; of: number; rule: BurstLeg }; tradeId?: string;
 }): Promise<void> {
   await query(
     `INSERT INTO burst_buys (broker_account_id, mode, side, trigger_at, hits, flow, status, skip_why, symbol, strike, delta, lots, entry_at, entry, spot_in, end_at, checked_at, setting,
-       leg, legs, rule, trade_id, peak, blow)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $14, $23)`,
+       leg, legs, rule, trade_id, peak, blow, move4h)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $14, $23, $24)`,
     [x.account, x.mode, x.side, x.triggerAt, x.hits, x.flow, x.status, x.skipWhy ?? null, x.symbol ?? null, x.strike ?? null, x.delta ?? null, x.lots ?? null,
       x.entryAt ?? null, x.entry ?? null, x.spotIn ?? null, x.endAt ?? null, x.checkedAt ?? null, JSON.stringify(x.setting),
-      x.leg?.n ?? null, x.leg?.of ?? null, x.leg ? JSON.stringify(x.leg.rule) : null, x.tradeId ?? null, x.blow ?? null]);
+      x.leg?.n ?? null, x.leg?.of ?? null, x.leg ? JSON.stringify(x.leg.rule) : null, x.tradeId ?? null, x.blow ?? null, x.move4h ?? null]);
 }
 
 /** The buys of a range (epoch ms of the trigger), newest first; an open one with its bid now and its money at it. */
@@ -357,7 +371,7 @@ export async function burstRows(account: number | null, from: number, to: number
   const n = (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v));
   const out: BurstRow[] = r.map((x) => ({
     id: Number(x.id), account: Number(x.broker_account_id), mode: String(x.mode), side: x.side as 'CE' | 'PE', triggerAt: Number(x.trigger_at), hits: Number(x.hits),
-    flow: n(x.flow), blow: n(x.blow), leg: n(x.leg), legs: n(x.legs), rule: (x.rule as unknown as BurstLeg | null) ?? null, tradeId: (x.trade_id as string | null) ?? null, peak: n(x.peak), stopNow: null, status: x.status as BurstRow['status'], skipWhy: (x.skip_why as string | null) ?? null, symbol: (x.symbol as string | null) ?? null,
+    flow: n(x.flow), blow: n(x.blow), move4h: n(x.move4h), leg: n(x.leg), legs: n(x.legs), rule: (x.rule as unknown as BurstLeg | null) ?? null, tradeId: (x.trade_id as string | null) ?? null, peak: n(x.peak), stopNow: null, status: x.status as BurstRow['status'], skipWhy: (x.skip_why as string | null) ?? null, symbol: (x.symbol as string | null) ?? null,
     strike: n(x.strike), delta: n(x.delta), lots: n(x.lots), entryAt: n(x.entry_at), entry: n(x.entry), exitAt: n(x.exit_at), exit: n(x.exit),
     exitWhy: (x.exit_why as string | null) ?? null, grossInr: n(x.gross_inr), chargesInr: n(x.charges_inr), netInr: n(x.net_inr),
   }));

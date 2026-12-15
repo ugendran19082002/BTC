@@ -19,14 +19,14 @@ import { cn } from '@/lib/utils';
 type Names = readonly { id: number; name: string }[];
 /** `accounts`: the row's accounts; null: every account. */
 type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: 'pt' | 'pct'; accounts: number[] | null };
-type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; legs: LegDraft[] };
+type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; legs: LegDraft[] };
 const str = (n: number | null) => (n === null ? '' : String(n));
 const toLeg = (l: BurstLeg): LegDraft => ({
   lots: String(l.lots), targetPct: str(l.targetPct), stopPct: str(l.stopPct), holdMin: str(l.holdMin),
   move: str(l.trail?.move ?? null), by: str(l.trail?.by ?? null), unit: l.trail?.unit ?? 'pt', accounts: l.accounts?.length ? [...l.accounts] : null,
 });
 const toDraft = (s: BurstBuySetting): Draft => ({
-  on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null),
+  on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null),
   delta: String(s.delta), lastEntry: s.lastEntry, legs: s.legs.map(toLeg),
 });
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
@@ -44,6 +44,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   if (!whole(d.rearmMin, 0, 600)) return { setting: null, why: 'Again on the same side after 0 to 600 whole minutes.' };
   if (!blank(d.flowMax) && !within(d.flowMax, 0, 100)) return { setting: null, why: 'The flow line is 0 to 100, or blank (not checked).' };
   if (!blank(d.blowMax) && !within(d.blowMax, 0, 10_000)) return { setting: null, why: 'The blown-up line is 0% to 10,000%, or blank (not checked).' };
+  if (!blank(d.moveMax) && !within(d.moveMax, 0, 50)) return { setting: null, why: 'The 4-hour move line is 0% to 50%, or blank (not checked).' };
   if (!within(d.delta, 0.1, 0.95)) return { setting: null, why: 'The delta is 0.10 to 0.95.' };
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.lastEntry)) return { setting: null, why: 'The last buy is a time, HH:MM.' };
   if (d.legs.length < 1 || d.legs.length > ROWS_MAX) return { setting: null, why: `1 to ${ROWS_MAX} exit rows.` };
@@ -71,7 +72,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   return {
     setting: {
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin), flowMax: blank(d.flowMax) ? null : n(d.flowMax),
-      blowMax: blank(d.blowMax) ? null : n(d.blowMax), delta: n(d.delta), legs, lastEntry: d.lastEntry,
+      blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), delta: n(d.delta), legs, lastEntry: d.lastEntry,
     },
     why: null,
   };
@@ -91,7 +92,7 @@ export const legWords = (l: BurstLeg, accounts: Names = []) => {
 export const burstBuyWords = (s: BurstBuySetting) => {
   const total = s.legs.reduce((t, l) => t + l.lots, 0);
   const own = s.legs.some((l) => l.accounts?.length);
-  return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}, ` +
+  return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}${s.moveMax == null ? '' : ` and BTC has not already moved over ${s.moveMax}% toward the side in the last 4 hours`}, ` +
     `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, at the offer${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
     `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; no buy from ${s.lastEntry}.`;
 };
@@ -232,7 +233,7 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
         <table aria-label="Burst buys" className="w-full border-collapse text-[12px]">
           <thead>
             <tr className="border-b border-solid border-border text-[11px] text-muted-foreground">
-              <th className={cell}>Trigger</th><th className={cell}>Account</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell} title="The side's 07:00 delta-0.14 strike, up since 07:00">07:00 Δ0.14</th><th className={cell}>Strike</th>
+              <th className={cell}>Trigger</th><th className={cell}>Account</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell} title="The side's 07:00 delta-0.14 strike, up since 07:00">07:00 Δ0.14</th><th className={cell} title="BTC's move toward the side over the 4 hours before the buy">BTC 4h</th><th className={cell}>Strike</th>
               <th className={cell}>Lots</th><th className={cell}>Bought</th><th className={cell}>Stop now</th><th className={cell}>Sold</th><th className={cell}>Out by</th><th className={cn(cell, 'text-right')}>Net ₹</th>
             </tr>
           </thead>
@@ -250,6 +251,7 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
                 <td className={cell}>{b.hits}</td>
                 <td className={cell}>{b.flow === null ? '—' : b.flow.toFixed(2)}</td>
                 <td className={cell}>{b.blow == null ? '—' : `${b.blow > 0 ? '+' : ''}${b.blow.toFixed(0)}%`}</td>
+                <td className={cell}>{b.move4h == null ? '—' : `${b.move4h > 0 ? '+' : ''}${b.move4h.toFixed(2)}%`}</td>
                 {b.status === 'skipped' ? (
                   <td className={cn(cell, 'text-muted-foreground')} colSpan={7}>Skipped: {b.skipWhy ?? '—'}</td>
                 ) : (
@@ -372,12 +374,13 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
       </p>
       {draft.on && (
         <>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-7">
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-8">
             <Field label="Hits (all accounts)" name="Hits" value={draft.hits} onChange={(v) => set({ hits: v })} />
             <Field label="Within min" value={draft.windowMin} onChange={(v) => set({ windowMin: v })} />
             <Field label="Again after min" value={draft.rearmMin} onChange={(v) => set({ rearmMin: v })} />
             <Field label="Flow under" hint="off" step={0.1} value={draft.flowMax} onChange={(v) => set({ flowMax: v })} />
             <Field label="Blown up over %" name="Blown up" hint="off" step={5} value={draft.blowMax} onChange={(v) => set({ blowMax: v })} />
+            <Field label="BTC 4h move over %" name="4h move" hint="off" step={0.1} value={draft.moveMax} onChange={(v) => set({ moveMax: v })} />
             <Field label="Delta" step={0.05} value={draft.delta} onChange={(v) => set({ delta: v })} />
             <Field label="Last buy" type="time" value={draft.lastEntry} onChange={(v) => set({ lastEntry: v })} />
           </div>

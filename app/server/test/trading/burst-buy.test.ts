@@ -294,6 +294,49 @@ test('[critical] not blown up (owner: "not blown up check build panu"): the side
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] not late (owner: "Wide 4h ≤ 1.5%"): BTC already moved more than the line toward the side over the last 4 hours -- skipped, said; off, away from the side, or no spot: bought; the figure kept either way', async () => {
+  // The measure: the book's spot at the buy minute against 4 hours before, signed toward the side (up for CE, down for PE).
+  assert.equal(B.BURST_MOVE_MIN, 240);
+  assert.equal(B.moveTowardPct(45_000, 45_900, 'CE')!.toFixed(2), '2.00');
+  assert.equal(B.moveTowardPct(45_000, 45_900, 'PE')!.toFixed(2), '-2.00');
+  assert.equal(B.moveTowardPct(45_000, 44_100, 'PE')!.toFixed(2), '2.00');
+  assert.equal(B.moveTowardPct(null, 44_100, 'PE'), null, 'no spot then: not measured');
+  assert.equal(B.moveTowardPct(45_000, 0, 'CE'), null, 'no spot now: not measured');
+  assert.equal(B.spotOf([{ symbol: 'x', bid: 1, ask: 2, delta: 0.5, spot: null }, { symbol: 'y', bid: 1, ask: 2, delta: 0.5, spot: 45_000 }]), 45_000);
+  assert.equal(B.spotOf([]), null);
+  // The setting: off until set; 0% to 50%; one kept before the line reads as off.
+  assert.equal(B.BURST_BUY_DEFAULT.moveMax, null);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, moveMax: 1.5 }), []);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, moveMax: 60 }), ['The 4-hour move line is 0% to 50%, or off.']);
+  assert.equal(B.keptBurstBuy({ ...rule, moveMax: 1.5 }).moveMax, 1.5);
+  const { moveMax: _drop, ...before } = { ...rule, moveMax: 1.5 };
+  assert.equal(B.keptBurstBuy(before as typeof rule).moveMax, null, 'a setting from before the line: off');
+  assert.equal(B.parseBurstBuy(JSON.stringify({ ...rule, moveMax: 1.5 })).moveMax, 1.5);
+
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03'), back = e - B.BURST_MOVE_MIN * 60_000 + 10_000;
+  let then: typeof BOOK = BOOK.map((r) => ({ ...r, spot: 45_000 }));
+  const now = BOOK.map((r) => ({ ...r, spot: 45_900 }));   // BTC +2.00% in the 4 hours: toward CE
+  const w = W.startBurstWatch({
+    now: () => e, inCharge: () => true, flow: calm, quotes: async () => [],
+    accounts: () => [{ id: 1, rule: { ...rule, moveMax: 1.5 } }, { id: 2, rule: { ...rule, moveMax: null } }, { id: 3, rule: { ...rule, moveMax: 2.5 } }],
+    book: async (at) => (at === back ? then : now),
+  });
+  await w.buy('CE', e - 30_000, 125, e);
+  const got = await rows<{ a: string; status: string; skip_why: string | null; move4h: number | null }>('SELECT broker_account_id AS a, status, skip_why, move4h FROM burst_buys ORDER BY broker_account_id');
+  assert.deepEqual(got.map((x) => [Number(x.a), x.status, x.move4h]), [[1, 'skipped', 2], [2, 'open', 2], [3, 'open', 2]]);
+  assert.equal(got[0]!.skip_why, 'late: BTC already up 2.00% in the last 4 hours, over 1.5%');
+  assert.equal((await W.burstRows(3, e - 60_000, e + 1))[0]!.move4h, 2);
+  // No spot 4 hours back: not measured, bought.
+  await query('DELETE FROM burst_buys');
+  then = BOOK.map((r) => ({ ...r, spot: null as unknown as number }));
+  await w.buy('CE', e - 30_000, 125, e);
+  assert.deepEqual((await rows<{ status: string; move4h: number | null }>('SELECT status, move4h FROM burst_buys WHERE broker_account_id = 1')).map((x) => [x.status, x.move4h]), [['open', null]]);
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
 test('[critical] live: each row its own buy on the desk at the offer + 2%, its fill what it cost; at its exit the desk closes it, at the close\'s fill; refused or not filled: said, nothing followed', async () => {
   await W.burstSchema();
   await query('DELETE FROM burst_buys');
