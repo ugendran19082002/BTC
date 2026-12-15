@@ -63,6 +63,12 @@ export type BurstBuy = {
   hits: number; windowMin: number; rearmMin: number;
   /** The flow-calm line; null: not checked. */
   flowMax: number | null;
+  /**
+   * The "not blown up" line (owner, 15 Dec 2026: "not blown up check build panu"): no buy when the side's strike nearest delta
+   * 0.14 at 07:00 IST is up more than this % (its mark now against its mark at 07:00). The replay's line was 60. Before 07:00,
+   * or no such strike or mark: not checked. null (or missing, on a setting from before it): off.
+   */
+  blowMax?: number | null;
   delta: number;
   /** The exit rows, 1 to `BURST_LEGS_MAX`; the buy is their lots together. */
   legs: BurstLeg[];
@@ -71,7 +77,7 @@ export type BurstBuy = {
 };
 export const BURST_BUY_KEY = 'signal_burst_buy';
 export const BURST_BUY_DEFAULT: BurstBuy = {
-  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
+  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
 };
 /** The session's end: an open buy is sold here at the latest (IST minutes; the daily contract expires at 17:30). */
 export const BURST_SESSION_END_MIN = 17 * 60 + 29;
@@ -121,6 +127,7 @@ export function burstBuyProblems(raw: unknown): string[] {
   if (!int(v.windowMin, 1, 30)) bad.push('The hits are counted over 1 to 30 whole minutes.');
   if (!int(v.rearmMin, 0, 600)) bad.push('Again on the same side after 0 to 600 whole minutes.');
   if (v.flowMax !== null && !num(v.flowMax, 0, 100)) bad.push('The flow line is 0 to 100, or off.');
+  if (v.blowMax !== null && v.blowMax !== undefined && !num(v.blowMax, 0, 10_000)) bad.push('The blown-up line is 0% to 10,000%, or off.');
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
   else {
@@ -135,7 +142,7 @@ export function burstBuyProblems(raw: unknown): string[] {
 export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   const v = withLegs(raw) as BurstBuy;
   return {
-    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, delta: v.delta,
+    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
       trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
@@ -216,8 +223,8 @@ export function flowRising(minutes: readonly FlowMinute[], at: number, side: 'CE
   return (share(a5) - share(b10)) * (side === 'CE' ? 1 : -1);
 }
 
-/** A quote of the 10-second book. */
-export type BookRow = { symbol: string; bid: number | null; ask: number | null; delta: number | null; spot: number | null };
+/** A quote of the 10-second book (its mark, for the blown-up check). */
+export type BookRow = { symbol: string; bid: number | null; ask: number | null; delta: number | null; spot: number | null; mark?: number | null };
 /** The side's strike of the session's contract whose delta is nearest `want`, with an offer to buy at. */
 export function pickBurstStrike(rows: readonly BookRow[], side: 'CE' | 'PE', contract: string, want: number): BookRow | null {
   let best: BookRow | null = null;
@@ -226,6 +233,28 @@ export function pickBurstStrike(rows: readonly BookRow[], side: 'CE' | 'PE', con
     if (!best || Math.abs(Math.abs(r.delta) - want) < Math.abs(Math.abs(best.delta!) - want)) best = r;
   }
   return best;
+}
+
+/** 07:00 IST on a contract's expiry day: where the blown-up check measures from. */
+export function blowFromOf(contract: string): number {
+  const iso = `20${contract.slice(4, 6)}-${contract.slice(2, 4)}-${contract.slice(0, 2)}`;
+  return Date.parse(`${iso}T00:00:00Z`) - 19_800_000 + 7 * 60 * 60_000;
+}
+/**
+ * How far the side has blown up since 07:00 (the replay's `decay014`, turned round): the side's strike of the session's
+ * contract nearest delta 0.14 in the 07:00 book, its mark now against its mark then, in % (+ = up). null when there is no such
+ * strike or either mark is missing -- not checked, as in the replay.
+ */
+export function blowUpPct(at07: readonly BookRow[], now: readonly BookRow[], side: 'CE' | 'PE', contract: string): { pct: number; symbol: string } | null {
+  let best: BookRow | null = null;
+  for (const r of at07) {
+    if (r.symbol[0] !== side[0] || r.symbol.split('-')[3] !== contract || r.delta === null) continue;
+    if (!best || Math.abs(Math.abs(r.delta) - 0.14) < Math.abs(Math.abs(best.delta!) - 0.14)) best = r;
+  }
+  if (!best) return null;
+  const m0 = best.mark ?? null, m1 = now.find((r) => r.symbol === best!.symbol)?.mark ?? null;
+  if (!(m0 !== null && m0 > 0) || !(m1 !== null && m1 > 0)) return null;
+  return { pct: (m1 / m0 - 1) * 100, symbol: best.symbol };
 }
 
 /** When a contract's session ends for a buy (17:29 IST on its expiry day), from its `ddmmyy`. */
