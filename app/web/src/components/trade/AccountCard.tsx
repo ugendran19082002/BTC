@@ -15,7 +15,6 @@ import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
 import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
 import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
-import { BurstBuyCard } from '@/components/trade/BurstBuyCard';
 import { inr, signedInr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -136,9 +135,6 @@ export function AccountCard({ status }: { status: TradeStatus | null }) {
         <TrendGuardCard several={Boolean(combined)} />
         <div className="my-0.5 h-px bg-border" />
         <WipeSkipCard several={Boolean(combined)} />
-        {/* The burst buy (15 Dec 2026): paper only, off by default. */}
-        <div className="my-0.5 h-px bg-border" />
-        <BurstBuyCard several={Boolean(combined)} />
       </div>
 
       {/* Each account's own part of the totals above: the sums are these rows added. */}

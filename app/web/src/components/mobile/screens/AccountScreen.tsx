@@ -11,7 +11,6 @@ import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
 import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
 import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
-import { BurstBuyCard } from '@/components/trade/BurstBuyCard';
 import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
 
 /**
@@ -80,11 +79,6 @@ export function AccountScreen() {
       {/* The BTC-level delta (11 Dec 2026; by % below the 30-day high since 13 Dec): the delta by the fall and time session, every figure typed in. */}
       <Panel title="BTC-level delta">
         <BtcLevelDeltaCard several={p.shown === 'all'} />
-      </Panel>
-
-      {/* The burst buy (15 Dec 2026): buy the side the sellers are being stopped on; paper only, off by default. */}
-      <Panel title="Burst buy (paper)">
-        <BurstBuyCard several={p.shown === 'all'} />
       </Panel>
 
       <Panel title="Status">

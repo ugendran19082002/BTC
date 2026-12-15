@@ -31,7 +31,8 @@
  * order sent; live, each row is its own order on Delta, bought at the offer (the engine's one opening in its sell-only
  * gate: `origin: 'burst'`), and sold by the desk's close when its exit is reached on the 10-second book.
  *
- * Kept per account (`BURST_BUY_KEY`): each account with it on buys its own rows' lots. Off until switched on.
+ * Kept once for the whole desk (`BURST_BUY_KEY`, no account; owner 15 Dec 2026: "acocunt wise vaikatha"): on, every
+ * account the desk runs buys the rows' lots. Off until switched on.
  * A setting kept before the rows (one `lots`, `targetPct`, `stopPct`, `holdMin`) reads as one row.
  */
 /** A row's trailing stop: for every `move` over the price bought, the stop up by `by`; points, or % of the price bought. */

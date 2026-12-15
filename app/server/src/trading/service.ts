@@ -615,15 +615,20 @@ export class TradingService {
     };
   }
 
-  /** This account's burst buy as kept (strategy/burst-buy.ts, 15 Dec 2026); off until it is set. */
+  /**
+   * The burst buy as kept (strategy/burst-buy.ts, 15 Dec 2026): one setting for the whole desk (owner, 15 Dec 2026:
+   * "acocunt wise vaikatha"), every account following it with the rows' lots. Until it is saved that way, this account's
+   * own as kept before; off until it is set.
+   */
   get burstBuySetting(): BurstBuy {
-    return parseBurstBuy(accountSetting(this.settings, BURST_BUY_KEY, this.currentAccountId));
+    const id = this.currentAccountId;
+    return parseBurstBuy(this.settings.get(BURST_BUY_KEY) ?? (id === null ? null : this.settings.get(accountKey(BURST_BUY_KEY, id))));
   }
-  /** Keep a new burst buy setting, after checking it. */
+  /** Keep a new burst buy setting for the whole desk, after checking it. */
   async setBurstBuy(x: unknown): Promise<{ ok: true; burstBuy: BurstBuy } | { ok: false; reason: string }> {
     const bad = burstBuyProblems(x);
     if (bad.length) return { ok: false, reason: bad.join(' ') };
-    await this.settings.set(accountKey(BURST_BUY_KEY, this.currentAccountId), JSON.stringify(keptBurstBuy(x as BurstBuy)));
+    await this.settings.set(BURST_BUY_KEY, JSON.stringify(keptBurstBuy(x as BurstBuy)));
     return { ok: true, burstBuy: this.burstBuySetting };
   }
 

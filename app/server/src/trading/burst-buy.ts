@@ -175,7 +175,7 @@ export class BurstWatch {
     if (kind !== 'sl' && kind !== 'btc-move' && kind !== 'slow-move') return;
     const on = this.d.accounts().filter((a) => a.rule.on);
     if (!on.length) return;
-    // One count for the desk: the trigger numbers are the first account's with the rule on (the same for all as set).
+    // One count for the desk, on the desk's one setting (every account reads the same).
     const r = this.counter.note(at, side, on[0]!.rule);
     if (!r.trigger) return;
     const wait = Math.max(0, r.buyAt - this.d.now()) + 15_000;   // the minute's first 10-second look is on the record by then

@@ -112,7 +112,7 @@ describe('Burst buy', () => {
     render(<BurstBuyCard />);
     const table = await screen.findByRole('table', { name: 'Burst buys' });
     const [, first, second, third] = within(table).getAllByRole('row');
-    expect(first).toHaveTextContent(/10:02\s*CE\s*1\/3\s*131\s*0\.40\s*45,000 Δ0\.61\s*4\s*100\.0 10:03\s*—\s*201\.0 10:13\s*Target\s*\+₹799/);
+    expect(first).toHaveTextContent(/10:02\s*#1\s*CE\s*1\/3\s*131\s*0\.40\s*45,000 Δ0\.61\s*4\s*100\.0 10:03\s*—\s*201\.0 10:13\s*Target\s*\+₹799/);
     expect(second).toHaveTextContent(/LIVE.*3\/3.*150\.0\s*bid 180\.0\s*Open\s*\+₹250/);
     expect(third).toHaveTextContent('Skipped: flow rising 2.40, not under 2');
     expect(screen.getByLabelText('Burst buy totals')).toHaveTextContent('1 bought (2 rows) · 1 closed (1 won) · 1 open · 1 skipped · net +₹799 · open +₹250 at the bid');
@@ -124,10 +124,16 @@ describe('Burst buy', () => {
     await waitFor(() => expect(getBurstBuy).toHaveBeenLastCalledWith(7));
   });
 
-  it('all accounts shown together: set on each account\'s own tab, nothing read', () => {
-    render(<BurstBuyCard several />);
-    expect(screen.getByText("Burst buy: set on each account's own tab.")).toBeInTheDocument();
-    expect(getBurstBuy).not.toHaveBeenCalled();
+  it('[critical] one setting for the whole desk: every account named, each buy under its account', async () => {
+    getBurstBuy.mockResolvedValue(view({ ...OFF, on: true }, [row({}), row({ id: 2, account: 2 }), row({ id: 3, account: 9 })]));
+    render(<BurstBuyCard accounts={[{ id: 1, name: 'High' }, { id: 2, name: 'Medium' }]} />);
+    expect(await screen.findByLabelText('Burst buy accounts')).toHaveTextContent('One setting for the whole desk: every account (High, Medium) buys the rows\' lots.');
+    const table = screen.getByRole('table', { name: 'Burst buys' });
+    expect(within(table).getByRole('columnheader', { name: 'Account' })).toBeInTheDocument();
+    expect(within(table).getByText('High')).toBeInTheDocument();
+    expect(within(table).getByText('Medium')).toBeInTheDocument();
+    expect(within(table).getByText('#9')).toBeInTheDocument();
+    expect(getBurstBuy).toHaveBeenCalledWith(1);
   });
 
   it('fromDraft and the row in words', () => {

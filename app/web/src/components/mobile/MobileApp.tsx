@@ -45,6 +45,7 @@ const MarketScreen = lazy(() => import('@/components/mobile/screens/MarketScreen
 const StrategiesScreen = lazy(() => import('@/components/mobile/screens/StrategiesScreen').then((m) => ({ default: m.StrategiesScreen })));
 const AlertsScreen = lazy(() => import('@/components/mobile/screens/AlertsScreen').then((m) => ({ default: m.AlertsScreen })));
 const SettingsScreen = lazy(() => import('@/components/mobile/screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen })));
+const BurstBuyScreen = lazy(() => import('@/components/mobile/screens/BurstBuyScreen').then((m) => ({ default: m.BurstBuyScreen })));
 
 /** The tabs and a trade's story, fetched when the phone has a moment: idle, or two seconds after the first paint. */
 function usePrefetchTabs() {
@@ -289,6 +290,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
                       : route.sub === 'method-log' ? <MethodLogScreen />
                         : route.sub === 'alerts' ? <AlertsScreen />
                           : route.sub === 'settings' ? <SettingsScreen />
+                          : route.sub === 'burst' ? <BurstBuyScreen />
                             : <MoreScreen />}
         </Suspense>
         </ErrorBoundary>

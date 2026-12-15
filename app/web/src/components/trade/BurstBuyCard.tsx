@@ -6,14 +6,17 @@ import { clock, signedInr, strike as strikeWords } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /**
- * The burst buy of the account shown (owner, 15 Dec 2026: "Trigger 125 SL or move-exit hits on one side within 3 minutes
+ * The burst buy, one setting for the whole desk on its own menu (owner, 15 Dec 2026: "thaniya buy burst menu",
+ * "acocunt wise vaikatha"; first asked: "Trigger 125 SL or move-exit hits on one side within 3 minutes
  * ... Strike 0.6 delta ... // ui backend db"; the exit rows: "1 row add ... total 12 split 3, 2 lot tgt 100%, 1 lot held
  * end no tgt"; the trail: "move point, trailing point, pt / %, every row"; live: "paper trade vena, live trade panunum").
  *
  * When the desk's sales on one side are being stopped out in a burst, that side is bought, split into exit rows: each its
  * own lots, target, stop, time held and trail -- a blank one is none. Paper: priced on the 10-second book and followed, no
  * order sent. Live: each row its own order on Delta. Off by default; every figure typed in; Save.
+ * Every account the desk runs follows it, each buying the rows' lots; the buys of all of them are listed, by account.
  */
+type Names = readonly { id: number; name: string }[];
 type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: 'pt' | 'pct' };
 type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; legs: LegDraft[] };
 const str = (n: number | null) => (n === null ? '' : String(n));
@@ -180,7 +183,8 @@ function Now({ v }: { v: BurstBuyView }) {
 
 const money = (n: number | null | undefined) => <span className={cn('tabular-nums', n != null && n > 0 && 'text-[var(--up)]', n != null && n < 0 && 'text-[var(--down)]')}>{n == null ? '—' : signedInr(n)}</span>;
 
-function Buys({ v }: { v: BurstBuyView }) {
+function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
+  const nameOf = (id: number) => accounts.find((a) => a.id === id)?.name ?? `#${id}`;
   const t = v.totals;
   if (!v.buys.length) return <p className="m-0 text-[12px] text-muted-foreground">No trigger {v.days === 1 ? 'today' : `in the last ${v.days} days`}.</p>;
   const cell = 'px-1.5 py-1 text-left font-normal';
@@ -193,7 +197,7 @@ function Buys({ v }: { v: BurstBuyView }) {
         <table aria-label="Burst buys" className="w-full border-collapse text-[12px]">
           <thead>
             <tr className="border-b border-solid border-border text-[11px] text-muted-foreground">
-              <th className={cell}>Trigger</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell}>Strike</th>
+              <th className={cell}>Trigger</th><th className={cell}>Account</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell}>Strike</th>
               <th className={cell}>Lots</th><th className={cell}>Bought</th><th className={cell}>Stop now</th><th className={cell}>Sold</th><th className={cell}>Out by</th><th className={cn(cell, 'text-right')}>Net ₹</th>
             </tr>
           </thead>
@@ -205,6 +209,7 @@ function Buys({ v }: { v: BurstBuyView }) {
                   {v.days > 1 && <span className="text-muted-foreground"> {new Date(b.triggerAt + 19_800_000).toISOString().slice(5, 10)}</span>}
                   {b.mode === 'live' && <span className="ml-1 rounded bg-[var(--down)] px-1 text-[10px] font-semibold text-background">LIVE</span>}
                 </td>
+                <td className={cell}>{nameOf(b.account)}</td>
                 <td className={cell}>{b.side}</td>
                 <td className={cell} title={b.rule ? legWords(b.rule) : undefined}>{b.leg !== null ? `${b.leg}/${b.legs ?? b.leg}` : '—'}</td>
                 <td className={cell}>{b.hits}</td>
@@ -231,15 +236,14 @@ function Buys({ v }: { v: BurstBuyView }) {
   );
 }
 
-export function BurstBuyCard({ several = false }: { several?: boolean }) {
+export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
   const [days, setDays] = useState<number>(1);
-  const { data, error, refresh } = usePoll(() => getBurstBuy(days), 15_000, { enabled: !several, deps: [days] });
+  const { data, error, refresh } = usePoll(() => getBurstBuy(days), 15_000, { deps: [days] });
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   useEffect(() => { if (data && !draft) setDraft(toDraft(data.setting)); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (several) return <p className="m-0 text-[12px] text-muted-foreground">Burst buy: set on each account&apos;s own tab.</p>;
   if (!data || !draft) return <p className="m-0 text-[12px] text-muted-foreground">{error ? `Burst buy: ${error.message}` : 'Reading the burst buy…'}</p>;
 
   const kept = toDraft(data.setting);
@@ -280,6 +284,9 @@ export function BurstBuyCard({ several = false }: { several?: boolean }) {
           </button>
         ))}
       </div>
+      <p aria-label="Burst buy accounts" className="m-0 text-[12px] text-muted-foreground">
+        One setting for the whole desk: {accounts.length ? `every account (${accounts.map((a) => a.name).join(', ')})` : 'every account'} buys the rows&apos; lots.
+      </p>
       <p className={cn('m-0 rounded-md px-2 py-1 text-[11px]', live ? 'bg-[var(--down)]/15 text-[var(--down)]' : 'bg-[var(--line-soft)] text-muted-foreground')}>
         {live
           ? 'Live: each row is a real buy order on Delta at the offer (+2%, 30 s to fill), sold at the market at its exit. Real money.'
@@ -324,7 +331,7 @@ export function BurstBuyCard({ several = false }: { several?: boolean }) {
           </button>
         ))}
       </div>
-      <Buys v={data} />
+      <Buys v={data} accounts={accounts} />
     </section>
   );
 }

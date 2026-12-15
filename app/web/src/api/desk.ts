@@ -349,7 +349,8 @@ export const recomputeSessionLimit = (account?: number | null) =>
  * The burst buy (15 Dec 2026, server strategy/burst-buy.ts and trading/burst-buy.ts): when `hits` of the desk's sales on one
  * side are stopped out (or BTC-move exited) within `windowMin` minutes, that side is bought at the strike nearest `delta`,
  * split into exit rows -- each its own lots, target, stop (with a trail) and time held; a blank one is none. Paper: priced
- * and written down; live: each row its own order on Delta. Off until switched on; kept per account.
+ * and written down; live: each row its own order on Delta. Off until switched on; one setting for the whole desk, every
+ * account following it (its own menu since 15 Dec), and every account's buys listed.
  */
 export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' };
 export type BurstLeg = { lots: number; targetPct: number | null; stopPct: number | null; holdMin: number | null; trail: BurstTrail | null };
@@ -371,5 +372,5 @@ export type BurstBuyView = {
   days: number; buys: BurstBuyRow[];
   totals: { bought: number; rows: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number };
 };
-export const getBurstBuy = (days = 1) => json<BurstBuyView>(withAccount(`/api/desk/burst-buy?days=${days}`));
-export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting }>(withAccount('/api/desk/burst-buy'), setting);
+export const getBurstBuy = (days = 1) => json<BurstBuyView>(`/api/desk/burst-buy?days=${days}`);
+export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting }>('/api/desk/burst-buy', setting);

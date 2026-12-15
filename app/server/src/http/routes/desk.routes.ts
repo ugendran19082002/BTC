@@ -777,10 +777,11 @@ export function registerDeskRoutes(app: FastifyInstance) {
   });
 
   /*
-   * The burst buy of the account asked for (15 Dec 2026, strategy/burst-buy.ts, trading/burst-buy.ts): off until set, paper
-   * only. `POST` the setting, checked, then kept; refused (400) with the reason. `GET` the setting, the desk-wide hits now
-   * on each side within its window and each side's last trigger, and this account's buys of the last `days` session days
-   * (1 to 31, default 1: today's), newest first, with their totals.
+   * The burst buy (15 Dec 2026, strategy/burst-buy.ts, trading/burst-buy.ts): one setting for the whole desk, every account
+   * following it (its own menu since 15 Dec); off until set, paper or live. `POST` the setting, checked, then kept;
+   * refused (400) with the reason. `GET` the setting, the desk-wide hits now on each side within its window and each
+   * side's last trigger, and every account's buys of the last `days` session days (1 to 31, default 1: today's), newest
+   * first, with their totals.
    */
   app.get('/api/desk/burst-buy', async (req) => {
     const svc = tradingService();
@@ -788,7 +789,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const at = Date.now();
     const days = Math.min(31, Math.max(1, Number((req.query as { days?: string } | null)?.days ?? 1) || 1));
     const sessionStart = Date.parse(`${new Date(at + 12 * 3_600_000).toISOString().slice(0, 10)}T12:00:00Z`) - 86_400_000;
-    const buys = svc.accountId === null ? [] : await burstRows(svc.accountId, sessionStart - (days - 1) * 86_400_000, at + 1);
+    const buys = await burstRows(null, sessionStart - (days - 1) * 86_400_000, at + 1);
     const w = burstWatch();
     return {
       setting,

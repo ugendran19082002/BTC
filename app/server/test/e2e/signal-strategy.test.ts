@@ -2759,8 +2759,9 @@ test('[critical] the distance skip (7 Dec 2026, "csc"): a sale is not made while
     await query('DELETE FROM strategy_signal_runs WHERE strategy_id = $1', [id]);
   }
 });
-test('[critical] the burst buy (15 Dec 2026): off until set, paper or live, its exit rows checked, kept per account; the screen reads the setting, the hits now, and the account\'s buys with their totals', async () => {
+test('[critical] the burst buy (15 Dec 2026): off until set, paper or live, its exit rows checked, kept once for the whole desk; the screen reads the setting, the hits now, and every account\'s buys with their totals', async () => {
   await freshAccount();
+  await query('DELETE FROM burst_buys').catch(() => undefined);
   const { BURST_BUY_DEFAULT } = await import('../../src/strategy/burst-buy.js');
   const first = await api('GET', '/api/desk/burst-buy');
   assert.equal(first.status, 200);
@@ -2778,9 +2779,11 @@ test('[critical] the burst buy (15 Dec 2026): off until set, paper or live, its 
     const on = await api('POST', '/api/desk/burst-buy', { ...BURST_BUY_DEFAULT, on: true, mode: 'live', flowMax: 0.6, legs });
     assert.equal(on.status, 200);
     assert.deepEqual(on.body.setting, { ...BURST_BUY_DEFAULT, on: true, mode: 'live', flowMax: 0.6, legs });
-    // The paper desk here has no broker account: no buys listed (each account reads its own on the live desk).
+    // Kept desk-wide (no account in its key): what every account reads.
+    assert.deepEqual(JSON.parse(tradingService().settings.get('signal_burst_buy')!), on.body.setting);
+    assert.deepEqual(tradingService().burstBuySetting, on.body.setting);
+    // No buy yet on any account.
     const read = (await api('GET', '/api/desk/burst-buy')).body;
-    assert.equal(tradingService().accountId, null);
     assert.deepEqual(read.buys, []);
     assert.deepEqual(read.totals, { bought: 0, rows: 0, open: 0, skipped: 0, closed: 0, wins: 0, net: 0, openNet: 0 });
     assert.deepEqual(Object.keys(read.reading.hits), ['CE', 'PE']);
