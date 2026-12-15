@@ -361,6 +361,8 @@ export type BurstBuySetting = {
   blowMax?: number | null;
   /** The "not late" line, % (no buy when BTC has already moved more than this toward the side over the last 4 hours); null or missing: off. */
   moveMax?: number | null;
+  /** The volume line, × (no buy when the last 15 minutes' volume per minute is over this many times the 4 hours before); null or missing: off. */
+  volMax?: number | null;
   delta: number; legs: BurstLeg[]; lastEntry: string;
 };
 export type BurstBuyRow = {
@@ -369,6 +371,8 @@ export type BurstBuyRow = {
   blow?: number | null;
   /** BTC's move toward the side over the 4 hours before the buy, %; null: not measured. */
   move4h?: number | null;
+  /** Which rule bought (1, or 2: the second rule; missing: 1), and the volume figure (× the 4-hour normal); null: not measured. */
+  ruleNo?: 1 | 2; vol?: number | null;
   leg: number | null; legs: number | null; rule: BurstLeg | null;
   status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
   entryAt: number | null; entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null;
@@ -376,10 +380,12 @@ export type BurstBuyRow = {
   tradeId: string | null; peak: number | null; stopNow: number | null; bidNow?: number | null; openNetInr?: number | null;
 };
 export type BurstBuyView = {
+  /** The rule read (1, or 2: the second rule); the buys are both rules'. Missing (a server from before): 1. */
+  rule?: 1 | 2;
   setting: BurstBuySetting;
   reading: { at: number; watching: boolean; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } };
   days: number; buys: BurstBuyRow[];
   totals: { bought: number; rows: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number };
 };
-export const getBurstBuy = (days = 1) => json<BurstBuyView>(`/api/desk/burst-buy?days=${days}`);
-export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting }>('/api/desk/burst-buy', setting);
+export const getBurstBuy = (days = 1, rule: 1 | 2 = 1) => json<BurstBuyView>(`/api/desk/burst-buy?days=${days}${rule === 2 ? '&rule=2' : ''}`);
+export const saveBurstBuy = (setting: BurstBuySetting, rule: 1 | 2 = 1) => post<{ ok: true; setting: BurstBuySetting }>(`/api/desk/burst-buy${rule === 2 ? '?rule=2' : ''}`, setting);

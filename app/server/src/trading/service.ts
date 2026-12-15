@@ -32,7 +32,7 @@ import { TREND_GUARD_KEY, trendGuardProblems, keptTrendGuard, parseTrendGuard, t
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
-import { BURST_BUY_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy } from '../strategy/burst-buy.js';
+import { BURST_BUY_KEY, BURST_BUY_2_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
 import { BURST_FILL_MS, burstWatch, type BurstDesk } from './burst-buy.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
@@ -624,12 +624,16 @@ export class TradingService {
     const id = this.currentAccountId;
     return parseBurstBuy(this.settings.get(BURST_BUY_KEY) ?? (id === null ? null : this.settings.get(accountKey(BURST_BUY_KEY, id))));
   }
-  /** Keep a new burst buy setting for the whole desk, after checking it. */
-  async setBurstBuy(x: unknown): Promise<{ ok: true; burstBuy: BurstBuy } | { ok: false; reason: string }> {
+  /** The second burst rule as kept (`BURST_BUY_2_KEY`, 15 Dec 2026): one setting for the whole desk; off until set. */
+  get burstBuy2Setting(): BurstBuy {
+    return parseBurstBuy(this.settings.get(BURST_BUY_2_KEY));
+  }
+  /** Keep a new burst buy setting (rule 1, or the second rule) for the whole desk, after checking it. */
+  async setBurstBuy(x: unknown, rule: BurstRuleNo = 1): Promise<{ ok: true; burstBuy: BurstBuy } | { ok: false; reason: string }> {
     const bad = burstBuyProblems(x);
     if (bad.length) return { ok: false, reason: bad.join(' ') };
-    await this.settings.set(BURST_BUY_KEY, JSON.stringify(keptBurstBuy(x as BurstBuy)));
-    return { ok: true, burstBuy: this.burstBuySetting };
+    await this.settings.set(rule === 2 ? BURST_BUY_2_KEY : BURST_BUY_KEY, JSON.stringify(keptBurstBuy(x as BurstBuy)));
+    return { ok: true, burstBuy: rule === 2 ? this.burstBuy2Setting : this.burstBuySetting };
   }
 
   /** This account's weekend delta as kept (strategy/weekend-delta.ts, 14 Dec 2026); off until it is set. */

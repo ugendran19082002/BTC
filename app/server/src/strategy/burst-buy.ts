@@ -77,6 +77,15 @@ export type BurstBuy = {
    * null (or missing, on a setting from before it): off.
    */
   moveMax?: number | null;
+  /**
+   * The "not a blow-off" line (owner, 15 Dec 2026: "+ volume check (> 3.5 times) ... build ui backend db"): no buy when the
+   * perp's volume per minute over the last `BURST_VOL_NOW_MIN` minutes is more than this many times its per-minute average
+   * over the `BURST_VOL_BASE_MIN` minutes before them (`volumeSurge`) -- a panic spike, the move spent. The replay's line was
+   * 3.5 (13 Oct – 14 Dec: it skipped 23 Nov ×4.03 and 29 Nov ×4.99, both losers, and no winner; 3 Dec was ×2.08; across all
+   * 56 bursts, those over it lost −₹2,080 on average, the rest made +₹2,036). No volume to compare with: not checked.
+   * null (or missing, on a setting from before it): off.
+   */
+  volMax?: number | null;
   delta: number;
   /** The exit rows, 1 to `BURST_LEGS_MAX`; the buy is their lots together. */
   legs: BurstLeg[];
@@ -84,11 +93,21 @@ export type BurstBuy = {
   lastEntry: string;
 };
 export const BURST_BUY_KEY = 'signal_burst_buy';
+/**
+ * The second burst rule (owner, 15 Dec 2026, the "Mid" setting next to "Wide"): the same kind of setting, kept on its own
+ * key, with its own hits counted; at a trigger it buys a side only where rule 1 has not bought that side within rule 1's
+ * `rearmMin` (in the replay both rules' bursts fell on the same minute every time; rule 1 decides first).
+ */
+export const BURST_BUY_2_KEY = 'signal_burst_buy_2';
+export type BurstRuleNo = 1 | 2;
 export const BURST_BUY_DEFAULT: BurstBuy = {
-  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
+  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, volMax: null, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
 };
 /** The "not late" check's look-back: BTC's move over these minutes before the buy. */
 export const BURST_MOVE_MIN = 240;
+/** The volume check's windows: the last 15 minutes against the 4 hours before them (minutes before the buy). */
+export const BURST_VOL_NOW_MIN = 15;
+export const BURST_VOL_BASE_MIN = 240;
 /** The session's end: an open buy is sold here at the latest (IST minutes; the daily contract expires at 17:30). */
 export const BURST_SESSION_END_MIN = 17 * 60 + 29;
 
@@ -139,6 +158,7 @@ export function burstBuyProblems(raw: unknown): string[] {
   if (v.flowMax !== null && !num(v.flowMax, 0, 100)) bad.push('The flow line is 0 to 100, or off.');
   if (v.blowMax !== null && v.blowMax !== undefined && !num(v.blowMax, 0, 10_000)) bad.push('The blown-up line is 0% to 10,000%, or off.');
   if (v.moveMax !== null && v.moveMax !== undefined && !num(v.moveMax, 0, 50)) bad.push('The 4-hour move line is 0% to 50%, or off.');
+  if (v.volMax !== null && v.volMax !== undefined && !num(v.volMax, 0.5, 100)) bad.push('The volume line is 0.5 to 100 times, or off.');
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
   else {
@@ -153,7 +173,7 @@ export function burstBuyProblems(raw: unknown): string[] {
 export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   const v = withLegs(raw) as BurstBuy;
   return {
-    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, delta: v.delta,
+    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
       trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
@@ -232,6 +252,20 @@ export function flowRising(minutes: readonly FlowMinute[], at: number, side: 'CE
   const a5 = minutes.filter((x) => x.at >= at - 5 * 60_000 && x.at < at);
   const b10 = minutes.filter((x) => x.at >= at - 15 * 60_000 && x.at < at - 5 * 60_000);
   return (share(a5) - share(b10)) * (side === 'CE' ? 1 : -1);
+}
+
+/**
+ * The volume check's figure (the replay's `vol_surge`): the perp's volume (taker buys + sells) per minute over the
+ * `BURST_VOL_NOW_MIN` minutes before `at`, against its per-minute average over the `BURST_VOL_BASE_MIN` minutes before
+ * those -- each an average of the minutes on the record. null when either has no minute or the older one no volume.
+ */
+export function volumeSurge(minutes: readonly FlowMinute[], at: number): number | null {
+  const avg = (xs: readonly FlowMinute[]) => xs.reduce((n, x) => n + x.buy + x.sell, 0) / xs.length;
+  const now = minutes.filter((x) => x.at >= at - BURST_VOL_NOW_MIN * 60_000 && x.at < at);
+  const base = minutes.filter((x) => x.at >= at - BURST_VOL_BASE_MIN * 60_000 && x.at < at - BURST_VOL_NOW_MIN * 60_000);
+  if (!now.length || !base.length) return null;
+  const b = avg(base);
+  return b > 0 ? avg(now) / b : null;
 }
 
 /** A quote of the 10-second book (its mark, for the blown-up check). */

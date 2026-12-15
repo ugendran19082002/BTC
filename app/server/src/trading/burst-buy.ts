@@ -7,7 +7,8 @@ import { kindOfTrade } from '../replay/real.js';
 import {
   BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, pickBurstStrike, sessionContract, sessionEndOf,
   type BookRow, type BurstBuy, type BurstLeg,
-  legOnAccount, blowFromOf, blowUpPct, BURST_MOVE_MIN, moveTowardPct, spotOf,
+  legOnAccount, blowFromOf, blowUpPct, BURST_MOVE_MIN, moveTowardPct, spotOf, BURST_VOL_BASE_MIN, volumeSurge,
+  type BurstRuleNo,
 } from '../strategy/burst-buy.js';
 
 /**
@@ -94,6 +95,14 @@ const MIGRATIONS: Migration[] = [{
   // The "not late" check (15 Dec 2026): BTC's move toward the side over the 4 hours before the buy minute, in %; null: not measured.
   id: 'burst-004-move',
   up: `ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS move4h DOUBLE PRECISION;`,
+}, {
+  // The second rule and the volume check (15 Dec 2026): which rule bought (1 or 2; a record from before: 1), and the perp's
+  // volume per minute over the last 15 minutes against the 4 hours before, as a multiple; null: not measured.
+  id: 'burst-005-rule-vol',
+  up: `
+    ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS rule_no INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS vol DOUBLE PRECISION;
+  `,
 }];
 let ready: Promise<void> | null = null;
 export function burstSchema(): Promise<void> {
@@ -109,6 +118,8 @@ export type BurstRow = {
   blow: number | null;
   /** How far BTC had moved toward the side over the 4 hours before the buy minute, %; null: not measured (no spot, or a record from before). */
   move4h: number | null;
+  /** Which rule bought it (1, or 2: the second rule), and the volume check's figure (× the 4-hour normal); null: not measured. */
+  ruleNo: BurstRuleNo; vol: number | null;
   /** The row (from 1) of `legs`; null on a skipped trigger. Its exit as kept (`rule`): target / stop (%), minutes held, trail. */
   leg: number | null; legs: number | null; rule: BurstLeg | null;
   status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
@@ -135,8 +146,8 @@ export type BurstDesk = {
 /** What the watcher reads, as functions: the tests give their own. */
 export type BurstDeps = {
   now: () => number;
-  /** Each account the desk runs and its rule. */
-  accounts: () => { id: number; rule: BurstBuy }[];
+  /** Each account the desk runs and its rules (the second missing or off: none). */
+  accounts: () => { id: number; rule: BurstBuy; rule2?: BurstBuy }[];
   /** An account's desk, for its live rows (whether or not its rule is on now); null: none. */
   desk?: (account: number) => BurstDesk | null;
   /** The perp's minutes from `from` (inclusive) to `to` (exclusive). */
@@ -177,7 +188,11 @@ export const dbDeps = (accounts: BurstDeps['accounts'], desk?: BurstDeps['desk']
 
 export class BurstWatch {
   readonly counter = new BurstCounter();
+  /** The second rule's hits, counted on its own window. */
+  readonly counter2 = new BurstCounter();
   private readonly pending = new Set<ReturnType<typeof setTimeout>>();
+  /** Rule 1's buy at work, per side: the second rule waits for it before it judges the same side. */
+  private readonly inflight = new Map<'CE' | 'PE', Promise<void>>();
   private looking = false;
   constructor(private readonly d: BurstDeps) {}
 
@@ -186,21 +201,35 @@ export class BurstWatch {
     if (!this.d.inCharge()) return;
     const kind = kindOfTrade(exitWinner, exitReason);
     if (kind !== 'sl' && kind !== 'btc-move' && kind !== 'slow-move') return;
-    const on = this.d.accounts().filter((a) => a.rule.on);
-    if (!on.length) return;
-    // One count for the desk, on the desk's one setting (every account reads the same).
-    const r = this.counter.note(at, side, on[0]!.rule);
-    if (!r.trigger) return;
-    const wait = Math.max(0, r.buyAt - this.d.now()) + 15_000;   // the minute's first 10-second look is on the record by then
-    const t = setTimeout(() => { this.pending.delete(t); void this.buy(side, at, r.hits, r.buyAt).catch(() => undefined); }, wait);
-    t.unref?.();
-    this.pending.add(t);
+    const accounts = this.d.accounts();
+    // One count for the desk per rule, on the desk's one setting of it (every account reads the same). Rule 1 first: at the
+    // same buy minute its buy is made before the second rule judges the side.
+    for (const no of [1, 2] as const) {
+      const on = accounts.map((a) => (no === 1 ? a.rule : a.rule2)).filter((x): x is BurstBuy => !!x?.on);
+      if (!on.length) continue;
+      const r = (no === 1 ? this.counter : this.counter2).note(at, side, on[0]!);
+      if (!r.trigger) continue;
+      // The minute's first 10-second look is on the record by then; the second rule a moment after the first.
+      const wait = Math.max(0, r.buyAt - this.d.now()) + 15_000 + (no === 2 ? 2_000 : 0);
+      const t = setTimeout(() => {
+        this.pending.delete(t);
+        const p = this.buy(side, at, r.hits, r.buyAt, no).catch(() => undefined);
+        if (no === 1) { this.inflight.set(side, p); void p.finally(() => { if (this.inflight.get(side) === p) this.inflight.delete(side); }); }
+      }, wait);
+      t.unref?.();
+      this.pending.add(t);
+    }
   }
 
   /** The trigger's buy for each account with the rule on: a record per exit row (live: each row's order sent), or skipped with why. */
-  async buy(side: 'CE' | 'PE', triggerAt: number, hits: number, buyAt: number): Promise<void> {
+  async buy(side: 'CE' | 'PE', triggerAt: number, hits: number, buyAt: number, ruleNo: BurstRuleNo = 1): Promise<void> {
     await burstSchema();
-    const flow = flowRising(await this.d.flow(buyAt - 15 * 60_000, buyAt), buyAt, side);
+    if (ruleNo === 2) await this.inflight.get(side);   // rule 1's buy of the same side, if at work: its rows written first
+    const minutes = await this.d.flow(buyAt - BURST_VOL_BASE_MIN * 60_000, buyAt);
+    const flow = flowRising(minutes, buyAt, side);
+    // The volume check's figure: measured once for the trigger, kept on every record.
+    const surged = volumeSurge(minutes, buyAt);
+    const vol = surged === null ? null : Math.round(surged * 100) / 100;
     const book = await this.d.book(buyAt + 10_000);
     const contract = sessionContract(buyAt);
     // Blown up since 07:00: measured once for the trigger, kept on every record; before 07:00, not measured.
@@ -210,14 +239,33 @@ export class BurstWatch {
     // BTC's move toward the side over the 4 hours before: measured once for the trigger, kept on every record.
     const moved = moveTowardPct(spotOf(await this.d.book(buyAt - BURST_MOVE_MIN * 60_000 + 10_000)), spotOf(book), side);
     const move4h = moved === null ? null : Math.round(moved * 100) / 100;
-    for (const a of this.d.accounts().filter((x) => x.rule.on)) {
-      const s = keptBurstBuy(a.rule);
+    for (const a of this.d.accounts()) {
+      const own = ruleNo === 1 ? a.rule : a.rule2;
+      if (!own?.on) continue;
+      const s = keptBurstBuy(own);
       if (!s.legs.some((l) => legOnAccount(l, a.id))) continue;   // no row buys on this account: nothing written
-      const base = { account: a.id, mode: s.mode, side, triggerAt, hits, flow, blow, move4h, setting: s };
+      const base = { account: a.id, ruleNo, mode: s.mode, side, triggerAt, hits, flow, blow, move4h, vol, setting: s };
+      // The second rule: not where rule 1 has bought this side within its re-arm (as studied: "Mid only where Wide did not buy").
+      if (ruleNo === 2) {
+        const since = buyAt - keptBurstBuy(a.rule).rearmMin * 60_000;
+        const first = await one<{ trigger_at: string }>(
+          `SELECT trigger_at FROM burst_buys WHERE broker_account_id = $1 AND rule_no = 1 AND side = $2 AND status <> 'skipped' AND trigger_at >= $3
+            ORDER BY trigger_at DESC LIMIT 1`, [a.id, side, since]);
+        if (first) {
+          const hm = new Date(Number(first.trigger_at) + 19_800_000).toISOString().slice(11, 16);
+          await insert({ ...base, status: 'skipped', skipWhy: `rule 1 bought ${side} on this account (trigger ${hm}): not bought twice` });
+          continue;
+        }
+      }
       if (s.flowMax !== null && !(flow < s.flowMax)) { await insert({ ...base, status: 'skipped', skipWhy: `flow rising ${flow.toFixed(2)}, not under ${s.flowMax}` }); continue; }
       const blowMax = s.blowMax ?? null;
       if (blowMax !== null && blown !== null && blown.pct > blowMax) {
         await insert({ ...base, status: 'skipped', skipWhy: `blown up: ${blown.symbol} (delta 0.14 at 07:00) up ${blown.pct.toFixed(0)}% since 07:00, over ${blowMax}%` });
+        continue;
+      }
+      const volMax = s.volMax ?? null;
+      if (volMax !== null && surged !== null && surged > volMax) {
+        await insert({ ...base, status: 'skipped', skipWhy: `volume: ${surged.toFixed(2)}× its 4-hour normal in the last 15 minutes, over ${volMax}× (a blow-off)` });
         continue;
       }
       const moveMax = s.moveMax ?? null;
@@ -237,7 +285,7 @@ export class BurstWatch {
         if (!desk) { await insert({ ...row, status: 'open', lots: l.lots, leg }); continue; }
         const r = await desk.place({
           symbol: k.symbol, side, strike, expiryTs: expiryOf(contract), lots: l.lots, limitPrice: k.ask! * (1 + BURST_SLIP),
-          name: `Burst buy ${side} row ${i + 1}/${s.legs.length}`,
+          name: `Burst buy${ruleNo === 2 ? ' (rule 2)' : ''} ${side} row ${i + 1}/${s.legs.length}`,
         }).catch((e: Error): { ok: false; why: string } => ({ ok: false, why: e.message }));
         if (r.ok) await insert({ ...row, status: 'open', lots: l.lots, leg, tradeId: r.tradeId });
         else await insert({ ...row, status: 'skipped', lots: l.lots, leg, skipWhy: `Delta refused the buy: ${r.why}` });
@@ -349,17 +397,17 @@ const EXIT_WORDS: Record<string, string> = { target: 'target reached', stop: 'st
 export const expiryOf = (contract: string): number => Date.parse(`20${contract.slice(4, 6)}-${contract.slice(2, 4)}-${contract.slice(0, 2)}T12:00:00Z`);
 
 async function insert(x: {
-  account: number; mode: 'paper' | 'live'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow?: number | null; move4h?: number | null; status: 'open' | 'skipped'; skipWhy?: string; setting: BurstBuy;
+  account: number; ruleNo?: BurstRuleNo; mode: 'paper' | 'live'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow?: number | null; move4h?: number | null; vol?: number | null; status: 'open' | 'skipped'; skipWhy?: string; setting: BurstBuy;
   symbol?: string; strike?: number; delta?: number | null; lots?: number; entryAt?: number; entry?: number; spotIn?: number | null; endAt?: number; checkedAt?: number;
   leg?: { n: number; of: number; rule: BurstLeg }; tradeId?: string;
 }): Promise<void> {
   await query(
     `INSERT INTO burst_buys (broker_account_id, mode, side, trigger_at, hits, flow, status, skip_why, symbol, strike, delta, lots, entry_at, entry, spot_in, end_at, checked_at, setting,
-       leg, legs, rule, trade_id, peak, blow, move4h)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $14, $23, $24)`,
+       leg, legs, rule, trade_id, peak, blow, move4h, rule_no, vol)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $14, $23, $24, $25, $26)`,
     [x.account, x.mode, x.side, x.triggerAt, x.hits, x.flow, x.status, x.skipWhy ?? null, x.symbol ?? null, x.strike ?? null, x.delta ?? null, x.lots ?? null,
       x.entryAt ?? null, x.entry ?? null, x.spotIn ?? null, x.endAt ?? null, x.checkedAt ?? null, JSON.stringify(x.setting),
-      x.leg?.n ?? null, x.leg?.of ?? null, x.leg ? JSON.stringify(x.leg.rule) : null, x.tradeId ?? null, x.blow ?? null, x.move4h ?? null]);
+      x.leg?.n ?? null, x.leg?.of ?? null, x.leg ? JSON.stringify(x.leg.rule) : null, x.tradeId ?? null, x.blow ?? null, x.move4h ?? null, x.ruleNo ?? 1, x.vol ?? null]);
 }
 
 /** The buys of a range (epoch ms of the trigger), newest first; an open one with its bid now and its money at it. */
@@ -371,7 +419,7 @@ export async function burstRows(account: number | null, from: number, to: number
   const n = (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v));
   const out: BurstRow[] = r.map((x) => ({
     id: Number(x.id), account: Number(x.broker_account_id), mode: String(x.mode), side: x.side as 'CE' | 'PE', triggerAt: Number(x.trigger_at), hits: Number(x.hits),
-    flow: n(x.flow), blow: n(x.blow), move4h: n(x.move4h), leg: n(x.leg), legs: n(x.legs), rule: (x.rule as unknown as BurstLeg | null) ?? null, tradeId: (x.trade_id as string | null) ?? null, peak: n(x.peak), stopNow: null, status: x.status as BurstRow['status'], skipWhy: (x.skip_why as string | null) ?? null, symbol: (x.symbol as string | null) ?? null,
+    flow: n(x.flow), blow: n(x.blow), move4h: n(x.move4h), ruleNo: (Number(x.rule_no ?? 1) === 2 ? 2 : 1) as BurstRuleNo, vol: n(x.vol), leg: n(x.leg), legs: n(x.legs), rule: (x.rule as unknown as BurstLeg | null) ?? null, tradeId: (x.trade_id as string | null) ?? null, peak: n(x.peak), stopNow: null, status: x.status as BurstRow['status'], skipWhy: (x.skip_why as string | null) ?? null, symbol: (x.symbol as string | null) ?? null,
     strike: n(x.strike), delta: n(x.delta), lots: n(x.lots), entryAt: n(x.entry_at), entry: n(x.entry), exitAt: n(x.exit_at), exit: n(x.exit),
     exitWhy: (x.exit_why as string | null) ?? null, grossInr: n(x.gross_inr), chargesInr: n(x.charges_inr), netInr: n(x.net_inr),
   }));

@@ -781,29 +781,33 @@ export function registerDeskRoutes(app: FastifyInstance) {
    * following it (its own menu since 15 Dec); off until set, paper or live. `POST` the setting, checked, then kept;
    * refused (400) with the reason. `GET` the setting, the desk-wide hits now on each side within its window and each
    * side's last trigger, and every account's buys of the last `days` session days (1 to 31, default 1: today's), newest
-   * first, with their totals.
+   * first, with their totals. `?rule=2` (GET and POST): the second rule (15 Dec 2026), which buys a side only where rule 1
+   * has not bought it within rule 1's re-arm.
    */
   app.get('/api/desk/burst-buy', async (req) => {
     const svc = tradingService();
-    const setting = svc.burstBuySetting;
+    // `rule=2`: the second rule's setting and its own hits; the buys listed are both rules' either way.
+    const rule = Number((req.query as { rule?: string } | null)?.rule) === 2 ? 2 : 1;
+    const setting = rule === 2 ? svc.burstBuy2Setting : svc.burstBuySetting;
     const at = Date.now();
     const days = Math.min(31, Math.max(1, Number((req.query as { days?: string } | null)?.days ?? 1) || 1));
     const sessionStart = Date.parse(`${new Date(at + 12 * 3_600_000).toISOString().slice(0, 10)}T12:00:00Z`) - 86_400_000;
     const buys = await burstRows(null, sessionStart - (days - 1) * 86_400_000, at + 1);
     const w = burstWatch();
+    const c = rule === 2 ? w?.counter2 : w?.counter;
     return {
-      setting,
+      rule, setting,
       reading: {
         at, watching: w !== null,
-        hits: { CE: w?.counter.count('CE', at, setting.windowMin) ?? 0, PE: w?.counter.count('PE', at, setting.windowMin) ?? 0 },
-        lastTrigger: { CE: w?.counter.lastTrigger('CE') ?? null, PE: w?.counter.lastTrigger('PE') ?? null },
+        hits: { CE: c?.count('CE', at, setting.windowMin) ?? 0, PE: c?.count('PE', at, setting.windowMin) ?? 0 },
+        lastTrigger: { CE: c?.lastTrigger('CE') ?? null, PE: c?.lastTrigger('PE') ?? null },
       },
       days, buys,
       totals: burstTotals(buys),
     };
   });
   app.post('/api/desk/burst-buy', async (req, reply) => {
-    const res = await tradingService().setBurstBuy(req.body ?? null);
+    const res = await tradingService().setBurstBuy(req.body ?? null, Number((req.query as { rule?: string } | null)?.rule) === 2 ? 2 : 1);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.burstBuy };
   });

@@ -2787,7 +2787,20 @@ test('[critical] the burst buy (15 Dec 2026): off until set, paper or live, its 
     assert.deepEqual(read.buys, []);
     assert.deepEqual(read.totals, { bought: 0, rows: 0, open: 0, skipped: 0, closed: 0, wins: 0, net: 0, openNet: 0 });
     assert.deepEqual(Object.keys(read.reading.hits), ['CE', 'PE']);
+    assert.equal(read.rule, 1);
+    // The second rule (15 Dec 2026): its own key, off until set; rule 1 untouched by it.
+    const two0 = (await api('GET', '/api/desk/burst-buy?rule=2')).body;
+    assert.deepEqual([two0.rule, two0.setting], [2, BURST_BUY_DEFAULT]);
+    const mid = { ...BURST_BUY_DEFAULT, on: true, mode: 'live', hits: 100, windowMin: 5, flowMax: 4, blowMax: 100, volMax: 3.5, delta: 0.7, legs: [{ lots: 6, targetPct: 50, stopPct: 50, holdMin: null, trail: null }] };
+    const two = await api('POST', '/api/desk/burst-buy?rule=2', mid);
+    assert.equal(two.status, 200);
+    assert.deepEqual(two.body.setting, mid);
+    assert.deepEqual(JSON.parse(tradingService().settings.get('signal_burst_buy_2')!), mid);
+    assert.deepEqual(tradingService().burstBuy2Setting, mid);
+    assert.deepEqual(tradingService().burstBuySetting, on.body.setting, 'rule 1 as it was');
+    assert.equal((await api('POST', '/api/desk/burst-buy?rule=2', { ...mid, volMax: 0.1 })).status, 400);
   } finally {
     await api('POST', '/api/desk/burst-buy', BURST_BUY_DEFAULT);
+    await api('POST', '/api/desk/burst-buy?rule=2', BURST_BUY_DEFAULT);
   }
 });
