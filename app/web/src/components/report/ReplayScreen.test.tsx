@@ -7,14 +7,14 @@ import type { Compare, DaySummary, ReplayTrade } from '@/api/replay';
  * a count opens its trades on both sides with their in and out; each day a row; the setting changes as a timeline.
  */
 
-const getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn(), getSaved = vi.fn(), labelSaved = vi.fn(), getCalendar = vi.fn();
+const getReplayBurst = vi.fn(), getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn(), getSaved = vi.fn(), labelSaved = vi.fn(), getCalendar = vi.fn();
 vi.mock('@/api/replay', async (orig) => ({
   ...(await orig<typeof import('@/api/replay')>()),
   getCompare: (...a: unknown[]) => getCompare(...a), getTrades: (...a: unknown[]) => getTrades(...a),
   getTimeline: (...a: unknown[]) => getTimeline(...a), getRuns: (...a: unknown[]) => getRuns(...a),
   askRun: (...a: unknown[]) => askRun(...a), cancelRun: (...a: unknown[]) => cancelRun(...a),
   getSaved: (...a: unknown[]) => getSaved(...a), labelSaved: (...a: unknown[]) => labelSaved(...a),
-  getCalendar: (...a: unknown[]) => getCalendar(...a),
+  getCalendar: (...a: unknown[]) => getCalendar(...a), getReplayBurst: (...a: unknown[]) => getReplayBurst(...a),
 }));
 const { rangeFromKept, keptOfRange } = await import('@/components/report/ReplayScreen');
 const { signalRows } = await import('@/components/report/ReplaySignals');
@@ -309,5 +309,56 @@ describe('the Replay menu', () => {
     expect(within(legend).getByText(/Replayed, up to date/)).toBeTruthy();
     expect(document.querySelectorAll('.after\\:bg-\\[var\\(--up\\)\\]').length).toBe(1);
     expect(document.querySelectorAll('.after\\:bg-orange-400').length).toBe(1);
+  });
+
+  it('[critical] burst buys (15 Dec 2026): off until switched on; on, worked out, added to the replay and listed with why skipped', async () => {
+    localStorage.clear();
+    const at = Date.parse('2026-12-10T04:31:00Z');
+    const row = (o: object) => ({
+      account: 1, ruleNo: 1, side: 'CE', triggerAt: at - 60_000, buyAt: at, hits: 104, flow: 1.2, blow: 40, move4h: 0.6, vol: 1.4,
+      status: 'bought', skipWhy: null, symbol: 'C-BTC-92000-101226', strike: 92_000, delta: 0.6, leg: 1, legs: 2, lots: 3,
+      entry: 50, exitAt: at + 3_600_000, exit: 210, exitWhy: 'target', netInr: 70, chargesInr: 2, ...o,
+    });
+    const s0 = { net: 0, loss: 0, buys: 0, legRows: 0, wins: 0, open: 0, skipped: 0 };
+    const s1 = { net: 50, loss: -20, buys: 1, legRows: 2, wins: 1, open: 0, skipped: 0 };
+    const s2 = { ...s0, skipped: 1 };
+    const rows = [row({}), row({ leg: 2, exitWhy: 'stop', exit: 25, netInr: -20 }), row({ ruleNo: 2, status: 'skipped', skipWhy: 'rule 1 bought CE on this account (trigger 10:00): not bought twice', leg: null, legs: 1, lots: 6, netInr: 0 })];
+    getReplayBurst.mockReset();
+    getReplayBurst.mockResolvedValue({
+      from: '2026-12-09', to: '2026-12-10', account: 1, with: 'now', accounts: [1], rules: { 1: { on: true }, 2: { on: true } },
+      days: [
+        { day: '2026-12-09', counted: [], book: null, rows: [], ...s0, byRule: { 1: s0, 2: s0 } },
+        { day: '2026-12-10', counted: [1], book: '10s', rows, ...s1, skipped: 1, byRule: { 1: s1, 2: s2 } },
+      ],
+      totals: { ...s1, skipped: 1, byRule: { 1: s1, 2: s2 } },
+    });
+    const { unmount } = render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+    await screen.findAllByText('+₹160');
+    expect(getReplayBurst).not.toHaveBeenCalled();
+    expect(screen.queryByRole('columnheader', { name: 'Burst' })).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'Burst buys' }));
+    const strip = await screen.findByLabelText('Burst buys in the replay');
+    expect(getReplayBurst).toHaveBeenCalledWith(expect.objectContaining({ from: expect.any(String) }), 1, 'now');
+    expect(strip.textContent).toMatch(/Net \+₹50 · 1 buy, 1 of 2 rows in profit, loss −₹20 · 1 skipped/);
+    expect(strip.textContent).toMatch(/Replay \+ burst \+₹210 \(real \+₹100\)/);
+    expect(strip.textContent).toMatch(/Rule 2: ₹0 · no buy/);
+    // The day's row: the burst beside the replay, and the difference with it added (160 + 50 against 100).
+    expect(screen.getByRole('columnheader', { name: 'Burst' })).toBeTruthy();
+    const day = within(screen.getByRole('table', { name: 'Day by day' })).getByText('+₹50').closest('tr')!;
+    expect(day.textContent).toMatch(/\+₹110/);
+    // Every record of the range, the skipped one with its why; hidden on request.
+    const list = screen.getByRole('table', { name: 'Burst buys' });
+    expect(within(list).getAllByRole('row')).toHaveLength(4);
+    expect(list.textContent).toMatch(/Skipped: rule 1 bought CE on this account \(trigger 10:00\): not bought twice/);
+    expect(list.textContent).toMatch(/92000 CE · 3 lots at 50/);
+    expect(list.textContent).toMatch(/210 · \d\d:\d\d · target/);
+    fireEvent.click(screen.getAllByRole('checkbox', { name: 'Show skipped' })[0]!);
+    expect(within(screen.getByRole('table', { name: 'Burst buys' })).getAllByRole('row')).toHaveLength(3);
+    // Kept switched on.
+    unmount();
+    render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+    await screen.findByLabelText('Burst buys in the replay');
+    expect((screen.getByRole('switch', { name: 'Burst buys' }) as HTMLInputElement).checked).toBe(true);
+    localStorage.clear();
   });
 });
