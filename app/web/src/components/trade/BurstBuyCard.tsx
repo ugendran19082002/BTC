@@ -294,6 +294,8 @@ export function BurstBuyStatus({ accounts = [] }: { accounts?: Names }) {
   const [days, setDays] = useState<number>(1);
   const { data, error } = usePoll(() => getBurstBuy(days), 15_000, { deps: [days] });
   if (!data) return <p className="m-0 text-[12px] text-muted-foreground">{error ? `Burst buy: ${error.message}` : 'Reading the burst buy…'}</p>;
+  // An answer without the setting (a server from before it): said, never a broken Home.
+  if (!data.setting || !Array.isArray(data.buys) || !data.reading) return <p className="m-0 text-[12px] text-muted-foreground">Burst buy: not on this server yet.</p>;
   const s = data.setting;
   return (
     <section aria-label="Burst buy status" className="grid min-w-0 gap-2">
