@@ -1,6 +1,6 @@
 import { distanceSkipWhy } from '../../strategy/distance-skip.js';
 import { rows } from '../../db/pool.js';
-import { liveCheckHere, setStudyFlip, setStudySlMin, studySlMinStats, studyFloorOf, type AccountExtras, type BoardRow, type BtTrade } from './backtest.js';
+import { liveCheckHere, noteSkip, setStudyFlip, setStudySlMin, studySlMinStats, studyFloorOf, type AccountExtras, type BoardRow, type BtTrade } from './backtest.js';
 import type { ExitStep, MomentumGuard, Strategy } from '../../strategy/types.js';
 import { fundsRequiredPerContract } from '../../trading/margin.js';
 import { DEFAULT_LEVERAGE } from '../../trading/order-plan.js';
@@ -354,8 +354,7 @@ export const studyMgwHits: Record<number, number> = {};
 const against = (side: 'CE' | 'PE', m: number | null, pct: number) => m !== null && (side === 'PE' ? m <= -pct : m >= pct);
 /** The entry guards as the live desk reads them (`MomentumGuard`): true holds the sale back. */
 export function guardOf(g: MomentumGuard, f: Feeds): (at: number, side: 'CE' | 'PE') => boolean {
-  return (at, side) => {
-    if (g.iv.on && !process.env.IVGOFF) { const v = f.ivMove(at, 60); if (v !== null && v >= g.iv.pts / 100 - 1e-9) return true; }
+  const momentum = (at: number, side: 'CE' | 'PE'): boolean => {
     if (!g.on || (g.sides === 'ce' && side === 'PE')) return false;
     if (process.env.NOLA) {
       // STUDY (9 Dec): as live (runner.ts perpRiseNow) -- the perp now (here: its last finished minute's vwap) against its
@@ -382,6 +381,11 @@ export function guardOf(g: MomentumGuard, f: Feeds): (at: number, side: 'CE' | '
     if (g.unit === 'pct') { if (against(side, m60, g.pct)) return true; }
     else { const now = f.px(at), then = f.px(at - 3_600_000); if (now !== null && then !== null && (side === 'PE' ? then - now >= g.pts : now - then >= g.pts)) return true; }
     return g.q15.on && against(side, f.move(at, 15), g.q15.pct);
+  };
+  // Each leaves its own word for the Replay screen's reason count (`noteSkip`): the IV spike guard, else the momentum guard.
+  return (at, side) => {
+    if (g.iv.on && !process.env.IVGOFF) { const v = f.ivMove(at, 60); if (v !== null && v >= g.iv.pts / 100 - 1e-9) return noteSkip('iv-spike'); }
+    return momentum(at, side) && noteSkip('momentum');
   };
 }
 
@@ -907,9 +911,10 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
         }),
       }],
       // STUDY copy (2 Dec 2026, "C: spike-speed"): also skip a sale while BTC has run toward it fast (`setStudySpeed`).
-      guard: ((g0) => (at: number, side: 'CE' | 'PE') => g0(at, side) || (xBlock ? xBlock.has(Math.floor(at / 60000) + '|' + side) : false) || (replayBlock ? replayBlock(key, at, side) : false) || (studySpeed ? studySpeed(at, side, f) : false) || (studyNs?.trend !== undefined && ((mv) => mv !== null && (side === 'PE' ? -mv : mv) >= studyNs!.trend! && (studyNsHits.trend++, true))(f.move(at, studyNs!.trendMin ?? 240)))
+      // Each part leaves its word for the reason count (`noteSkip`); the worker's own block (flow / wipe-out skip) leaves its own.
+      guard: ((g0) => (at: number, side: 'CE' | 'PE') => g0(at, side) || (xBlock ? xBlock.has(Math.floor(at / 60000) + '|' + side) && noteSkip('other') : false) || (replayBlock ? replayBlock(key, at, side) : false) || (studySpeed ? studySpeed(at, side, f) && noteSkip('other') : false) || (studyNs?.trend !== undefined && ((mv) => mv !== null && (side === 'PE' ? -mv : mv) >= studyNs!.trend! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, studyNs!.trendMin ?? 240)))
         // STUDY (14 Dec 2026 research): away = skip a sale after BTC ran AWAY from its side by that much in 240 min (a call after a dump, a put after a pump); awaySide: that side only.
-        || (studyNs?.away !== undefined && (!studyNs.awaySide || studyNs.awaySide === side) && ((mv) => mv !== null && (side === 'CE' ? -mv : mv) >= studyNs!.away! && (studyNsHits.trend++, true))(f.move(at, 240))))(guardOf(a.guard, f)),
+        || (studyNs?.away !== undefined && (!studyNs.awaySide || studyNs.awaySide === side) && ((mv) => mv !== null && (side === 'CE' ? -mv : mv) >= studyNs!.away! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, 240))))(guardOf(a.guard, f)),
       pickGuard: (a.guard.bid.on || studyMaxSpread !== null || (a as any).dskip?.on) ? (_at: number, _side: 'CE' | 'PE', row: BoardRow) => {
         // STUDY (9 Dec): the live distance skip -- this side's own 0.14 strike distance at the minute's reading, at or over the session's line.
         const ds = (a as any).dskip;
@@ -919,13 +924,13 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
           const dv = r ? (_side === 'CE' ? r.c : r.p) ?? null : null;
           studyDskipStats.calls++; if (dv !== null) { studyDskipStats.seen++; if (dv > studyDskipStats.max) studyDskipStats.max = dv; }
           const istMin = Math.floor((((_at + 19_800_000) % 86_400_000) + 86_400_000) % 86_400_000 / 60_000);
-          if (distanceSkipWhy(ds, _side, dv, istMin) !== null) { studyDskipStats.n++; return true; }
+          if (distanceSkipWhy(ds, _side, dv, istMin) !== null) { studyDskipStats.n++; return noteSkip('distance-skip'); }
           // STUDY (13 Dec 2026, owner: "romba low iruntha skip, session based"): DSKIPLO = [["HH:MM","HH:MM",pct], ...] -- no sale
           // while this side's own 0.14 strike is UNDER the session's line (too close to BTC: a quick move reaches it).
           // A 4th number makes it a band: skip only while from <= distance < line (13 Dec 22:4x, owner: each band on its own).
-          if (dskipLo && dv !== null) { for (const [a0, b0, lo, from] of dskipLo) { if (istMin >= a0 && istMin < b0) { if (dv < lo && dv >= from) { studyDskipLoHits.n++; return true; } break; } } }
+          if (dskipLo && dv !== null) { for (const [a0, b0, lo, from] of dskipLo) { if (istMin >= a0 && istMin < b0) { if (dv < lo && dv >= from) { studyDskipLoHits.n++; return noteSkip('distance-skip'); } break; } } }
         }
-        return (a.guard.bid.on && typeof row.bidSize === 'number' && Number.isFinite(row.bidSize) && row.bidSize < a.guard.bid.min) || (studyMaxSpread !== null && spreadWide(row));
+        return ((a.guard.bid.on && typeof row.bidSize === 'number' && Number.isFinite(row.bidSize) && row.bidSize < a.guard.bid.min) && noteSkip('thin-bid')) || (studyMaxSpread !== null && spreadWide(row) && noteSkip('spread'));
       } : undefined,
       ...(relocateDl ? { relocate: relocateDl } : {}),
       // STUDY copy (8 Dec 2026, owner: "slow exit ... 1.2% in 90 min, strike within 1.5%, from 09:00", merged with the move exit):

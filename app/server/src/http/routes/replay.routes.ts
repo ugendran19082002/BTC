@@ -4,7 +4,9 @@ import { accountOf } from '../account-query.js';
 import { istDate } from '../../strategy/schedule.js';
 import { brokerAccounts } from '../../delta/accounts.js';
 import { rows } from '../../db/pool.js';
-import { EXIT_KINDS, realTrades, type ExitKind } from '../../replay/real.js';
+import { EXIT_KINDS, realSignals, realTrades, type ExitKind } from '../../replay/real.js';
+import { sumReal, sumReplay, type ReplaySkips, type SignalCompare } from '../../replay/skip-reasons.js';
+import type { SignalCounts } from '../../strategy/signal-reasons.js';
 import { changesBetween } from '../../replay/changes.js';
 import { planOf, secondsPerDay, settingsDiff, settingsNow, workerState, type DayState, type PlanCell } from '../../replay/plan.js';
 import {
@@ -70,7 +72,22 @@ export type CompareDay = {
   /** Per account, against now's settings: saved with them, only with older ones, or not at all. */
   states: { account: number; state: DayState }[];
   changes: number;
+  /** The day's signals, taken and not taken by reason, real beside replay (`signalsOver`). */
+  signals: SignalCompare;
 };
+
+/**
+ * Taken and not taken, by reason, real beside replay (owner, 15 Dec 2026: "taken venum and not taken venum with
+ * reason"), over the account-days whose replay counted them; like the money, a day replayed for one account of four is
+ * set against that account's real signals only. None counted yet: the real side alone, over every account-day asked.
+ */
+function signalsOver(keys: readonly string[], saved: readonly { account: number; day: string; skips?: ReplaySkips | null }[], real: ReadonlyMap<string, SignalCounts>): SignalCompare {
+  const counted = saved.filter((x) => x.skips);
+  const uncounted = saved.length - counted.length;
+  if (!counted.length) return { accountDays: 0, uncounted, real: sumReal(keys.flatMap((k) => real.get(k) ?? [])), replay: null, outside: 0 };
+  const r = sumReplay(counted.map((x) => x.skips!));
+  return { accountDays: counted.length, uncounted, real: sumReal(counted.flatMap((x) => real.get(`${x.account}|${x.day}`) ?? [])), replay: r.side, outside: r.outside };
+}
 
 function planSummary(cells: readonly PlanCell[], perDay: { seconds: number; measured: boolean }, today: string) {
   const past = cells.filter((c) => c.day <= today);
@@ -91,11 +108,11 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     const p = await pickOf(req.query, accounts);
     if ('error' in p) return refuse(reply, 404, p);
     const days = daysOf(range.from, range.to);
-    const [real, rep, saved, cells, changes, perDay] = await Promise.all([
+    const [real, rep, saved, cells, changes, perDay, sigs] = await Promise.all([
       realTrades(range.from, range.to, account), replayTrades(range.from, range.to, account, p.pick),
       replayDays(range.from, range.to, account, p.pick), planOf(days, accounts, p.now),
       changesBetween(Date.parse(`${range.from}T00:00:00Z`) - IST_MS - 6.5 * 3_600_000, Date.parse(`${range.to}T00:00:00Z`) - IST_MS + 17.5 * 3_600_000, account),
-      secondsPerDay(),
+      secondsPerDay(), realSignals(days),
     ]);
     const out: CompareDay[] = days.map((d) => {
       const dr = saved.filter((x) => x.day === d);
@@ -110,6 +127,7 @@ export function registerReplayRoutes(app: FastifyInstance): void {
         missing: accounts.filter((a) => !dr.some((x) => x.account === a)),
         states: cells.filter((c) => c.day === d).map((c) => ({ account: c.account, state: c.state })),
         changes: changes.filter((c) => c.at >= s && c.at < e).length,
+        signals: signalsOver(accounts.map((a) => `${a}|${d}`), dr, sigs),
       };
     });
     const replayedDays = new Set(out.filter((d) => d.replay).map((d) => d.day));
@@ -129,6 +147,7 @@ export function registerReplayRoutes(app: FastifyInstance): void {
         replayedAccountDays: replayedKeys.size,
         accountDays: days.length * accounts.length,
       },
+      signals: signalsOver(days.flatMap((d) => accounts.map((a) => `${a}|${d}`)), saved, sigs),
     };
   });
 

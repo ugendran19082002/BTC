@@ -2,6 +2,7 @@ import { rows } from '../db/pool.js';
 import { closedNet } from '../trading/pnl-history.js';
 import { USDINR } from '../domain/score.js';
 import { istDate } from '../strategy/schedule.js';
+import { signalCounts, type SignalCounts } from '../strategy/signal-reasons.js';
 import type { TradeRecord } from '../trading/engine.js';
 import type { TradeState } from '../trading/types.js';
 
@@ -125,3 +126,48 @@ export async function realTrades(from: string, to: string, account: number | nul
 
 /** For the tests. */
 export function clearRealKept(): void { kept.clear(); }
+
+/*
+ * The desk's own signals, counted per account and session day (owner, 15 Dec 2026: "not taken filter skip count type
+ * wise ... real, replay"): every strategy's row in `strategy_signal_runs` (as the Strategies screen counts them,
+ * `signalCounts`), the account from its strategy. Read by time (indexed), a week at a time; a finished session day
+ * never changes, so it is kept (the last `SIGNALS_KEEP` days) and read once.
+ */
+const SIGNALS_KEEP = 120;
+const signalsKept = new Map<string, Map<number, SignalCounts>>();
+const SESSION_MS = 86_400_000;
+const sessionEndOf = (day: string) => Date.parse(`${day}T12:00:00Z`);
+
+/** Each account-day's signals, keyed `account|day`; an account-day with none is absent. */
+export async function realSignals(days: readonly string[], now = Date.now()): Promise<Map<string, SignalCounts>> {
+  const out = new Map<string, SignalCounts>();
+  const todo = days.filter((d) => !signalsKept.has(d)).sort();
+  for (let i = 0; i < todo.length; i += 7) {
+    const part = todo.slice(i, i + 7);
+    const from = sessionEndOf(part[0]!) - SESSION_MS, to = sessionEndOf(part.at(-1)!);
+    const r = await rows<{ account: string | null; status: string; detail: string; at: string }>(
+      `SELECT s.broker_account_id AS account, r.status, r.detail, r.at FROM strategy_signal_runs r
+         LEFT JOIN strategies s ON s.id = r.strategy_id
+        WHERE r.status <> 'claimed' AND r.at >= $1 AND r.at < $2`, [from, to]);
+    const lines = new Map<string, Map<number, { status: string; detail: string }[]>>(part.map((d) => [d, new Map()]));
+    for (const x of r) {
+      if (x.account === null) continue;
+      const day = new Date(Number(x.at) + SESSION_MS / 2).toISOString().slice(0, 10);   // 17:30 IST (12:00 UTC) onward is the next session day
+      const byAcc = lines.get(day); if (!byAcc) continue;
+      const acc = Number(x.account);
+      (byAcc.get(acc) ?? byAcc.set(acc, []).get(acc)!).push({ status: x.status, detail: x.detail });
+    }
+    for (const [day, byAcc] of lines) {
+      const counted = new Map([...byAcc].map(([a, ls]) => [a, signalCounts(ls)]));
+      if (sessionEndOf(day) <= now - 60_000) {
+        signalsKept.set(day, counted);
+        if (signalsKept.size > SIGNALS_KEEP) signalsKept.delete(signalsKept.keys().next().value!);
+      }
+      for (const [a, c] of counted) out.set(`${a}|${day}`, c);
+    }
+  }
+  for (const d of days) for (const [a, c] of signalsKept.get(d) ?? []) out.set(`${a}|${d}`, c);
+  return out;
+}
+/** For the tests: the next read is fresh. */
+export function forgetRealSignals(): void { signalsKept.clear(); }

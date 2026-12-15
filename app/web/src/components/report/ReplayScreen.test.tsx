@@ -15,6 +15,8 @@ vi.mock('@/api/replay', async (orig) => ({
   askRun: (...a: unknown[]) => askRun(...a), cancelRun: (...a: unknown[]) => cancelRun(...a),
   getSaved: (...a: unknown[]) => getSaved(...a), labelSaved: (...a: unknown[]) => labelSaved(...a),
 }));
+const { rangeFromKept, keptOfRange } = await import('@/components/report/ReplayScreen');
+const { signalRows } = await import('@/components/report/ReplaySignals');
 const { ReplayScreen, partOf, linesOf, sameOrDiff, sessionDayOf, pairTrades, groupChanges, insideDiff, valueText, dayName, span, clockOf, timeLeft, groupDiffs } = await import('@/components/report/ReplayScreen');
 
 const zero = { n: 0, inr: 0 };
@@ -209,5 +211,79 @@ describe('the Replay menu', () => {
   it('a full-screen button is on the top bar', async () => {
     render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
     expect(await screen.findByRole('button', { name: 'Full screen' })).toBeTruthy();
+  });
+
+  it('[critical] the filters are kept: a preset by its name (it moves with the days), dates of their own as dates; bad ones fall back', () => {
+    expect(keptOfRange({ from: '2026-12-09', to: '2026-12-15' }, '2026-12-15')).toEqual({ preset: 'last 7 days' });
+    expect(rangeFromKept({ preset: 'last 7 days' }, '2026-12-20')).toEqual({ from: '2026-12-14', to: '2026-12-20' });
+    expect(keptOfRange({ from: '2026-12-01', to: '2026-12-03' }, '2026-12-15')).toEqual({ from: '2026-12-01', to: '2026-12-03' });
+    expect(rangeFromKept({ from: '2026-12-01', to: '2026-12-03' }, '2026-12-15')).toEqual({ from: '2026-12-01', to: '2026-12-03' });
+    const fallback = { from: '2026-12-09', to: '2026-12-15' };
+    expect(rangeFromKept({ from: '2026-01-01', to: '2026-12-15' }, '2026-12-15')).toEqual(fallback);
+    expect(rangeFromKept({ from: 'x', to: '2026-12-15' }, '2026-12-15')).toEqual(fallback);
+    expect(rangeFromKept({ preset: 'no such' }, '2026-12-15')).toEqual(fallback);
+    expect(rangeFromKept('junk', '2026-12-15')).toEqual(fallback);
+  });
+
+  it('[critical] the compare-with choice is kept between visits, and can be reset', async () => {
+    localStorage.clear();
+    const { unmount } = render(<ReplayScreen account={1} />);
+    const sel = await screen.findByLabelText('Compare with');
+    fireEvent.change(sel, { target: { value: 'own' } });
+    unmount();
+    render(<ReplayScreen account={1} />);
+    expect(((await screen.findByLabelText('Compare with')) as HTMLSelectElement).value).toBe('own');
+    fireEvent.click(screen.getByText('Reset filters'));
+    expect((screen.getByLabelText('Compare with') as HTMLSelectElement).value).toBe('now');
+    localStorage.clear();
+  });
+
+  const signals = {
+    accountDays: 4, uncounted: 1, outside: 120,
+    real: { all: 100, taken: 40, takenBy: { signal: 30, swap: 6, sl: 4, tgt: 0 }, notTaken: 60, byReason: { 'sl-min': 35, momentum: 20, 'flow-skip': 5 } },
+    replay: { all: 90, taken: 38, takenBy: { signal: 33, swap: 5, sl: 0, tgt: 0 }, notTaken: 52, byReason: { 'sl-min': 35, momentum: 12, 'desk-max': 5 } },
+  };
+  it('[critical] taken and not taken by reason: every reason on either side a row; the re-entries are said not to be replayed', () => {
+    const rows = signalRows(signals);
+    const by = (k: string) => rows.find((r) => r.key === k)!;
+    expect([by('all').real, by('all').replay]).toEqual([100, 90]);
+    expect([by('taken:swap').real, by('taken:swap').replay]).toEqual([6, 5]);
+    expect(by('taken:sl').replay).toBeNull();
+    expect(rows.some((r) => r.key === 'taken:tgt')).toBe(false);
+    expect([by('not:flow-skip').real, by('not:flow-skip').replay]).toEqual([5, 0]);
+    expect([by('not:desk-max').real, by('not:desk-max').replay]).toEqual([0, 5]);
+    expect(by('not:momentum').label).toBe('Momentum guard');
+  });
+
+  it('the signals table: groups, sort, chips and only-differ; the counts\' basis said under it', async () => {
+    getCompare.mockResolvedValue({ ...compare, signals });
+    render(<ReplayScreen account={1} />);
+    const table = await screen.findByRole('table', { name: /Signals taken and not taken/ });
+    const t = within(table);
+    expect(t.getByText('Perp SL under min')).toBeTruthy();
+    expect(within(t.getByText('Momentum guard').closest('tr')!).getByText('−8')).toBeTruthy(); // 12 against 20
+    expect(screen.getByText(/120 signals outside the strategies' hours/)).toBeTruthy();
+    expect(screen.getByText(/1 more account-day was replayed before the count/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Only rows that differ/ }));
+    expect(t.queryByText('Perp SL under min')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Taken' }));
+    expect(t.queryByText('Momentum guard')).toBeNull();
+    expect(t.getByText(/Swap entry/)).toBeTruthy();
+  });
+
+  it('[critical] the runs are a table: one run a row with its days, accounts, account-days, progress, time taken and end', async () => {
+    const now = Date.now();
+    getRuns.mockResolvedValue({
+      ...runsNone,
+      runs: [{ id: 2, kind: 'button', mode: 'now', from: '2026-12-09', to: '2026-12-15', accounts: [1, 2, 3, 4], status: 'done', doneDays: 17, totalDays: 17, currentDay: null, error: null, requestedAt: now - 400_000, startedAt: now - 300_000, finishedAt: now - 60_000, reused: 11 }],
+    });
+    render(<ReplayScreen account={1} />);
+    const table = await screen.findByRole('table', { name: 'Replay runs' });
+    const row = within(table).getAllByRole('row')[1]!;
+    expect(within(row).getByText('Done')).toBeTruthy();
+    expect(within(row).getByText('4 accounts')).toBeTruthy();
+    expect(within(row).getByText(/11 reused/)).toBeTruthy();
+    expect(within(row).getByText('17/17')).toBeTruthy();
+    expect(within(row).getByText('4m')).toBeTruthy();
   });
 });

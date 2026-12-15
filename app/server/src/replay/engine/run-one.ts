@@ -4,6 +4,7 @@ import { flowSkipWhy, volumeRatio, FLOW_FUNDING_MAX_AGE_MS, FLOW_LONG_MIN, type 
 import { wipeSkipWhy } from '../../strategy/wipe-skip.js';
 import { ATM_IV_LOOKBACK_MS } from '../../market/atm-iv.js';
 import { kindOfReplay } from '../store.js';
+import { replayReason, type ReplaySkips } from '../skip-reasons.js';
 import { envOf, replayOf, type AccountValue } from './setup.js';
 
 /**
@@ -25,7 +26,8 @@ export type OneTrade = {
   side: 'CE' | 'PE'; strike: number; lots: number; entryAt: number; entry: number; exitAt: number; exit: number;
   by: ReturnType<typeof kindOfReplay>; reason: string; netInr: number; chargesInr: number; method: string | null; tf: string | null;
 };
-export type Answer = { ok: true; trades: OneTrade[]; book: '10s' | '1m'; notes: string[]; ms: number; counts: Record<string, number> } | { ok: false; error: string };
+/** `skips`: the day's signals not taken, by reason in the live screen's words, with how many were sold (`skip-reasons.ts`). */
+export type Answer = { ok: true; trades: OneTrade[]; book: '10s' | '1m'; notes: string[]; ms: number; counts: Record<string, number>; skips: ReplaySkips } | { ok: false; error: string };
 
 const DAY_MS = 86_400_000;
 /** The session day's span: 17:30 IST the day before (12:00 UTC) to 17:30 IST on the day. */
@@ -94,15 +96,21 @@ async function run(job: Job): Promise<Answer> {
   const zx = r.rule.rule;
   eng.setStudyRule(zx as never); eng.setStudyOnlyLower(false); bt.setStudyStopLimit(1.15);
   const counts: Record<string, number> = { flowSkip: 0, wipeSkip: 0 };
-  const flowBlock = (at: number, side: 'CE' | 'PE') => { const b = r.flow.on && flowSkipWhy(r.flow, side, flowAt(at), istMinOf(at)) !== null; if (b) counts.flowSkip!++; return b; };
+  const flowBlock = (at: number, side: 'CE' | 'PE') => { const b = r.flow.on && flowSkipWhy(r.flow, side, flowAt(at), istMinOf(at)) !== null; if (b) { counts.flowSkip!++; bt.noteSkip('flow-skip'); } return b; };
+  // Every signal the day's strategies did not take, by reason (the last pass's): the session day's own, not the warm-up's.
+  const span = sessionSpan(job.day);
+  let byReason: ReplaySkips['byReason'] = {};
   type Kept = { key: string; day: string; t: import('./backtest.js').BtTrade; slow: boolean };
   const pass = async (block: (at: number, side: 'CE' | 'PE') => boolean): Promise<Kept[]> => {
     const kept: Kept[] = [];
     eng.studyMvSkipHits.n = 0; eng.studySlowHits.n = 0; eng.studyNsHits.trend = 0; eng.studyDskipStats.n = 0;
     eng.keepReplayTrades(kept);
     eng.setReplayBlock((_key, at, side) => block(at, side));
-    await eng.runReplay({ settings: r.settings, snapshot: r.snapshot, now: job.now, skipSchema: true });
-    eng.keepReplayTrades(null); eng.setReplayBlock(null);
+    byReason = {};
+    bt.setSkipSink((at, why, note) => { if (at >= span.start && at < span.end) { const k = replayReason(why, note); byReason[k] = (byReason[k] ?? 0) + 1; } });
+    try {
+      await eng.runReplay({ settings: r.settings, snapshot: r.snapshot, now: job.now, skipSchema: true });
+    } finally { eng.keepReplayTrades(null); eng.setReplayBlock(null); bt.setSkipSink(null); }
     return kept;
   };
   let kept = await pass(flowBlock);
@@ -112,7 +120,7 @@ async function run(job: Job): Promise<Answer> {
     const wipeBlock = (at: number, side: 'CE' | 'PE') => {
       const m = istMinOf(at);
       const reading = { openOnSide: openOn(at, side), volRatio: flowAt(at).volRatio, ivNow: ivAt(at), ivBefore: ivAt(at - r.wipe.ivMinutes * 60_000) };
-      const b = wipeSkipWhy(r.wipe, side, reading, m) !== null; if (b) counts.wipeSkip!++; return b;
+      const b = wipeSkipWhy(r.wipe, side, reading, m) !== null; if (b) { counts.wipeSkip!++; bt.noteSkip('wipe-skip'); } return b;
     };
     counts.flowSkip = 0;
     kept = await pass((at, side) => flowBlock(at, side) || wipeBlock(at, side));
@@ -129,7 +137,8 @@ async function run(job: Job): Promise<Answer> {
   });
   // The engine's own rules, how often each held a sale back or closed one (the last pass).
   Object.assign(counts, { moveExitOiSkip: eng.studyMvSkipHits.n, slowExit: eng.studySlowHits.n, trendGuard: eng.studyNsHits.trend, distanceSkip: eng.studyDskipStats.n });
-  return { ok: true, trades, book: q10 ? '10s' : '1m', notes: r.notes, ms: Date.now() - t0, counts };
+  const skips: ReplaySkips = { taken: trades.length, swaps: trades.filter((t) => t.reason === 'swap-cap' || t.reason === 'swap-every').length, byReason };
+  return { ok: true, trades, book: q10 ? '10s' : '1m', notes: r.notes, ms: Date.now() - t0, counts, skips };
 }
 
 // Forked by the worker: one job in, one answer out, then gone.

@@ -115,7 +115,7 @@ export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => 
     if (!a.ok) { errors.push(`account ${w.account} ${w.day}: ${a.error}`); done++; continue; }
     await saveReplayDay({
       account: w.account, day: w.day, settingsHash: hash, own, runId: run.id, book: a.book, settingsAt, replayedAt: now(),
-      note: [...a.notes, extra].filter(Boolean).join('; '), engine: ENGINE,
+      note: [...a.notes, extra].filter(Boolean).join('; '), engine: ENGINE, skips: a.skips ?? null,
     }, a.trades);
     done++;
   }

@@ -24,6 +24,8 @@ export type CompareDay = {
   day: string; real: DaySummary; replay: DaySummary | null;
   replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; settingsHash: string; own: boolean; note: string }[];
   missing: number[]; states: { account: number; state: DayState }[]; changes: number;
+  /** The day's signals: taken and not taken by reason, real beside replay. */
+  signals?: SignalCompare;
   /** The real side over the accounts this day is replayed for only (null: not replayed). */
   realOnReplayed: DaySummary | null;
 };
@@ -31,10 +33,21 @@ export type CompareDay = {
 export type Plan = { fresh: number; old: number; missing: number; partial?: number; toRun: number; secondsPerDay: number; measured: boolean; estimateSeconds: number };
 /** Which saved replay the replay side shows: the settings now, each day's own, or one saved set (its fingerprint). */
 export type With = 'now' | 'own' | string;
+/** One side's signals: all, taken (and how each entered), not taken by reason (the Strategies screen's keys). */
+export type SignalSide = {
+  all: number; taken: number; takenBy: { signal: number; swap: number; sl: number; tgt: number }; notTaken: number; byReason: Partial<Record<string, number>>;
+};
+/**
+ * Both sides over the same account-days (`accountDays`: those whose replay counted its signals; `uncounted`: replayed
+ * before the count was kept). `replay` null: none counted, the real side alone. `outside`: the replay's signals outside
+ * the strategies' hours, which the desk never writes down.
+ */
+export type SignalCompare = { accountDays: number; uncounted: number; real: SignalSide; replay: SignalSide | null; outside: number };
 export type Compare = {
   from: string; to: string; account: number | null; accounts: number[]; with: With; days: CompareDay[];
   settingsNow: Record<string, string>; plan: Plan;
   totals: { real: DaySummary; replay: DaySummary; realOnReplayed: DaySummary; replayedDays: number; replayedAccountDays: number; accountDays: number };
+  signals?: SignalCompare;
 };
 /** One field that differs between a saved replay's settings and now's. */
 export type SettingDiff = { field: string; before: unknown; after: unknown };

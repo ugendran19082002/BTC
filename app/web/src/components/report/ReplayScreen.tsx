@@ -5,7 +5,9 @@ import {
   type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
   type SavedReplay, type SettingChange, type SettingDiff, type With,
 } from '@/api/replay';
-import { DateRangePicker, describeRange, istToday } from '@/components/ui/date-range-picker';
+import { DateRangePicker, describeRange, istToday, presetOf, presetRange } from '@/components/ui/date-range-picker';
+import { usePersisted } from '@/hooks/usePersisted';
+import { SignalsTable } from './ReplaySignals';
 import { Empty, Panel, When } from '@/components/mobile/parts';
 import { clock, inr, signedInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -567,9 +569,11 @@ function useNow(on: boolean): number {
 const RUN_WORDS: Record<ReplayRun['status'], string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Stopped' };
 const RUN_TONE: Record<ReplayRun['status'], 'up' | 'down' | 'dim' | 'accent'> = { queued: 'dim', running: 'accent', done: 'up', failed: 'down', cancelled: 'dim' };
 
+const RUNS_SHOWN = 10;
 function Runs({ data, onCancel, names }: { data: RunsAnswer | null; onCancel: (id: number) => void; names: Map<number, string> }) {
   const active = data?.runs.some((r) => r.status === 'running' || r.status === 'queued') ?? false;
   const now = useNow(active);
+  const [all, setAll] = useState(false);
   if (data === null) return <Empty>Reading…</Empty>;
   const { runs, worker, secondsPerDay } = data;
   // The waiting ones start in order after the running one: each one's start is the sum of what is ahead of it.
@@ -584,43 +588,72 @@ function Runs({ data, onCancel, names }: { data: RunsAnswer | null; onCancel: (i
         </p>
       )}
       {runs.length === 0 ? <Empty>No replay asked for yet. Pick the days at the top and press the replay button.</Empty> : (
-        <ul className="m-0 grid list-none gap-1 p-0 text-[12.5px]">
-          {runs.slice(0, 12).map((r) => {
-            const pct = r.totalDays ? Math.round((r.doneDays / r.totalDays) * 100) : 0;
-            const who = r.accounts.length > 1 ? `${r.accounts.length} accounts` : names.get(r.accounts[0]!) ?? `#${r.accounts[0]}`;
-            return (
-              <li key={r.id} className="grid gap-0.5 border-t border-border/40 pt-1">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <Badge tone={RUN_TONE[r.status]}>{RUN_WORDS[r.status]}</Badge>
-                  <span className="font-medium">{r.from === r.to ? dayName(r.from) : `${dayName(r.from)} – ${dayName(r.to)}`}</span>
-                  <span className="text-muted-foreground">{who} · {r.mode === 'then' ? "each day's own settings" : 'settings at the time asked'} · {r.totalDays} to run{r.reused ? `, ${r.reused} reused` : ''}</span>
-                  {(r.status === 'queued' || r.status === 'running') && (
-                    <button type="button" className="inline-flex items-center gap-1 text-[var(--accent)]" onClick={() => onCancel(r.id)}><Square size={11} aria-hidden /> Stop</button>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 text-muted-foreground tabular-nums">
-                  {r.status === 'running' && (
-                    <>
-                      <span className="flex items-center gap-1">
-                        <span className="inline-block h-[6px] w-[120px] overflow-hidden rounded bg-muted"><span className="block h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} /></span>
-                        {r.doneDays}/{r.totalDays}{r.currentDay ? ` · now ${dayName(r.currentDay)}` : ''}
+        // A data table (owner, 15 Dec 2026: "datatable user friendly"): one run a row, the newest first, its columns
+        // lined up -- what it ran, for whom, how far it got, how long it took, when it ended or should.
+        <div className="overflow-x-auto rounded-xl border border-border">
+          <table className="w-full min-w-[760px] border-collapse text-[12.5px] tabular-nums [&_td]:border-t [&_td]:border-border/60 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:px-2.5" aria-label="Replay runs">
+            <thead className="bg-muted/50">
+              <tr className="text-[10.5px] uppercase tracking-[0.5px] text-muted-foreground">
+                <th className="py-2 text-left font-semibold">Status</th>
+                <th className="py-2 text-left font-semibold">Days</th>
+                <th className="py-2 text-left font-semibold">Accounts</th>
+                <th className="py-2 text-left font-semibold">Settings</th>
+                <th className="py-2 text-right font-semibold">Account-days</th>
+                <th className="py-2 text-left font-semibold">Progress</th>
+                <th className="py-2 text-right font-semibold">Took</th>
+                <th className="py-2 text-right font-semibold">Ended / done by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.slice(0, all ? runs.length : RUNS_SHOWN).map((r) => {
+                const pct = r.totalDays ? Math.round((r.doneDays / r.totalDays) * 100) : 0;
+                const who = r.accounts.length > 1 ? `${r.accounts.length} accounts` : names.get(r.accounts[0]!) ?? `#${r.accounts[0]}`;
+                const live = r.status === 'running' || r.status === 'queued';
+                const left = timeLeft(r, now, secondsPerDay);
+                return (
+                  <tr key={r.id} className={cn('hover:bg-muted/25', r.status === 'running' && 'bg-[var(--accent)]/5')}>
+                    <td className="whitespace-nowrap">
+                      <span className="inline-flex items-center gap-2">
+                        <Badge tone={RUN_TONE[r.status]}>{RUN_WORDS[r.status]}</Badge>
+                        {live && <button type="button" className="inline-flex items-center gap-1 text-[var(--accent)]" onClick={() => onCancel(r.id)}><Square size={11} aria-hidden /> Stop</button>}
                       </span>
-                      <span>running <b className="text-foreground">{clockOf(now - (r.startedAt ?? now))}</b></span>
-                      <span>about <b className="text-foreground">{span(timeLeft(r, now, secondsPerDay))}</b> left · done by <When>{clock(now + timeLeft(r, now, secondsPerDay) * 1000)}</When></span>
-                    </>
-                  )}
-                  {r.status === 'queued' && (
-                    <span>asked <When>{clock(r.requestedAt)}</When> · {worker.alive ? <>starts in about <b className="text-foreground">{span(startsIn.get(r.id) ?? 0)}</b>, takes about <b className="text-foreground">{span(timeLeft(r, now, secondsPerDay))}</b></> : <>takes about <b className="text-foreground">{span(timeLeft(r, now, secondsPerDay))}</b> once the worker runs</>}</span>
-                  )}
-                  {(r.status === 'done' || r.status === 'failed' || r.status === 'cancelled') && r.finishedAt && (
-                    <span>{r.startedAt ? <>took <b className="text-foreground">{span((r.finishedAt - r.startedAt) / 1000)}</b> · </> : null}{r.doneDays}/{r.totalDays} done · ended <When>{clock(r.finishedAt)}</When></span>
-                  )}
-                  {r.error && <span className="text-[var(--down)]">{r.error}</span>}
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                    </td>
+                    <td className="whitespace-nowrap font-medium">{r.from === r.to ? dayName(r.from) : `${dayName(r.from)} – ${dayName(r.to)}`}</td>
+                    <td className="whitespace-nowrap">{who}</td>
+                    <td className="text-muted-foreground">{r.mode === 'then' ? "Each day's own" : 'At the time asked'}</td>
+                    <td className="whitespace-nowrap text-right">{r.totalDays}{r.reused ? <span className="text-muted-foreground"> + {r.reused} reused</span> : null}</td>
+                    <td className="whitespace-nowrap">
+                      <span className="flex items-center gap-1.5">
+                        <span className="inline-block h-[6px] w-[70px] overflow-hidden rounded bg-muted">
+                          <span className={cn('block h-full', r.status === 'failed' ? 'bg-[var(--down)]' : r.status === 'done' ? 'bg-[var(--up)]' : 'bg-[var(--accent)]')} style={{ width: `${pct}%` }} />
+                        </span>
+                        {r.doneDays}/{r.totalDays}{r.status === 'running' && r.currentDay ? <span className="text-muted-foreground"> · now {dayName(r.currentDay)}</span> : null}
+                      </span>
+                      {r.error && <span className="block max-w-[260px] truncate text-[11.5px] text-[var(--down)]" title={r.error}>{r.error}</span>}
+                    </td>
+                    <td className="whitespace-nowrap text-right">
+                      {r.status === 'running' ? <b className="text-foreground">{clockOf(now - (r.startedAt ?? now))}</b>
+                        : r.startedAt && r.finishedAt ? <b className="text-foreground">{span((r.finishedAt - r.startedAt) / 1000)}</b>
+                        : <span className="text-muted-foreground">—</span>}
+                    </td>
+                    <td className="whitespace-nowrap text-right">
+                      {r.status === 'running' && <>about <b className="text-foreground">{span(left)}</b> left · <When>{clock(now + left * 1000)}</When></>}
+                      {r.status === 'queued' && (worker.alive
+                        ? <>starts in <b className="text-foreground">{span(startsIn.get(r.id) ?? 0)}</b>, takes <b className="text-foreground">{span(left)}</b></>
+                        : <>takes <b className="text-foreground">{span(left)}</b> once the worker runs</>)}
+                      {!live && r.finishedAt && <When>{clock(r.finishedAt)}</When>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {runs.length > RUNS_SHOWN && (
+            <button type="button" className="w-full border-t border-border/60 py-1.5 text-[12.5px] text-[var(--accent)]" onClick={() => setAll(!all)}>
+              {all ? `Show the newest ${RUNS_SHOWN}` : `Show all ${runs.length} runs`}
+            </button>
+          )}
+        </div>
       )}
       <p className="m-0 mt-2 text-[11.5px] text-muted-foreground">
         One account's day takes about {span(secondsPerDay)}{data.measured ? ' (from the last runs)' : ' (a first guess until a run has been timed)'}.
@@ -728,10 +761,35 @@ export function dayState(d: CompareDay): DayState {
   return s.has('old-settings') ? 'old-settings' : s.has('old-engine') ? 'old-engine' : s.has('missing') ? 'missing' : s.has('partial') ? 'partial' : 'fresh';
 }
 
+/*
+ * The filters kept between visits (owner, 15 Dec 2026: "filter choose save setting best practice"): the range and what
+ * the replay side is compared with, in this browser. A preset is kept by its name, so "last 7 days" is the last seven
+ * days on every visit, not the seven it was when picked; a range of its own by its dates. What is read back is checked
+ * -- a bad or too-long range, or a saved replay no longer listed, falls back to the defaults -- never trusted.
+ */
+export type KeptRange = { preset: string } | { from: string; to: string };
+export const DEFAULT_RANGE: KeptRange = { preset: 'last 7 days' };
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+export function rangeFromKept(k: unknown, today: string): Range {
+  const fallback = { from: shift(today, -6), to: today };
+  if (!k || typeof k !== 'object') return fallback;
+  const x = k as { preset?: unknown; from?: unknown; to?: unknown };
+  if (typeof x.preset === 'string') return presetRange(x.preset, today) ?? fallback;
+  if (typeof x.from !== 'string' || typeof x.to !== 'string' || !DAY_RE.test(x.from) || !DAY_RE.test(x.to) || x.from > x.to) return fallback;
+  // At most 31 days (the server's limit), and never past today.
+  if ((Date.parse(x.to) - Date.parse(x.from)) / 86_400_000 > 30) return fallback;
+  return { from: x.from, to: x.to > today ? today : x.to };
+}
+export const keptOfRange = (r: Range, today: string): KeptRange => { const p = presetOf(r, today); return p ? { preset: p } : { from: r.from, to: r.to }; };
+const keptWith = (x: unknown): With => (typeof x === 'string' && (x === 'now' || x === 'own' || /^[0-9a-f]{16}$/.test(x)) ? x : 'now');
+
 export function ReplayScreen({ account, accounts = [] }: { account: number | null; accounts?: { id: number; name: string }[] }) {
   const today = istToday();
-  const [range, setRange] = useState<Range>({ from: shift(today, -6), to: today });
-  const [w, setW] = useState<With>('now');
+  const [kept, setKept, resetKept] = usePersisted<KeptRange>('replay-range', DEFAULT_RANGE);
+  const range = useMemo(() => rangeFromKept(kept, today), [JSON.stringify(kept), today]);
+  const setRange = (r: Range) => setKept(keptOfRange(r, today));
+  const [w0, setW, resetW] = usePersisted<With>('replay-with', 'now');
+  const w = keptWith(w0);
   const [data, setData] = useState<Compare | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [changes, setChanges] = useState<SettingChange[] | null>(null);
@@ -790,6 +848,13 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const stop = async (id: number) => { try { await cancelRun(id); setRuns(await getRuns()); } catch (e) { setAsking((e as Error).message); } };
   const label = async (hash: string, text: string) => { try { await labelSaved(hash, text); setSaved((await getSaved(range, account)).saved); } catch (e) { setAsking((e as Error).message); } };
 
+  // A kept saved replay that this range does not list any more: back to the current settings.
+  useEffect(() => {
+    if (w !== 'now' && w !== 'own' && saved !== null && !saved.some((s) => s.hash === w && !s.current && s.days > 0)) setW('now');
+  }, [saved, w]);
+  const filtersKept = JSON.stringify(kept) !== JSON.stringify(DEFAULT_RANGE) || w !== 'now';
+  const resetFilters = () => { resetKept(); resetW(); setDay(null); setOpened(null); };
+
   const dayRow = day ? data?.days.find((d) => d.day === day) ?? null : null;
   const t = data?.totals;
   const plan = data?.plan;
@@ -827,6 +892,10 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
               button.disabled ? 'border border-[var(--up)] text-[var(--up)]' : 'bg-[var(--accent)] text-black')}>
             {button.disabled ? '✓' : <Play size={13} aria-hidden />} {button.text}
           </button>
+          {filtersKept && (
+            <button type="button" onClick={resetFilters} title="Back to the last 7 days, compared with the current settings"
+              className="text-[12px] text-muted-foreground underline decoration-dotted hover:text-foreground">Reset filters</button>
+          )}
           <button type="button" onClick={toggleFull} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen' : 'Full screen'}
             className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[12.5px] hover:border-[var(--accent)]">
             {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />} {full ? 'Exit full screen' : 'Full screen'}
@@ -864,6 +933,12 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
           </>
         )}
       </Panel>
+
+      {data && (
+        <Panel title={`Signals · taken and not taken, by reason · ${describeRange(range)}`}>
+          <SignalsTable s={data.signals} what={describeRange(range)} />
+        </Panel>
+      )}
 
       {opened && <TradesOpened opened={opened} account={account} names={names} w={w} onClose={() => setOpened(null)}
         onKind={(by, title) => setOpened({ ...opened, by, title })} />}
@@ -920,6 +995,10 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
               ? `Replayed on the ${bookOf(dayRow)} book: ${dayRow.replayed.map((x) => `${names.get(x.account) ?? `account ${x.account}`} at ${clock(x.replayedAt)}`).join(', ')}.${dayRow.missing.length ? ` Not replayed: ${dayRow.missing.map((a) => names.get(a) ?? a).join(', ')}.` : ''}`
               : `This day is not replayed with the ${withText} yet.`}
           </p>
+          <div className="mt-3">
+            <b className="mb-1.5 block text-[12.5px]">Signals · taken and not taken, by reason</b>
+            <SignalsTable s={dayRow.signals} what={dayName(dayRow.day)} />
+          </div>
         </Panel>
       )}
 

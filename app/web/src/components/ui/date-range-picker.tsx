@@ -46,6 +46,15 @@ const PRESETS: { label: string; range: (today: string) => DateRangeValue }[] = [
 const DISPLAY = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' });
 const WITH_YEAR = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
+/** The preset a range is, today ("last 7 days"), or null: a range of its own. */
+export function presetOf(value: DateRangeValue, today = istToday()): string | null {
+  return PRESETS.find((p) => { const r = p.range(today); return r.from === value.from && r.to === value.to; })?.label ?? null;
+}
+/** A preset's range today; null for a label that is not one. */
+export function presetRange(label: string, today = istToday()): DateRangeValue | null {
+  return PRESETS.find((p) => p.label === label)?.range(today) ?? null;
+}
+
 /** "8 Sept", "2–8 Sept", "today" — whichever is shortest and still exact. */
 export function describeRange(value: DateRangeValue, today = istToday()): string {
   const matched = PRESETS.find((p) => {

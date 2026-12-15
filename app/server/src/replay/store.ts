@@ -1,6 +1,7 @@
 import { one, rows, query, type Param } from '../db/pool.js';
 import { migrate, type Migration } from '../db/migrate.js';
 import { EXIT_KINDS, type ExitKind, type RealTrade } from './real.js';
+import type { ReplaySkips } from './skip-reasons.js';
 
 /**
  * What the Replay screen keeps (owner, 15 Dec 2026): each session day replayed, every replayed trade, and the runs that
@@ -103,6 +104,15 @@ const MIGRATIONS: Migration[] = [{
       note    TEXT    NOT NULL DEFAULT ''
     );
   `,
+}, {
+  /*
+   * The signals a replayed day did not take, by reason (owner, 15 Dec 2026: "not taken filter skip count type wise ...
+   * real, replay ... db"): one small JSON per account-day and settings -- `{ taken, swaps, byReason: { 'sl-min': n, ... } }`
+   * (`skip-reasons.ts`) -- beside the day it counts, replaced with it. NULL: replayed before the count was kept; the
+   * screen says so and counts it at the day's next replay. A column, not a table: it is only ever read with its day.
+   */
+  id: 'replay-004-skips',
+  up: `ALTER TABLE replay_days ADD COLUMN IF NOT EXISTS skips JSONB;`,
 }];
 
 let ready: Promise<void> | null = null;
@@ -152,6 +162,8 @@ export type Pick = Map<number, string> | 'own';
 export type ReplayDay = {
   account: number; day: string; settingsHash: string; own: boolean; runId: number; book: '10s' | '1m';
   settingsAt: number; replayedAt: number; note: string; engine: string;
+  /** Its signals not taken, by reason; null: replayed before they were counted (`replay-004-skips`). */
+  skips?: ReplaySkips | null;
 };
 
 const pickSql = (pick: Pick, n: number) => pick === 'own'
@@ -162,13 +174,13 @@ const pickSql = (pick: Pick, n: number) => pick === 'own'
 export async function replayDays(from: string, to: string, account: number | null, pick: Pick): Promise<ReplayDay[]> {
   await replaySchema();
   const p = pickSql(pick, 4);
-  const r = await rows<{ broker_account_id: string; day: string; settings_hash: string; own: boolean; run_id: string; book: '10s' | '1m'; settings_at: string; replayed_at: string; note: string; engine: string }>(
-    `SELECT broker_account_id, day, settings_hash, own, run_id, book, settings_at, replayed_at, note, engine FROM replay_days
+  const r = await rows<{ broker_account_id: string; day: string; settings_hash: string; own: boolean; run_id: string; book: '10s' | '1m'; settings_at: string; replayed_at: string; note: string; engine: string; skips: ReplaySkips | null }>(
+    `SELECT broker_account_id, day, settings_hash, own, run_id, book, settings_at, replayed_at, note, engine, skips FROM replay_days
       WHERE day >= $1 AND day <= $2 AND ($3::bigint IS NULL OR broker_account_id = $3) AND ${p.sql} ORDER BY day, broker_account_id`,
     [from, to, account, ...p.args]);
   const out = r.map((x) => ({
     account: Number(x.broker_account_id), day: x.day, settingsHash: x.settings_hash, own: x.own, runId: Number(x.run_id), book: x.book,
-    settingsAt: Number(x.settings_at), replayedAt: Number(x.replayed_at), note: x.note, engine: x.engine,
+    settingsAt: Number(x.settings_at), replayedAt: Number(x.replayed_at), note: x.note, engine: x.engine, skips: x.skips ?? null,
   }));
   // A fingerprint is one account's: another account's day under it is not this pick.
   return pick === 'own' ? out : out.filter((d) => pick.get(d.account) === d.settingsHash);
@@ -208,11 +220,12 @@ export async function saveReplayDay(d: ReplayDay, trades: readonly Omit<ReplayTr
     // One day's own settings: whichever replay says so last.
     if (d.own) await c.query('UPDATE replay_days SET own = false WHERE broker_account_id = $1 AND day = $2 AND settings_hash <> $3', [d.account, d.day, d.settingsHash]);
     await c.query(
-      `INSERT INTO replay_days (broker_account_id, day, settings_hash, own, run_id, book, settings_at, replayed_at, note, engine)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      `INSERT INTO replay_days (broker_account_id, day, settings_hash, own, run_id, book, settings_at, replayed_at, note, engine, skips)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        ON CONFLICT (broker_account_id, day, settings_hash) DO UPDATE SET own = replay_days.own OR EXCLUDED.own, run_id = EXCLUDED.run_id,
-         book = EXCLUDED.book, settings_at = EXCLUDED.settings_at, replayed_at = EXCLUDED.replayed_at, note = EXCLUDED.note, engine = EXCLUDED.engine`,
-      [d.account, d.day, d.settingsHash, d.own, d.runId, d.book, d.settingsAt, d.replayedAt, d.note, d.engine]);
+         book = EXCLUDED.book, settings_at = EXCLUDED.settings_at, replayed_at = EXCLUDED.replayed_at, note = EXCLUDED.note, engine = EXCLUDED.engine,
+         skips = EXCLUDED.skips`,
+      [d.account, d.day, d.settingsHash, d.own, d.runId, d.book, d.settingsAt, d.replayedAt, d.note, d.engine, d.skips ? JSON.stringify(d.skips) : null]);
   });
 }
 

@@ -376,6 +376,18 @@ export type SkipCounts = Record<BaseSkip, number> & Partial<Record<ReplaySkip, n
 const noSkips = (): SkipCounts => ({ 'outside-window': 0, 'no-entry-window': 0, distance: 0, chase: 0, volatility: 0, 'at-limit': 0, 'desk-limit': 0, 'side-limit': 0, 'strike-limit': 0, 'no-board': 0, 'no-strike': 0, 'no-exit-price': 0 });
 const bump = (x: SkipCounts, why: BtSkip) => { x[why] = (x[why] ?? 0) + 1; };
 
+/*
+ * The Replay screen's "not taken, by reason" (owner, 15 Dec 2026: "not taken filter skip count type wise ... real,
+ * replay"): a skip says only `distance` or `guard`; the rule that fired leaves its own word here (the live screen's
+ * reason keys, `strategy/signal-reasons.ts`: 'sl-min', 'momentum', 'flow-skip', ...), cleared before each signal, and
+ * a sink set by the replay worker hears every skip with it. Nothing reads the note when no sink is set.
+ */
+export const skipNote: { why: string | null } = { why: null };
+/** Leaves `why` as the reason a rule is about to skip for; true when there is one (for `return noteSkip(...)`). */
+export function noteSkip(why: string | null): boolean { if (why !== null) skipNote.why = why; return why !== null; }
+let skipSink: ((at: number, why: BtSkip, note: string | null) => void) | null = null;
+export function setSkipSink(f: ((at: number, why: BtSkip, note: string | null) => void) | null): void { skipSink = f; }
+
 export type BtSignal = {
   method: string; mode: 'single' | 'mtf'; tf: string; dir: 1 | -1; filledAt: number; fillPrice: number; stop: number;
   /** TGT1, and the further targets where the signal has them: a strategy may be set to exit at TGT2 or TGT3. */
@@ -728,7 +740,7 @@ export function planOfStrategy(s: Strategy, span: { from: number; to: number }, 
       const needSl0 = minSlPtsFor(rule, sig.tf), needTgt = minTgtPtsFor(rule, sig.tf), mostSl = maxSlPtsFor(rule, sig.tf), mostTgt = maxTgtPtsFor(rule, sig.tf);
       const needSl = studySlMinFn ? studySlMinFn(sig, rule.mode === 'single' ? sig.tf : 'chain', needSl0) : needSl0;
       if (studySlMinFn) { studySlMinStats.n++; if (needSl > 0 && sl < needSl) studySlMinStats.skipped++; }
-      if ((needSl > 0 && sl < needSl) || (needTgt > 0 && tgt < needTgt) || (mostSl > 0 && sl > mostSl) || (mostTgt > 0 && tgt > mostTgt)) return 'distance';
+      if (noteSkip(needSl > 0 && sl < needSl ? 'sl-min' : needTgt > 0 && tgt < needTgt ? 'tgt-min' : mostSl > 0 && sl > mostSl ? 'sl-max' : mostTgt > 0 && tgt > mostTgt ? 'tgt-max' : null)) return 'distance';
       return null;
     },
     pick: (board, cp, at) => {
@@ -1060,7 +1072,8 @@ export function simulateTogether(o: {
     const { trades } = out;
     const t0 = sig.filledAt;
     if (studyCluster?.kind === 'g') clusterLog.push({ at: t0, cp: sig.dir === 1 ? 'P' : 'C', mk: `${sig.method}|${sig.mode === 'mtf' ? 'all' : sig.tf}` });
-    const skip = (why: BtSkip) => { bump(out.skipped, why); out.refused.push({ signal: sig, why }); };
+    skipNote.why = null;
+    const skip = (why: BtSkip) => { bump(out.skipped, why); out.refused.push({ signal: sig, why }); skipSink?.(t0, why, skipNote.why); };
     if (ex) {
       walkTo(t0);
       if ((ex.blockedUntil != null && t0 < ex.blockedUntil) || (blockedFrom !== null && t0 >= blockedFrom)) { skip('session-limit'); continue; }
@@ -1130,7 +1143,7 @@ export function simulateTogether(o: {
       if (moved === 'skip') {
         // STUDY copy (3 Dec 2026, owner: "σ 2.0 oru side premium low iruku pothu opposite edutha"): the other side's strike instead.
         const alt = studyFlipFn ? studyFlipFn(t0, side, readingAt(board, times[near]!)) : null;
-        if (!alt) { skip('guard'); continue; }
+        if (!alt) { noteSkip(skipNote.why ?? 'no-strike'); skip('guard'); continue; }
         const side2: 'CE' | 'PE' = side === 'CE' ? 'PE' : 'CE', cp2: 'P' | 'C' = cp === 'C' ? 'P' : 'C';
         if (desk?.side && mine.filter((x) => x.side === side2).length >= desk.side[side2]) { skip('side-limit'); continue; }
         if (strikeCap !== null && mine.reduce((n, x) => n + (x.cp === cp2 && x.strike === alt.strike ? 1 : 0), 0) >= strikeCap) { skip('strike-limit'); continue; }
@@ -1428,7 +1441,7 @@ export function clearSignalBacktestCache(): void { held.clear(); raw.clear(); iv
 function outOfRange(sig: BtSignal, target: number, p: Pick<BacktestParams, 'slMin' | 'slMax' | 'tgtMin' | 'tgtMax'>): boolean {
   const sl = Math.abs(sig.fillPrice - sig.stop), tgt = Math.abs(sig.fillPrice - target);
   const lo = (v: number, min = 0) => min > 0 && v < min, hi = (v: number, max = 0) => max > 0 && v > max;
-  return lo(sl, p.slMin) || hi(sl, p.slMax) || lo(tgt, p.tgtMin) || hi(tgt, p.tgtMax);
+  return noteSkip(lo(sl, p.slMin) ? 'sl-min' : hi(sl, p.slMax) ? 'sl-max' : lo(tgt, p.tgtMin) ? 'tgt-min' : hi(tgt, p.tgtMax) ? 'tgt-max' : null);
 }
 type PtsRange = Pick<BacktestParams, 'slMin' | 'slMax' | 'tgtMin' | 'tgtMax'>;
 /** The SL and TGT range a run reads a signal by, and the target it measures to: a strategy's own (by timeframe, to its TGT), or the settings' (to TGT1). */
@@ -2349,6 +2362,7 @@ function studyBookOf(b: StudyBook): { takes: (sig: BtSignal) => boolean; planFor
           const why = base.refuses(sig), s = sessionIndexAt(bySession, sig.filledAt);
           if (s < 0 || (why !== null && why !== 'distance')) return why;
           const own = bySession[s]!, { range, target } = asSet(sig);
+          skipNote.why = null;   // the base's distance word, if any, is not this session's
           return outOfRange(sig, target, { slMin: own.slMin ?? range.slMin, slMax: own.slMax ?? range.slMax, tgtMin: own.tgtMin ?? range.tgtMin, tgtMax: own.tgtMax ?? range.tgtMax }) ? 'distance' : null;
         };
         return {

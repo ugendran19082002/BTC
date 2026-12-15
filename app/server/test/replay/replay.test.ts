@@ -334,3 +334,54 @@ test('[critical] a replay saved before its day ended is part of the day: run aga
   assert.equal(isPartial('2026-12-15', end - 60_000, end + 1), true); // day over: always run again
   assert.equal(isPartial('2026-12-15', end + 600_000, end + 3_600_000), false); // saved after the day ended
 });
+
+test('[critical] taken and not taken by reason: the replay\'s skips said in the desk\'s words; outside the hours kept apart', async () => {
+  const K = await import('../../src/replay/skip-reasons.js');
+  assert.equal(K.replayReason('distance', 'sl-min'), 'sl-min');
+  assert.equal(K.replayReason('guard', 'flow-skip'), 'flow-skip');
+  assert.equal(K.replayReason('guard', null), 'other', 'a guard that left no word');
+  assert.equal(K.replayReason('guard', 'made-up'), 'other');
+  assert.equal(K.replayReason('desk-limit', null), 'desk-max');
+  assert.equal(K.replayReason('session-limit', null), 'loss-limit');
+  assert.equal(K.replayReason('outside-window', null), 'outside');
+  const r = K.sumReplay([{ taken: 5, swaps: 2, byReason: { 'sl-min': 3, outside: 40, momentum: 1 } }, { taken: 1, swaps: 0, byReason: { 'sl-min': 1 } }]);
+  assert.deepEqual(r.side, { all: 11, taken: 6, takenBy: { signal: 4, swap: 2, sl: 0, tgt: 0 }, notTaken: 5, byReason: { 'sl-min': 4, momentum: 1 } });
+  assert.equal(r.outside, 40, 'outside the strategies\' hours: not in "all" (the desk never writes them down)');
+});
+
+test('compare: the day\'s signals, real (from the signal journal) beside the replay\'s saved counts; a day replayed before the count says so', async () => {
+  const day = '2026-12-11';
+  const at = Date.parse(`${day}T03:00:00Z`);
+  await query(`INSERT INTO strategies (id, name, enabled, config, created_at, updated_at, broker_account_id) VALUES ('rp-sig', 'rp-sig', true, '{}', 0, 0, 1) ON CONFLICT DO NOTHING`);
+  const runs: [string, string][] = [
+    ['placed', '#1 Breakout SELL | sell CE'],
+    ['skipped', '#2 Breakout SELL | SL too near: 80 pts, needs 100'],
+    ['skipped', '#3 Breakout SELL | flow skip: funding 0.6'],
+    ['refused', '#4 Breakout SELL | sell PE 81400 x1 @ 13 · perp SL 81791 -- refused: the momentum guard sells no put'],
+  ];
+  for (const [i, [status, detail]] of runs.entries()) {
+    await query(`INSERT INTO strategy_signal_runs (strategy_id, signal_key, method, mode, tf, dir, status, detail, at) VALUES ('rp-sig', $1, 'm', 'single', '3m', 1, $2, $3, $4)`,
+      [`k${i}`, status, detail, at + i * 60_000]);
+  }
+  // Before 17:30 IST the evening before: the session day before, not this one.
+  await query(`INSERT INTO strategy_signal_runs (strategy_id, signal_key, method, mode, tf, dir, status, detail, at) VALUES ('rp-sig', 'early', 'm', 'single', '3m', 1, 'skipped', 'x | SL too near', $1)`,
+    [Date.parse(`${day}T00:00:00Z`) - 12.5 * 3_600_000]);
+  R.forgetRealSignals();
+  const now = await P.settingsNow([1]);
+  const save = (skips: unknown) => S.saveReplayDay({ account: 1, day, settingsHash: now.get(1)!, own: false, runId: 1, book: '1m', settingsAt: at, replayedAt: at + 86_400_000, note: '', engine: P.ENGINE, skips: skips as never }, [tradeOf({ entryAt: at, exitAt: at + 60_000 })]);
+  await save(null);
+  let r = await call('GET', `/api/replay/compare?from=${day}&to=${day}&account=1`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.signals.replay, null, 'replayed before the count: the real side alone');
+  assert.equal(r.body.signals.uncounted, 1);
+  assert.deepEqual([r.body.signals.real.all, r.body.signals.real.taken, r.body.signals.real.notTaken], [4, 1, 3]);
+  assert.deepEqual(r.body.signals.real.byReason, { 'sl-min': 1, 'flow-skip': 1, momentum: 1 });
+  await save({ taken: 1, swaps: 0, byReason: { 'sl-min': 4, outside: 9 } });
+  r = await call('GET', `/api/replay/compare?from=${day}&to=${day}&account=1`);
+  const s = r.body.days[0].signals;
+  assert.equal(s.accountDays, 1);
+  assert.deepEqual([s.replay.all, s.replay.taken, s.replay.notTaken, s.replay.byReason['sl-min'], s.outside], [5, 1, 4, 4, 9]);
+  assert.equal(s.real.byReason['sl-min'], 1);
+  await query(`DELETE FROM strategy_signal_runs WHERE strategy_id = 'rp-sig'`);
+  await query(`DELETE FROM strategies WHERE id = 'rp-sig'`);
+});
