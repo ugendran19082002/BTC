@@ -170,73 +170,6 @@ function ExitCards({ real, replay, onOpen }: { real: DaySummary; replay: DaySumm
   );
 }
 
-/** Round only the data end of a bar (4 px), flat on the zero line. */
-function barPath(x: number, w: number, y0: number, y1: number, r = 4): string {
-  const up = y1 < y0, h = Math.abs(y1 - y0), rr = Math.min(r, w / 2, h);
-  if (h < 0.5) return `M${x},${y0}h${w}`;
-  return up
-    ? `M${x},${y0}V${y1 + rr}Q${x},${y1} ${x + rr},${y1}H${x + w - rr}Q${x + w},${y1} ${x + w},${y1 + rr}V${y0}Z`
-    : `M${x},${y0}V${y1 - rr}Q${x},${y1} ${x + rr},${y1}H${x + w - rr}Q${x + w},${y1} ${x + w},${y1 - rr}V${y0}Z`;
-}
-
-/**
- * Net a day, real beside replay, as bars from zero (a loss below the line). Where a day is replayed for only some
- * accounts, the real bar is those accounts' own, so the pair is like for like. Hover a day for its numbers; the day
- * table below is the same in words.
- */
-export function DayChart({ days, onPick, picked }: { days: CompareDay[]; onPick: (d: string) => void; picked: string | null }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const pts = days.map((d) => ({ day: d.day, real: (d.realOnReplayed ?? d.real).net, replay: d.replay?.net ?? null, partial: !!d.replay && d.missing.length > 0 }));
-  const W = Math.max(320, pts.length * 46), H = 190, top = 14, bottom = 28;
-  const vals = pts.flatMap((p) => [p.real, p.replay ?? 0]);
-  const hi = Math.max(0, ...vals), lo = Math.min(0, ...vals);
-  const span0 = hi - lo || 1;
-  const y = (v: number) => top + ((hi - v) / span0) * (H - top - bottom);
-  const slot = W / Math.max(1, pts.length), bw = Math.min(16, (slot - 12) / 2);
-  const h = hover === null ? null : pts[hover]!;
-  return (
-    <div className="relative">
-      <div className="mb-1 flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
-        <span className="flex items-center gap-1.5"><Dot c={REAL_C} />Real</span>
-        <span className="flex items-center gap-1.5"><Dot c={REPLAY_C} />Replay</span>
-        <span>Net a day · tap a day to open it</span>
-      </div>
-      <div className="overflow-x-auto">
-        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block min-w-full" role="img" aria-label="Net a day, real and replay">
-          <line x1={0} x2={W} y1={y(0)} y2={y(0)} stroke="var(--muted)" strokeOpacity={0.5} strokeWidth={1} />
-          <text x={2} y={top - 3} fontSize={10} fill="var(--dim)">{signedInr(hi)}</text>
-          {lo < 0 && <text x={2} y={H - bottom + 11} fontSize={10} fill="var(--dim)">{signedInr(lo)}</text>}
-          {pts.map((p, i) => {
-            const cx = i * slot + slot / 2;
-            return (
-              <g key={p.day}>
-                {(hover === i || picked === p.day) && <rect x={i * slot + 2} y={top - 6} width={slot - 4} height={H - top - bottom + 12} rx={6} fill="var(--accent)" fillOpacity={picked === p.day ? 0.1 : 0.06} />}
-                <path d={barPath(cx - bw - 1, bw, y(0), y(p.real))} fill={REAL_C} />
-                {p.replay !== null
-                  ? <path d={barPath(cx + 1, bw, y(0), y(p.replay))} fill={REPLAY_C} />
-                  : <text x={cx + 1 + bw / 2} y={y(0) - 4} fontSize={9} textAnchor="middle" fill="var(--dim)">—</text>}
-                <text x={cx} y={H - 10} fontSize={10.5} textAnchor="middle" fill="var(--muted)">{p.day.slice(8)}{p.partial ? '*' : ''}</text>
-                <rect x={i * slot} y={0} width={slot} height={H} fill="transparent" className="cursor-pointer"
-                  onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => onPick(p.day)} />
-              </g>
-            );
-          })}
-        </svg>
-      </div>
-      {h && (
-        <div className="pointer-events-none absolute top-6 z-10 min-w-[170px] rounded-lg border border-border bg-[var(--card)] p-2 text-[12px] tabular-nums shadow-lg"
-          style={{ left: Math.min(Math.max(0, hover! * slot + slot / 2 - 85), Math.max(0, W - 180)) }}>
-          <b>{dayName(h.day)}</b>
-          <div className="mt-1 flex justify-between gap-3"><span className="flex items-center gap-1.5"><Dot c={REAL_C} />Real{h.partial ? ' (same accounts)' : ''}</span><span className={toneCls(h.real)}>{signedInr(h.real)}</span></div>
-          <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><Dot c={REPLAY_C} />Replay</span><span className={h.replay === null ? 'text-muted-foreground' : toneCls(h.replay)}>{h.replay === null ? 'not replayed' : signedInr(h.replay)}</span></div>
-          {h.replay !== null && <div className="mt-0.5 flex justify-between gap-3 border-t border-border/60 pt-0.5"><span>Replay − real</span><span className={toneCls(h.replay - h.real)}>{signedInr(h.replay - h.real)}</span></div>}
-        </div>
-      )}
-      {pts.some((p) => p.partial) && <p className="m-0 mt-1 text-[11.5px] text-muted-foreground">* replayed for some accounts only: its real bar is those accounts' alone.</p>}
-    </div>
-  );
-}
-
 /** Every figure in rows, for reading across: real, replay, the difference. */
 function CompareTable({ real, replay, onOpen }: { real: DaySummary; replay: DaySummary | null; onOpen: (by: ExitKind | null, label: string) => void }) {
   const lines = linesOf(real, replay);
@@ -936,32 +869,31 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
 
       {data && (
         <Panel title="Day by day">
-          <DayChart days={data.days} picked={day} onPick={(d) => { setDay(day === d ? null : d); setOpened(null); }} />
-          <p className="m-0 mb-1 mt-3 text-[12px] text-muted-foreground">Tap a day for its own figures and setting changes. The difference is against the real trades of the same accounts.</p>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-[13px] tabular-nums" aria-label="Day by day">
-              <thead>
+          <p className="m-0 mb-2 text-[12px] text-muted-foreground">Tap a day for its own figures and setting changes. The difference is against the real trades of the same accounts.</p>
+          <div className="overflow-x-auto rounded-xl border border-border">
+            <table className="w-full min-w-[680px] border-collapse text-[13px] tabular-nums [&_td]:border [&_td]:border-border/70 [&_td]:px-2.5 [&_th]:border [&_th]:border-border/70 [&_th]:px-2.5" aria-label="Day by day">
+              <thead className="bg-muted/50">
                 <tr className="text-[10.5px] uppercase tracking-[0.5px] text-muted-foreground">
-                  <th className="py-1 text-left font-medium">Day</th>
-                  <th className="py-1 text-right font-medium">Real</th>
-                  <th className="py-1 text-right font-medium">Replay</th>
-                  <th className="py-1 text-right font-medium">Difference</th>
-                  <th className="py-1 text-right font-medium">SL real / replay</th>
-                  <th className="py-1 pl-2 text-left font-medium">Notes</th>
+                  <th className="py-2 text-left font-semibold">Day</th>
+                  <th className="py-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><Dot c={REAL_C} />Real</span></th>
+                  <th className="py-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><Dot c={REPLAY_C} />Replay</span></th>
+                  <th className="py-2 text-right font-semibold">Difference</th>
+                  <th className="py-2 text-right font-semibold">SL real / replay</th>
+                  <th className="py-2 text-left font-semibold">Notes</th>
                 </tr>
               </thead>
               <tbody>
                 {[...data.days].reverse().map((d) => {
                   const st = STATE_BADGE[dayState(d)];
                   return (
-                    <tr key={d.day} className={cn('cursor-pointer border-t border-border/40 hover:bg-muted/40', day === d.day && 'bg-muted/60')}
+                    <tr key={d.day} className={cn('cursor-pointer odd:bg-muted/15 hover:bg-muted/40', day === d.day && '!bg-[var(--accent)]/10')}
                       onClick={() => { setDay(day === d.day ? null : d.day); setOpened(null); }}>
-                      <td className="py-1.5"><When>{dayName(d.day)}</When></td>
-                      <td className="py-1.5 text-right"><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span> <span className="text-[11px] text-muted-foreground">{d.real.trades}</span></td>
-                      <td className="py-1.5 text-right">{d.replay ? <><span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> <span className="text-[11px] text-muted-foreground">{d.replay.trades}</span></> : <span className="text-muted-foreground">—</span>}</td>
-                      <td className="py-1.5 text-right"><DiffBadge real={(d.realOnReplayed ?? d.real).net} replay={d.replay?.net ?? null} /></td>
-                      <td className="py-1.5 text-right">{(d.realOnReplayed ?? d.real).byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
-                      <td className="py-1.5 pl-2">
+                      <td className="py-2"><When>{dayName(d.day)}</When></td>
+                      <td className="py-2 text-right"><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span> <span className="text-[11px] text-muted-foreground">{d.real.trades}</span></td>
+                      <td className="py-2 text-right">{d.replay ? <><span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> <span className="text-[11px] text-muted-foreground">{d.replay.trades}</span></> : <span className="text-muted-foreground">—</span>}</td>
+                      <td className="py-2 text-right"><DiffBadge real={(d.realOnReplayed ?? d.real).net} replay={d.replay?.net ?? null} /></td>
+                      <td className="py-2 text-right">{(d.realOnReplayed ?? d.real).byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
+                      <td className="py-2">
                         <span className="flex flex-wrap gap-1">
                           {partOf(d) ? <Badge tone="accent">{partOf(d)}</Badge> : (d.day < today || d.replay) && <Badge tone={st.tone}>{st.text}</Badge>}
                           {bookOf(d) && <Badge tone="dim">{bookOf(d)} book</Badge>}
