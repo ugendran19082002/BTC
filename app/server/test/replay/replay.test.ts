@@ -397,3 +397,17 @@ test('[critical] a day saved before its signals were counted is an older replay:
   await save(COUNTED);
   assert.equal((await P.planOf([day], [1], now))[0]!.state, 'fresh');
 });
+
+test('the calendar: the days with a replay, all accounts up to date or partly', async () => {
+  const today = new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 10);
+  const back = (n: number) => new Date(Date.parse(today) - n * 86_400_000).toISOString().slice(0, 10);
+  const now = await P.settingsNow([1]);
+  const save = (day: string, skips: unknown) => S.saveReplayDay({ account: 1, day, settingsHash: now.get(1)!, own: false, runId: 1, book: '1m', settingsAt: 1, replayedAt: P.dayEndMs(day) + 60_000, note: '', engine: P.ENGINE, skips: skips as never }, [tradeOf()]);
+  await save(back(3), COUNTED);
+  await save(back(4), null);
+  const r = await call('GET', '/api/replay/calendar?account=1');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.marks[back(3)], 'full');
+  assert.equal(r.body.marks[back(4)], 'part', 'saved before its signals were counted');
+  assert.equal(r.body.marks[back(110)], undefined, 'never replayed');
+});

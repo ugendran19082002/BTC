@@ -7,13 +7,14 @@ import type { Compare, DaySummary, ReplayTrade } from '@/api/replay';
  * a count opens its trades on both sides with their in and out; each day a row; the setting changes as a timeline.
  */
 
-const getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn(), getSaved = vi.fn(), labelSaved = vi.fn();
+const getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn(), getSaved = vi.fn(), labelSaved = vi.fn(), getCalendar = vi.fn();
 vi.mock('@/api/replay', async (orig) => ({
   ...(await orig<typeof import('@/api/replay')>()),
   getCompare: (...a: unknown[]) => getCompare(...a), getTrades: (...a: unknown[]) => getTrades(...a),
   getTimeline: (...a: unknown[]) => getTimeline(...a), getRuns: (...a: unknown[]) => getRuns(...a),
   askRun: (...a: unknown[]) => askRun(...a), cancelRun: (...a: unknown[]) => cancelRun(...a),
   getSaved: (...a: unknown[]) => getSaved(...a), labelSaved: (...a: unknown[]) => labelSaved(...a),
+  getCalendar: (...a: unknown[]) => getCalendar(...a),
 }));
 const { rangeFromKept, keptOfRange } = await import('@/components/report/ReplayScreen');
 const { signalRows } = await import('@/components/report/ReplaySignals');
@@ -53,6 +54,7 @@ const trade = (o: Partial<ReplayTrade>): ReplayTrade => ({
 beforeEach(() => {
   for (const f of [getCompare, getTrades, getTimeline, getRuns, askRun, cancelRun]) f.mockReset();
   getCompare.mockResolvedValue(compare);
+  getCalendar.mockReset(); getCalendar.mockResolvedValue({ from: '', to: '', marks: {} });
   getTimeline.mockResolvedValue({ from: '', to: '', changes: [
     { id: 1, at: Date.parse('2026-12-10T05:01:00Z'), kind: 'strategy', key: 'strategy:7', accountId: 1, field: 'config.takeProfitPct', before: 0.92, after: 0.94, source: 'watch', note: '' },
   ] });
@@ -285,5 +287,20 @@ describe('the Replay menu', () => {
     expect(within(row).getByText(/11 reused/)).toBeTruthy();
     expect(within(row).getByText('17/17')).toBeTruthy();
     expect(within(row).getByText('4m')).toBeTruthy();
+  });
+
+  it('[critical] the calendar marks the days that have a replay: green all accounts up to date, orange partly; with a legend', async () => {
+    const today = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+    // Another day of the same month (the calendar opens on this month): the 1st, or the 2nd on the 1st.
+    const y = today.endsWith('-01') ? `${today.slice(0, 8)}02` : `${today.slice(0, 8)}01`;
+    getCalendar.mockResolvedValue({ from: '', to: today, marks: { [today]: 'full', [y]: 'part' } });
+    localStorage.clear();
+    render(<ReplayScreen account={1} />);
+    await waitFor(() => expect(getCalendar).toHaveBeenCalledWith(1, 'now'));
+    fireEvent.click(screen.getByRole('button', { name: /last 7 days/ }));
+    const legend = await screen.findByTestId('calendar-legend');
+    expect(within(legend).getByText(/Replayed, up to date/)).toBeTruthy();
+    expect(document.querySelectorAll('.after\\:bg-\\[var\\(--up\\)\\]').length).toBe(1);
+    expect(document.querySelectorAll('.after\\:bg-orange-400').length).toBe(1);
   });
 });

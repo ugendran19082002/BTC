@@ -29,6 +29,8 @@ import {
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const HASH = /^[0-9a-f]{16}$/;
 const IST_MS = 5.5 * 3_600_000;
+/** How far back the date picker's calendar marks the replayed days. */
+const CALENDAR_DAYS = 120;
 const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 const daysOf = (from: string, to: string) => { const out: string[] = []; for (let d = from; d <= to; d = shift(d, 1)) out.push(d); return out; };
 
@@ -149,6 +151,37 @@ export function registerReplayRoutes(app: FastifyInstance): void {
       },
       signals: signalsOver(days.flatMap((d) => accounts.map((a) => `${a}|${d}`)), saved, sigs),
     };
+  });
+
+  /*
+   * Which days have a replay, for the date picker's calendar (owner, 15 Dec 2026: "replay data irukathuku highlight
+   * pani kaatu"): the last `CALENDAR_DAYS` session days, each `full` (every account asked for replayed with the
+   * settings picked -- for `now`, up to date: counted, after the day ended), `part` (some, or only older replays) or
+   * absent (none). Read-only, one query of replay_days.
+   */
+  app.get('/api/replay/calendar', async (req, reply) => {
+    const account = accountOf(req.query);
+    const accounts = accountsOf(account);
+    const p = await pickOf(req.query, accounts);
+    if ('error' in p) return refuse(reply, 404, p);
+    const today = istDate(Date.now());
+    const days = daysOf(shift(today, -(CALENDAR_DAYS - 1)), today);
+    const marks: Record<string, 'full' | 'part'> = {};
+    if (p.with === 'now') {
+      const cells = await planOf(days, accounts, p.now);
+      for (const d of days) {
+        const mine = cells.filter((c) => c.day === d);
+        if (mine.length && mine.every((c) => c.state === 'fresh')) marks[d] = 'full';
+        else if (mine.some((c) => c.state !== 'missing')) marks[d] = 'part';
+      }
+    } else {
+      const saved = await replayDays(days[0]!, today, account, p.pick);
+      for (const d of days) {
+        const n = new Set(saved.filter((x) => x.day === d).map((x) => x.account)).size;
+        if (n) marks[d] = n >= accounts.length ? 'full' : 'part';
+      }
+    }
+    return { from: days[0], to: today, account, with: p.with, marks };
   });
 
   app.get('/api/replay/trades', async (req, reply) => {

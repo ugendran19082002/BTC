@@ -95,6 +95,13 @@ export const getTrades = (r: Range, account: number | null, side: Side, by: Exit
 export const getSaved = (r: Range, account: number | null) => json<{ saved: SavedReplay[]; settingsNow: Record<string, string> }>(`/api/replay/saved?${q(r, account)}`);
 export const labelSaved = (hash: string, label: string) => post<{ ok: true }>(`/api/replay/saved/${hash}/label`, { label });
 export const getTimeline = (r: Range, account: number | null) => json<{ from: string; to: string; changes: SettingChange[] }>(`/api/replay/timeline?${q(r, account)}`);
+/** Which of the last 120 days have a replay with the settings picked: `full` every account, `part` some or older ones only. */
+export type CalendarMarks = Record<string, 'full' | 'part'>;
+export const getCalendar = (account: number | null, w: With = 'now') => {
+  const p = new URLSearchParams({ with: w });
+  if (account !== null) p.set('account', String(account));
+  return json<{ from: string; to: string; marks: CalendarMarks }>(`/api/replay/calendar?${p}`);
+};
 export const getRuns = () => json<Runs>('/api/replay/runs');
 export const askRun = (r: Range, account: number | null, mode: 'now' | 'then' = 'now') => post<Asked>('/api/replay/runs', { ...r, account, mode });
 export const cancelRun = (id: number) => post<{ ok: true }>(`/api/replay/runs/${id}/cancel`, {});

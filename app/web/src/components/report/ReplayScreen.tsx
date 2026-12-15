@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { History, Maximize2, Minimize2, Play, Square } from 'lucide-react';
 import {
-  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCompare, getRuns, getSaved, getTimeline, getTrades, labelSaved,
-  type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
+  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCalendar, getCompare, getRuns, getSaved, getTimeline, getTrades, labelSaved,
+  type CalendarMarks, type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
   type SavedReplay, type SettingChange, type SettingDiff, type With,
 } from '@/api/replay';
 import { DateRangePicker, describeRange, istToday, presetOf, presetRange } from '@/components/ui/date-range-picker';
@@ -795,6 +795,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const [changes, setChanges] = useState<SettingChange[] | null>(null);
   const [runs, setRuns] = useState<RunsAnswer | null>(null);
   const [saved, setSaved] = useState<SavedReplay[] | null>(null);
+  const [marks, setMarks] = useState<CalendarMarks>({});
   const [day, setDay] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
@@ -818,6 +819,8 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
     getCompare(range, account, w).then((x) => { if (live) setData(x); }, (e: Error) => { if (live) setError(e.message); });
     getTimeline(range, account).then((x) => { if (live) setChanges(x.changes); }, () => { if (live) setChanges([]); });
     getSaved(range, account).then((x) => { if (live) setSaved(x.saved); }, () => { if (live) setSaved([]); });
+    // The calendar's marks: which days have a replay with the settings compared with.
+    getCalendar(account, w).then((x) => { if (live) setMarks(x.marks); }, () => undefined);
     return () => { live = false; };
   }, [range.from, range.to, account, w]);
   useEffect(() => load(), [load]);
@@ -875,7 +878,10 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
         <div className="flex flex-wrap items-center gap-2">
           <History size={16} aria-hidden className="text-[var(--accent)]" />
           <b className="text-[14px]">Replay · {who}</b>
-          <DateRangePicker value={range} onChange={(v) => { setRange(v); setDay(null); setOpened(null); }} />
+          <DateRangePicker value={range} onChange={(v) => { setRange(v); setDay(null); setOpened(null); }} marks={marks}
+            markWords={w === 'now'
+              ? { full: 'Replayed, up to date (all accounts)', part: 'Partly replayed, or older settings' }
+              : { full: 'Replayed (all accounts)', part: 'Some accounts only' }} />
           <label className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
             Compare with
             <select aria-label="Compare with" className="rounded border border-border bg-transparent px-1 py-1 text-[12.5px] text-foreground" value={w}

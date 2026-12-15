@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { DateRange } from 'react-day-picker';
 import { CalendarDays } from 'lucide-react';
 import { Calendar } from '@/components/ui/calendar';
@@ -75,9 +75,16 @@ export function describeRange(value: DateRangeValue, today = istToday()): string
  * an "all time" preset, and `null` is that value. Off, as on the P&L, the value
  * is always a range.
  */
-type PickerProps =
+/**
+ * `marks` (the Replay screen, 15 Dec 2026: "replay data irukathuku highlight pani kaatu"): days to mark in the calendar,
+ * `full` with a green dot, `part` with an amber one, and `markWords` the legend's words for each.
+ */
+type Marks = { marks?: Record<string, 'full' | 'part'>; markWords?: { full: string; part: string } };
+type PickerProps = Marks & (
   | { value: DateRangeValue; onChange: (v: DateRangeValue) => void; allowAll?: false; className?: string }
-  | { value: DateRangeValue | null; onChange: (v: DateRangeValue | null) => void; allowAll: true; className?: string };
+  | { value: DateRangeValue | null; onChange: (v: DateRangeValue | null) => void; allowAll: true; className?: string });
+
+const DOT = 'relative after:pointer-events-none after:absolute after:bottom-[2px] after:left-1/2 after:size-[5px] after:-translate-x-1/2 after:rounded-full after:ring-1 after:ring-black/40';
 
 export const ALL_TIME_LABEL = 'all time';
 
@@ -86,6 +93,11 @@ export function DateRangePicker(props: PickerProps) {
   const onChange = props.onChange as (v: DateRangeValue | null) => void;
   const [open, setOpen] = useState(false);
   const today = istToday();
+  const marked = useMemo(() => {
+    const full: Date[] = [], part: Date[] = [];
+    for (const [d, m] of Object.entries(props.marks ?? {})) (m === 'full' ? full : part).push(toDate(d));
+    return { full, part };
+  }, [props.marks]);
 
   // While the calendar is being used there is a moment with only one end
   // chosen. Committing that would reload the list against half a range, so it
@@ -153,20 +165,32 @@ export function DateRangePicker(props: PickerProps) {
           })}
         </div>
 
-        <Calendar
-          mode="range"
-          selected={draft}
-          onSelect={pick}
-          defaultMonth={toDate(value?.from ?? today)}
-          // The desk has no orders from the future, so neither has this.
-          disabled={{ after: toDate(today) }}
-          numberOfMonths={1}
-          classNames={{
-            day_range_start: 'bg-primary text-primary-foreground rounded-l-md',
-            day_range_end: 'bg-primary text-primary-foreground rounded-r-md',
-            day_range_middle: 'bg-muted text-foreground rounded-none',
-          }}
-        />
+        <div className="flex flex-col gap-2">
+          <Calendar
+            mode="range"
+            selected={draft}
+            onSelect={pick}
+            defaultMonth={toDate(value?.from ?? today)}
+            // The desk has no orders from the future, so neither has this.
+            disabled={{ after: toDate(today) }}
+            numberOfMonths={1}
+            classNames={{
+              day_range_start: 'bg-primary text-primary-foreground rounded-l-md',
+              day_range_end: 'bg-primary text-primary-foreground rounded-r-md',
+              day_range_middle: 'bg-muted text-foreground rounded-none',
+            }}
+            {...(props.marks ? {
+              modifiers: { markFull: marked.full, markPart: marked.part },
+              modifiersClassNames: { markFull: `${DOT} after:bg-[var(--up)] font-semibold`, markPart: `${DOT} after:bg-orange-400` },
+            } : {})}
+          />
+          {props.marks && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground" data-testid="calendar-legend">
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-[6px] rounded-full bg-[var(--up)]" />{props.markWords?.full ?? 'Marked'}</span>
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-[6px] rounded-full bg-orange-400" />{props.markWords?.part ?? 'Partly'}</span>
+            </div>
+          )}
+        </div>
       </PopoverContent>
     </Popover>
   );
