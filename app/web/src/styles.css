@@ -27,6 +27,10 @@
 
   --up: #0ecb81;
   --down: #f6465d;
+  /* The Replay screen's two sides (15 Dec 2026): categorical slots 1 and 2 of the validated chart palette (dataviz
+     reference, dark steps), never green or red -- those say money made or lost. */
+  --series-real: #338ced;
+  --series-replay: #e76624;
   /* A BUY, as a SELL is --down (6 Oct 2026): blue, because green and red are for money and a side is not a gain. */
   --buy: #3d8bfd;
   /* A time or a date on the phone (6 Oct 2026): its own soft blue, so a time is never read as a price or a P&L. */
@@ -129,6 +133,8 @@
   --dim: #6b7380;
   --up: #03814f;
   --down: #c7253e;
+  --series-real: #257de0;
+  --series-replay: #f47230;
   --buy: #1a5fd0;
   --time: #2459b8;
   --warn: #9c5d00;

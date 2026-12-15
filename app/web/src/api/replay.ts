@@ -24,6 +24,8 @@ export type CompareDay = {
   day: string; real: DaySummary; replay: DaySummary | null;
   replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; settingsHash: string; own: boolean; note: string }[];
   missing: number[]; states: { account: number; state: DayState }[]; changes: number;
+  /** The real side over the accounts this day is replayed for only (null: not replayed). */
+  realOnReplayed: DaySummary | null;
 };
 /** What a run of the range would do: account-days reused, to run again (old settings), new; and how long. */
 export type Plan = { fresh: number; old: number; missing: number; toRun: number; secondsPerDay: number; measured: boolean; estimateSeconds: number };
@@ -32,7 +34,7 @@ export type With = 'now' | 'own' | string;
 export type Compare = {
   from: string; to: string; account: number | null; accounts: number[]; with: With; days: CompareDay[];
   settingsNow: Record<string, string>; plan: Plan;
-  totals: { real: DaySummary; replay: DaySummary; realOnReplayed: DaySummary; replayedDays: number };
+  totals: { real: DaySummary; replay: DaySummary; realOnReplayed: DaySummary; replayedDays: number; replayedAccountDays: number; accountDays: number };
 };
 /** One field that differs between a saved replay's settings and now's. */
 export type SettingDiff = { field: string; before: unknown; after: unknown };

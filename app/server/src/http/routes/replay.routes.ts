@@ -65,6 +65,8 @@ export type CompareDay = {
   replayed: { account: number; book: '10s' | '1m'; replayedAt: number; settingsAt: number; settingsHash: string; own: boolean; note: string }[];
   /** Accounts asked for whose day is not replayed with the settings picked. */
   missing: number[];
+  /** The real side over the accounts this day is replayed for only: what its replay is fairly set against. */
+  realOnReplayed: DaySummary | null;
   /** Per account, against now's settings: saved with them, only with older ones, or not at all. */
   states: { account: number; state: DayState }[];
   changes: number;
@@ -102,6 +104,7 @@ export function registerReplayRoutes(app: FastifyInstance): void {
         day: d,
         real: summarise(real.filter((t) => t.day === d)),
         replay: dr.length ? summarise(rep.filter((t) => t.day === d)) : null,
+        realOnReplayed: dr.length ? summarise(real.filter((t) => t.day === d && dr.some((x) => x.account === t.account))) : null,
         replayed: dr.map((x) => ({ account: x.account, book: x.book, replayedAt: x.replayedAt, settingsAt: x.settingsAt, settingsHash: x.settingsHash, own: x.own, note: x.note })),
         missing: accounts.filter((a) => !dr.some((x) => x.account === a)),
         states: cells.filter((c) => c.day === d).map((c) => ({ account: c.account, state: c.state })),
@@ -109,6 +112,9 @@ export function registerReplayRoutes(app: FastifyInstance): void {
       };
     });
     const replayedDays = new Set(out.filter((d) => d.replay).map((d) => d.day));
+    // An account-day replayed: only those are set side by side (a day replayed for one account of four is not set
+    // against all four accounts' real trades).
+    const replayedKeys = new Set(saved.map((x) => `${x.account}|${x.day}`));
     return {
       from: range.from, to: range.to, account, accounts, with: p.with, days: out,
       settingsNow: Object.fromEntries(p.now),
@@ -117,8 +123,10 @@ export function registerReplayRoutes(app: FastifyInstance): void {
         real: summarise(real),
         replay: summarise(rep),
         // The real side over the replayed days alone: what the replay's total is fairly set against.
-        realOnReplayed: summarise(real.filter((t) => replayedDays.has(t.day))),
+        realOnReplayed: summarise(real.filter((t) => replayedKeys.has(`${t.account}|${t.day}`))),
         replayedDays: replayedDays.size,
+        replayedAccountDays: replayedKeys.size,
+        accountDays: days.length * accounts.length,
       },
     };
   });

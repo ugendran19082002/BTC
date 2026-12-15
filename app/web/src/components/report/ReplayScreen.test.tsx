@@ -15,7 +15,7 @@ vi.mock('@/api/replay', async (orig) => ({
   askRun: (...a: unknown[]) => askRun(...a), cancelRun: (...a: unknown[]) => cancelRun(...a),
   getSaved: (...a: unknown[]) => getSaved(...a), labelSaved: (...a: unknown[]) => labelSaved(...a),
 }));
-const { ReplayScreen, linesOf, sameOrDiff, sessionDayOf, pairTrades, groupChanges, insideDiff, valueText, dayName, span, clockOf, timeLeft, groupDiffs } = await import('@/components/report/ReplayScreen');
+const { ReplayScreen, DayChart, partOf, linesOf, sameOrDiff, sessionDayOf, pairTrades, groupChanges, insideDiff, valueText, dayName, span, clockOf, timeLeft, groupDiffs } = await import('@/components/report/ReplayScreen');
 
 const zero = { n: 0, inr: 0 };
 const sum = (o: Omit<Partial<DaySummary>, 'byExit'> & { byExit?: Partial<DaySummary['byExit']> } = {}): DaySummary => ({
@@ -27,12 +27,12 @@ const rep = sum({ net: 160, profit: 180, loss: -20, charges: 10, trades: 3, wins
 const compare: Compare = {
   from: '2026-12-09', to: '2026-12-10', account: 1, accounts: [1],
   days: [
-    { day: '2026-12-09', real: sum(), replay: null, replayed: [], missing: [1], states: [{ account: 1, state: 'old-settings' }], changes: 0 },
-    { day: '2026-12-10', real, replay: rep, replayed: [{ account: 1, book: '10s', replayedAt: 1, settingsAt: 1, settingsHash: 'aaaaaaaaaaaaaaaa', own: false, note: '' }], missing: [], states: [{ account: 1, state: 'fresh' }], changes: 2 },
+    { day: '2026-12-09', real: sum(), replay: null, replayed: [], missing: [1], states: [{ account: 1, state: 'old-settings' }], changes: 0, realOnReplayed: null },
+    { day: '2026-12-10', real, replay: rep, replayed: [{ account: 1, book: '10s', replayedAt: 1, settingsAt: 1, settingsHash: 'aaaaaaaaaaaaaaaa', own: false, note: '' }], missing: [], states: [{ account: 1, state: 'fresh' }], changes: 2, realOnReplayed: real },
   ],
   with: 'now', settingsNow: { 1: 'aaaaaaaaaaaaaaaa' },
   plan: { fresh: 1, old: 1, missing: 0, toRun: 1, secondsPerDay: 60, measured: false, estimateSeconds: 60 },
-  totals: { real, replay: rep, realOnReplayed: real, replayedDays: 1 },
+  totals: { real, replay: rep, realOnReplayed: real, replayedDays: 1, replayedAccountDays: 1, accountDays: 2 },
 };
 const runsNone = { runs: [], worker: { alive: true, seenAt: 1, engine: 'study-1', note: '' }, secondsPerDay: 60, measured: false };
 const savedOld = {
@@ -192,5 +192,30 @@ describe('the Replay menu', () => {
     const r = { status: 'queued', doneDays: 0, totalDays: 4, startedAt: null } as never;
     expect(timeLeft(r, 0, 30)).toBe(120);
     expect(groupDiffs(savedOld.changesToNow)).toEqual([{ what: 'Target', how: '92% → 94%', n: 2 }]);
+  });
+  it('[critical] a day replayed for some accounts only is said so, and set against those accounts\' real trades alone', () => {
+    const d = { ...compare.days[1]!, replayed: [compare.days[1]!.replayed[0]!], missing: [2, 3, 4], realOnReplayed: sum({ net: 40 }) };
+    expect(partOf(d)).toBe('1 of 4 accounts replayed');
+    expect(partOf(compare.days[1]!)).toBeNull();
+    render(<DayChart days={[compare.days[0]!, d]} picked={null} onPick={() => undefined} />);
+    expect(screen.getByRole('img', { name: 'Net a day, real and replay' })).toBeTruthy();
+    expect(screen.getByText(/some accounts only/)).toBeTruthy();
+  });
+
+  it('the day chart: hovering a day gives its real, replay and difference; a click opens it', () => {
+    const pick = vi.fn();
+    const { container } = render(<DayChart days={compare.days} picked={null} onPick={pick} />);
+    const hits = container.querySelectorAll('rect.cursor-pointer');
+    expect(hits.length).toBe(2);
+    fireEvent.mouseEnter(hits[1]!);
+    expect(screen.getByText('Replay − real')).toBeTruthy();
+    expect(screen.getAllByText(/^\+₹60(\.00)?$/).length).toBeGreaterThan(0);
+    fireEvent.click(hits[1]!);
+    expect(pick).toHaveBeenCalledWith('2026-12-10');
+  });
+
+  it('a full-screen button is on the top bar', async () => {
+    render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+    expect(await screen.findByRole('button', { name: 'Full screen' })).toBeTruthy();
   });
 });

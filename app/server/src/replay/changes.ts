@@ -181,7 +181,8 @@ export async function changesBetween(fromMs: number, toMs: number, account: numb
        FROM settings_changes c LEFT JOIN strategies s ON c.kind = 'strategy' AND s.id = c.key
       WHERE c.at >= $1 AND c.at < $2 AND ($3::bigint IS NULL OR c.account_id IS NULL OR c.account_id = $3)
       ORDER BY c.at, c.id LIMIT $4`, [fromMs, toMs, account, limit]);
-  return r.map((x) => ({
+  // A row whose two sides are the same value (the 15 Dec jsonb key-order rows, 11:59-12:05) changed nothing: not shown.
+  return r.filter((x) => x.before === null || x.after === null || canon(x.before) !== canon(x.after)).map((x) => ({
     id: Number(x.id), at: Number(x.at), kind: x.kind, key: x.key, accountId: x.account_id === null ? null : Number(x.account_id),
     field: x.field, before: x.before, after: x.after, source: x.source, note: x.note, name: x.name,
   }));

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { History, Play, Square } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { History, Maximize2, Minimize2, Play, Square } from 'lucide-react';
 import {
   EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCompare, getRuns, getSaved, getTimeline, getTrades, labelSaved,
   type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
@@ -70,64 +70,169 @@ const DiffBadge = ({ real, replay }: { real: number; replay: number | null }) =>
   return <Badge tone={s === 'better' ? 'up' : 'down'}>{signedInr(replay! - real)}</Badge>;
 };
 
-/** One big figure: real, and under it the replay and the difference. */
-function Tile({ label, real, replay, money = true, fmt, onOpen }: {
-  label: string; real: number; replay: number | null; money?: boolean; fmt?: (n: number) => string; onOpen?: () => void;
+/** The two sides' own colours (styles.css --series-real / --series-replay): identity, never gain or loss. */
+const REAL_C = 'var(--series-real)', REPLAY_C = 'var(--series-replay)';
+const Dot = ({ c }: { c: string }) => <span aria-hidden className="inline-block size-2 shrink-0 rounded-full" style={{ background: c }} />;
+
+/** Two thin bars, real and replay, to the larger of the two: how far apart they are at a glance. */
+function PairBars({ real, replay }: { real: number; replay: number | null }) {
+  const top = Math.max(Math.abs(real), Math.abs(replay ?? 0), 1e-9);
+  const bar = (v: number, c: string) => (
+    <div className="h-[5px] w-full rounded-full bg-muted/60"><div className="h-full rounded-full" style={{ width: `${Math.max(2, (Math.abs(v) / top) * 100)}%`, background: c }} /></div>
+  );
+  return <div className="mt-1.5 grid gap-[3px]" aria-hidden>{bar(real, REAL_C)}{replay !== null ? bar(replay, REPLAY_C) : <div className="h-[5px]" />}</div>;
+}
+
+/** Which way a figure reads: higher is better (net, profit, loss as a negative, win %), or neither (a count). */
+type Better = 'higher' | 'none';
+function verdict(real: number, replay: number | null, better: Better): 'better' | 'worse' | 'same' | null {
+  if (replay === null) return null;
+  if (better === 'none' || Math.abs(replay - real) < 0.5) return 'same';
+  return replay > real ? 'better' : 'worse';
+}
+const STRIPE = { better: 'border-l-[var(--up)]', worse: 'border-l-[var(--down)]', same: 'border-l-[var(--muted)]', none: 'border-l-border' } as const;
+
+/** One figure as a card: real and replay with their bars, the difference, and whether the replay did better. */
+function Tile({ label, real, replay, money = true, fmt, onOpen, better = 'higher', hint }: {
+  label: string; real: number; replay: number | null; money?: boolean; fmt?: (n: number) => string; onOpen?: () => void; better?: Better; hint?: string;
 }) {
   const f = fmt ?? (money ? signedInr : count);
+  const v = verdict(real, replay, better);
+  const d = replay === null ? null : replay - real;
   const body = (
     <>
-      <div className="text-[10.5px] font-semibold uppercase tracking-[0.7px] text-muted-foreground">{label}</div>
-      <div className="mt-1 flex items-baseline justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">Real</span>
-        <b className={cn('text-[19px] tabular-nums', money && toneCls(real))}>{f(real)}</b>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.7px] text-muted-foreground">{label}</span>
+        {v === 'better' && <Badge tone="up">replay better</Badge>}
+        {v === 'worse' && <Badge tone="down">replay worse</Badge>}
+        {onOpen && <span className="text-[10.5px] text-[var(--accent)]">open ›</span>}
+      </div>
+      <div className="mt-1.5 flex items-baseline justify-between gap-2">
+        <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground"><Dot c={REAL_C} />Real</span>
+        <b className={cn('text-[20px] leading-tight tabular-nums', money && toneCls(real))}>{f(real)}</b>
       </div>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] text-muted-foreground">Replay</span>
-        <span className={cn('text-[15px] tabular-nums', money && replay !== null && toneCls(replay))}>{replay === null ? '—' : f(replay)}</span>
+        <span className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground"><Dot c={REPLAY_C} />Replay</span>
+        <span className={cn('text-[16px] font-semibold tabular-nums', money && replay !== null && toneCls(replay))}>{replay === null ? '—' : f(replay)}</span>
       </div>
-      {replay !== null && (
-        <div className="mt-0.5 text-right text-[11.5px] tabular-nums text-muted-foreground">
-          {money ? <DiffBadge real={real} replay={replay} /> : `${replay - real > 0 ? '+' : ''}${fmt ? fmt(replay - real) : count(replay - real)} vs real`}
-        </div>
-      )}
+      <PairBars real={real} replay={replay} />
+      <div className="mt-1.5 flex items-center justify-between border-t border-border/60 pt-1 text-[11.5px] tabular-nums text-muted-foreground">
+        <span>{hint ?? 'replay − real'}</span>
+        <span className={cn(money && d !== null && toneCls(d), 'font-medium')}>
+          {d === null ? 'not replayed' : label === 'Win %' ? `${d >= 0 ? '+' : ''}${d.toFixed(1)} pts` : money ? signedInr(d) : `${d > 0 ? '+' : ''}${count(d)}`}
+        </span>
+      </div>
     </>
   );
-  const cls = 'min-w-0 rounded-lg border border-border bg-[var(--card)] p-2.5 text-left';
+  const cls = cn('min-w-0 rounded-xl border border-l-4 border-border bg-muted/25 p-3 text-left shadow-sm', STRIPE[v ?? 'none']);
   return onOpen
-    ? <button type="button" className={cn(cls, 'cursor-pointer hover:border-[var(--accent)]')} onClick={onOpen} aria-label={`Open ${label}`}>{body}</button>
+    ? <button type="button" className={cn(cls, 'cursor-pointer transition-colors hover:border-[var(--accent)] hover:bg-muted/40')} onClick={onOpen} aria-label={`Open ${label}`}>{body}</button>
     : <div className={cls}>{body}</div>;
 }
 
 function Tiles({ real, replay, onOpen }: { real: DaySummary; replay: DaySummary | null; onOpen: (by: ExitKind | null, title: string) => void }) {
+  const avg = (x: DaySummary | null) => (x && x.trades ? x.net / x.trades : null);
+  const ra = avg(real), pa = avg(replay);
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
       <Tile label="Net" real={real.net} replay={replay?.net ?? null} />
       <Tile label="Profit" real={real.profit} replay={replay?.profit ?? null} />
-      <Tile label="Loss" real={real.loss} replay={replay?.loss ?? null} />
-      <Tile label="Trades" real={real.trades} replay={replay?.trades ?? null} money={false} onOpen={() => onOpen(null, 'All trades')} />
+      <Tile label="Loss" real={real.loss} replay={replay?.loss ?? null} hint="less loss is better" />
+      <Tile label="Trades" real={real.trades} replay={replay?.trades ?? null} money={false} better="none" onOpen={() => onOpen(null, 'All trades')} />
       <Tile label="Win %" real={real.winPct} replay={replay?.winPct ?? null} money={false} fmt={pctText} />
+      <Tile label="Net a trade" real={ra ?? 0} replay={pa} fmt={(n) => `${n >= 0 ? '+' : '−'}₹${Math.abs(n).toFixed(2)}`} />
     </div>
   );
 }
 
-/** Each kind of exit a card: how many, and what they made, on both sides. A card opens its trades. */
+/** Each kind of exit a card: how many, what they made and a trade's average, on both sides. A card opens its trades. */
 function ExitCards({ real, replay, onOpen }: { real: DaySummary; replay: DaySummary | null; onOpen: (by: ExitKind, title: string) => void }) {
   const kinds = EXIT_KINDS.filter((k) => real.byExit[k].n > 0 || (replay?.byExit[k].n ?? 0) > 0);
   if (kinds.length === 0) return null;
+  const per = (x: { n: number; inr: number }) => (x.n ? `${x.inr / x.n >= 0 ? '+' : '−'}₹${Math.abs(x.inr / x.n).toFixed(1)} each` : '');
   return (
-    <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+    <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
       {kinds.map((k) => {
         const a = real.byExit[k], b = replay?.byExit[k] ?? null;
+        const v = verdict(a.inr, b ? b.inr : null, 'higher');
         return (
           <button key={k} type="button" onClick={() => onOpen(k, EXIT_LABEL[k])} aria-label={`Open ${EXIT_LABEL[k]}`}
-            className="min-w-0 cursor-pointer rounded-lg border border-border bg-[var(--card)] p-2 text-left text-[12.5px] tabular-nums hover:border-[var(--accent)]">
-            <div className="mb-1 font-semibold">{EXIT_LABEL[k]}</div>
-            <div className="flex justify-between gap-1"><span className="text-muted-foreground">Real</span><span>{count(a.n)} · <span className={toneCls(a.inr)}>{signedInr(a.inr)}</span></span></div>
-            <div className="flex justify-between gap-1"><span className="text-muted-foreground">Replay</span><span>{b ? <>{count(b.n)} · <span className={toneCls(b.inr)}>{signedInr(b.inr)}</span></> : '—'}</span></div>
+            className={cn('min-w-0 cursor-pointer rounded-xl border border-l-4 border-border bg-muted/25 p-2.5 text-left text-[12.5px] tabular-nums shadow-sm transition-colors hover:border-[var(--accent)] hover:bg-muted/40', STRIPE[v ?? 'none'])}>
+            <div className="mb-1 flex items-center justify-between gap-1"><b className="text-[13px]">{EXIT_LABEL[k]}</b><span className="text-[10.5px] text-[var(--accent)]">open ›</span></div>
+            <div className="flex items-baseline justify-between gap-1"><span className="flex items-center gap-1.5 text-muted-foreground"><Dot c={REAL_C} />{count(a.n)}</span><span className={toneCls(a.inr)}>{signedInr(a.inr)}</span></div>
+            <div className="flex items-baseline justify-between gap-1"><span className="flex items-center gap-1.5 text-muted-foreground"><Dot c={REPLAY_C} />{b ? count(b.n) : '—'}</span><span className={b ? toneCls(b.inr) : 'text-muted-foreground'}>{b ? signedInr(b.inr) : '—'}</span></div>
+            <PairBars real={a.n} replay={b ? b.n : null} />
+            <div className="mt-1 flex justify-between text-[10.5px] text-muted-foreground"><span>{per(a)}</span><span>{b ? per(b) : ''}</span></div>
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/** Round only the data end of a bar (4 px), flat on the zero line. */
+function barPath(x: number, w: number, y0: number, y1: number, r = 4): string {
+  const up = y1 < y0, h = Math.abs(y1 - y0), rr = Math.min(r, w / 2, h);
+  if (h < 0.5) return `M${x},${y0}h${w}`;
+  return up
+    ? `M${x},${y0}V${y1 + rr}Q${x},${y1} ${x + rr},${y1}H${x + w - rr}Q${x + w},${y1} ${x + w},${y1 + rr}V${y0}Z`
+    : `M${x},${y0}V${y1 - rr}Q${x},${y1} ${x + rr},${y1}H${x + w - rr}Q${x + w},${y1} ${x + w},${y1 - rr}V${y0}Z`;
+}
+
+/**
+ * Net a day, real beside replay, as bars from zero (a loss below the line). Where a day is replayed for only some
+ * accounts, the real bar is those accounts' own, so the pair is like for like. Hover a day for its numbers; the day
+ * table below is the same in words.
+ */
+export function DayChart({ days, onPick, picked }: { days: CompareDay[]; onPick: (d: string) => void; picked: string | null }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const pts = days.map((d) => ({ day: d.day, real: (d.realOnReplayed ?? d.real).net, replay: d.replay?.net ?? null, partial: !!d.replay && d.missing.length > 0 }));
+  const W = Math.max(320, pts.length * 46), H = 190, top = 14, bottom = 28;
+  const vals = pts.flatMap((p) => [p.real, p.replay ?? 0]);
+  const hi = Math.max(0, ...vals), lo = Math.min(0, ...vals);
+  const span0 = hi - lo || 1;
+  const y = (v: number) => top + ((hi - v) / span0) * (H - top - bottom);
+  const slot = W / Math.max(1, pts.length), bw = Math.min(16, (slot - 12) / 2);
+  const h = hover === null ? null : pts[hover]!;
+  return (
+    <div className="relative">
+      <div className="mb-1 flex flex-wrap items-center gap-3 text-[12px] text-muted-foreground">
+        <span className="flex items-center gap-1.5"><Dot c={REAL_C} />Real</span>
+        <span className="flex items-center gap-1.5"><Dot c={REPLAY_C} />Replay</span>
+        <span>Net a day · tap a day to open it</span>
+      </div>
+      <div className="overflow-x-auto">
+        <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} className="block min-w-full" role="img" aria-label="Net a day, real and replay">
+          <line x1={0} x2={W} y1={y(0)} y2={y(0)} stroke="var(--muted)" strokeOpacity={0.5} strokeWidth={1} />
+          <text x={2} y={top - 3} fontSize={10} fill="var(--dim)">{signedInr(hi)}</text>
+          {lo < 0 && <text x={2} y={H - bottom + 11} fontSize={10} fill="var(--dim)">{signedInr(lo)}</text>}
+          {pts.map((p, i) => {
+            const cx = i * slot + slot / 2;
+            return (
+              <g key={p.day}>
+                {(hover === i || picked === p.day) && <rect x={i * slot + 2} y={top - 6} width={slot - 4} height={H - top - bottom + 12} rx={6} fill="var(--accent)" fillOpacity={picked === p.day ? 0.1 : 0.06} />}
+                <path d={barPath(cx - bw - 1, bw, y(0), y(p.real))} fill={REAL_C} />
+                {p.replay !== null
+                  ? <path d={barPath(cx + 1, bw, y(0), y(p.replay))} fill={REPLAY_C} />
+                  : <text x={cx + 1 + bw / 2} y={y(0) - 4} fontSize={9} textAnchor="middle" fill="var(--dim)">—</text>}
+                <text x={cx} y={H - 10} fontSize={10.5} textAnchor="middle" fill="var(--muted)">{p.day.slice(8)}{p.partial ? '*' : ''}</text>
+                <rect x={i * slot} y={0} width={slot} height={H} fill="transparent" className="cursor-pointer"
+                  onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)} onClick={() => onPick(p.day)} />
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      {h && (
+        <div className="pointer-events-none absolute top-6 z-10 min-w-[170px] rounded-lg border border-border bg-[var(--card)] p-2 text-[12px] tabular-nums shadow-lg"
+          style={{ left: Math.min(Math.max(0, hover! * slot + slot / 2 - 85), Math.max(0, W - 180)) }}>
+          <b>{dayName(h.day)}</b>
+          <div className="mt-1 flex justify-between gap-3"><span className="flex items-center gap-1.5"><Dot c={REAL_C} />Real{h.partial ? ' (same accounts)' : ''}</span><span className={toneCls(h.real)}>{signedInr(h.real)}</span></div>
+          <div className="flex justify-between gap-3"><span className="flex items-center gap-1.5"><Dot c={REPLAY_C} />Replay</span><span className={h.replay === null ? 'text-muted-foreground' : toneCls(h.replay)}>{h.replay === null ? 'not replayed' : signedInr(h.replay)}</span></div>
+          {h.replay !== null && <div className="mt-0.5 flex justify-between gap-3 border-t border-border/60 pt-0.5"><span>Replay − real</span><span className={toneCls(h.replay - h.real)}>{signedInr(h.replay - h.real)}</span></div>}
+        </div>
+      )}
+      {pts.some((p) => p.partial) && <p className="m-0 mt-1 text-[11.5px] text-muted-foreground">* replayed for some accounts only: its real bar is those accounts' alone.</p>}
     </div>
   );
 }
@@ -679,6 +784,11 @@ const STATE_BADGE: Record<DayState, { tone: 'up' | 'down' | 'dim' | 'accent'; te
   'old-engine': { tone: 'down', text: 'older replay' }, missing: { tone: 'dim', text: 'not replayed' },
 };
 /** A day's state across its accounts: the worst one says it. */
+/** "2 of 4 accounts" when a day is replayed for some of its accounts only; null when all or none. */
+export function partOf(d: CompareDay): string | null {
+  const all = d.replayed.length + d.missing.length;
+  return d.replayed.length > 0 && d.missing.length > 0 ? `${d.replayed.length} of ${all} accounts replayed` : null;
+}
 export function dayState(d: CompareDay): DayState {
   const s = new Set(d.states.map((x) => x.state));
   return s.has('old-settings') ? 'old-settings' : s.has('old-engine') ? 'old-engine' : s.has('missing') ? 'missing' : 'fresh';
@@ -697,6 +807,18 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const [opened, setOpened] = useState<Opened | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
   const names = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
+  // Full screen (owner, 15 Dec 2026: "full screen"): the whole Replay screen on its own, the browser's chrome gone.
+  const root = useRef<HTMLDivElement>(null);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const on = () => setFull(document.fullscreenElement === root.current && root.current !== null);
+    document.addEventListener('fullscreenchange', on);
+    return () => document.removeEventListener('fullscreenchange', on);
+  }, []);
+  const toggleFull = () => {
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void root.current?.requestFullscreen?.().catch(() => undefined);
+  };
 
   const load = useCallback(() => {
     let live = true;
@@ -748,7 +870,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
     : { text: `${plan.old && !plan.missing ? 'Replay again' : 'Replay'} ${plan.toRun} account-day${plan.toRun === 1 ? '' : 's'} · about ${span(plan.estimateSeconds)}`, disabled: false };
 
   return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
+    <div ref={root} className={cn('grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3', full && 'h-screen overflow-y-auto bg-background p-4')}>
       {/* Always on top, whatever has loaded: the days, what is shown, and the button that has them replayed. */}
       <div className="grid gap-2 rounded-lg border border-border bg-[var(--card)] p-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -770,6 +892,10 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
             className={cn('inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-semibold disabled:opacity-60',
               button.disabled ? 'border border-[var(--up)] text-[var(--up)]' : 'bg-[var(--accent)] text-black')}>
             {button.disabled ? '✓' : <Play size={13} aria-hidden />} {button.text}
+          </button>
+          <button type="button" onClick={toggleFull} aria-label={full ? 'Leave full screen' : 'Full screen'} title={full ? 'Leave full screen' : 'Full screen'}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-[12.5px] hover:border-[var(--accent)]">
+            {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />} {full ? 'Exit full screen' : 'Full screen'}
           </button>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
@@ -796,9 +922,9 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
               </p>
             )}
             <Figures real={t.replayedDays > 0 ? t.realOnReplayed : t.real} replay={t.replayedDays > 0 ? t.replay : null} onOpen={openRange} />
-            {t.replayedDays > 0 && t.replayedDays < data.days.length && (
-              <p className="m-0 mt-1 text-[12px] text-muted-foreground">
-                Both sides cover the {t.replayedDays} replayed day{t.replayedDays === 1 ? '' : 's'} only. Real over every day: {signedInr(t.real.net)} on {count(t.real.trades)} trades.
+            {t.replayedAccountDays > 0 && t.replayedAccountDays < t.accountDays && (
+              <p className="m-0 mt-2 text-[12px] text-muted-foreground">
+                Like for like: both sides cover the <b className="text-foreground">{t.replayedAccountDays} of {t.accountDays}</b> account-days replayed. Real over the whole range: {signedInr(t.real.net)} on {count(t.real.trades)} trades.
               </p>
             )}
           </>
@@ -810,7 +936,8 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
 
       {data && (
         <Panel title="Day by day">
-          <p className="m-0 mb-1 text-[12px] text-muted-foreground">Tap a day for its own figures and setting changes.</p>
+          <DayChart days={data.days} picked={day} onPick={(d) => { setDay(day === d ? null : d); setOpened(null); }} />
+          <p className="m-0 mb-1 mt-3 text-[12px] text-muted-foreground">Tap a day for its own figures and setting changes. The difference is against the real trades of the same accounts.</p>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[680px] text-[13px] tabular-nums" aria-label="Day by day">
               <thead>
@@ -832,11 +959,11 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                       <td className="py-1.5"><When>{dayName(d.day)}</When></td>
                       <td className="py-1.5 text-right"><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span> <span className="text-[11px] text-muted-foreground">{d.real.trades}</span></td>
                       <td className="py-1.5 text-right">{d.replay ? <><span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> <span className="text-[11px] text-muted-foreground">{d.replay.trades}</span></> : <span className="text-muted-foreground">—</span>}</td>
-                      <td className="py-1.5 text-right"><DiffBadge real={d.real.net} replay={d.replay?.net ?? null} /></td>
-                      <td className="py-1.5 text-right">{d.real.byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
+                      <td className="py-1.5 text-right"><DiffBadge real={(d.realOnReplayed ?? d.real).net} replay={d.replay?.net ?? null} /></td>
+                      <td className="py-1.5 text-right">{(d.realOnReplayed ?? d.real).byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
                       <td className="py-1.5 pl-2">
                         <span className="flex flex-wrap gap-1">
-                          {d.day < today && <Badge tone={st.tone}>{st.text}</Badge>}
+                          {partOf(d) ? <Badge tone="accent">{partOf(d)}</Badge> : (d.day < today || d.replay) && <Badge tone={st.tone}>{st.text}</Badge>}
                           {bookOf(d) && <Badge tone="dim">{bookOf(d)} book</Badge>}
                           {d.changes > 0 && <Badge tone="accent">{d.changes} setting change{d.changes === 1 ? '' : 's'}</Badge>}
                           {d.day === today && <Badge tone="dim">today, still trading</Badge>}
@@ -853,7 +980,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
 
       {dayRow && (
         <Panel title={`${dayName(dayRow.day)} · real vs replay`} right={<button type="button" className="text-[12.5px] text-[var(--accent)]" onClick={() => setDay(null)}>Close</button>}>
-          <Figures real={dayRow.real} replay={dayRow.replay}
+          <Figures real={dayRow.realOnReplayed ?? dayRow.real} replay={dayRow.replay}
             onOpen={(by, title) => setOpened({ from: dayRow.day, to: dayRow.day, by, title })} />
           <p className="m-0 mt-1 text-[12px] text-muted-foreground">
             {dayRow.replayed.length
