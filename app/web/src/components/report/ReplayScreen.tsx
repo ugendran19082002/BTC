@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { History, Play, Square } from 'lucide-react';
 import {
-  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCompare, getRuns, getTimeline, getTrades,
-  type Compare, type CompareDay, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type SettingChange,
+  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCompare, getRuns, getSaved, getTimeline, getTrades, labelSaved,
+  type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
+  type SavedReplay, type SettingChange, type SettingDiff, type With,
 } from '@/api/replay';
 import { DateRangePicker, describeRange, istToday } from '@/components/ui/date-range-picker';
 import { Empty, Panel, When } from '@/components/mobile/parts';
@@ -236,8 +237,8 @@ type Show = 'all' | 'both' | 'real' | 'replay' | 'differ';
 const SHOW_LABEL: Record<Show, string> = { all: 'All', both: 'In both', differ: 'Different result', real: 'Real only', replay: 'Replay only' };
 
 /** A count opened: every trade in it, real on the left and the replay on the right, matched line by line. */
-function TradesOpened({ opened, account, names, onClose, onKind }: {
-  opened: Opened; account: number | null; names: Map<number, string>; onClose: () => void; onKind: (by: ExitKind | null, title: string) => void;
+function TradesOpened({ opened, account, names, onClose, onKind, w }: {
+  opened: Opened; account: number | null; names: Map<number, string>; w: With; onClose: () => void; onKind: (by: ExitKind | null, title: string) => void;
 }) {
   const [real, setReal] = useState<ReplayTrade[] | null>(null);
   const [rep, setRep] = useState<ReplayTrade[] | null>(null);
@@ -251,9 +252,9 @@ function TradesOpened({ opened, account, names, onClose, onKind }: {
     const r = { from: opened.from, to: opened.to };
     // Both sides whole for the range, the kind picked here: a trade the replay closed another way is still matched.
     getTrades(r, account, 'real', null).then((x) => { if (live) { setReal(x.trades); if (x.total > x.trades.length) setCut(true); } }, (e: Error) => { if (live) setError(e.message); });
-    getTrades(r, account, 'replay', null).then((x) => { if (live) { setRep(x.trades); if (x.total > x.trades.length) setCut(true); } }, (e: Error) => { if (live) setError(e.message); });
+    getTrades(r, account, 'replay', null, w).then((x) => { if (live) { setRep(x.trades); if (x.total > x.trades.length) setCut(true); } }, (e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
-  }, [opened.from, opened.to, account]);
+  }, [opened.from, opened.to, account, w]);
 
   const pairs = useMemo(() => (real && rep ? pairTrades(real, rep) : null), [real, rep]);
   const ofKind = useMemo(() => pairs?.filter((p) => opened.by === null || p.real?.by === opened.by || p.replay?.by === opened.by) ?? null, [pairs, opened.by]);
@@ -492,34 +493,176 @@ function Timeline({ changes, names, day }: { changes: SettingChange[] | null; na
   );
 }
 
+// ---------------------------------------------------------------- time
+
+/** "45s", "6m", "1h 20m": how long, said short. */
+export function span(seconds: number): string {
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `${s}s`;
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+/** "2:05" or "1:02:05": a running clock. */
+export function clockOf(ms: number): string {
+  const t = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+/**
+ * How long a running run still needs: from its own pace once a day is done (what it took per account-day so far),
+ * before that from the finished runs' pace.
+ */
+export function timeLeft(r: ReplayRun, now: number, secondsPerDay: number): number {
+  const left = Math.max(0, r.totalDays - r.doneDays);
+  if (r.status === 'running' && r.startedAt && r.doneDays > 0) return ((now - r.startedAt) / 1000 / r.doneDays) * left;
+  if (r.status === 'running' && r.startedAt) return Math.max(0, r.totalDays * secondsPerDay - (now - r.startedAt) / 1000);
+  return left * secondsPerDay;
+}
+function useNow(on: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { if (!on) return; const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id); }, [on]);
+  return now;
+}
+
 // ---------------------------------------------------------------- the runs
 
 const RUN_WORDS: Record<ReplayRun['status'], string> = { queued: 'Waiting', running: 'Running', done: 'Done', failed: 'Failed', cancelled: 'Stopped' };
 const RUN_TONE: Record<ReplayRun['status'], 'up' | 'down' | 'dim' | 'accent'> = { queued: 'dim', running: 'accent', done: 'up', failed: 'down', cancelled: 'dim' };
 
-function Runs({ runs, onCancel }: { runs: ReplayRun[] | null; onCancel: (id: number) => void }) {
-  if (runs === null) return <Empty>Reading…</Empty>;
-  if (runs.length === 0) return <Empty>No replay asked for yet. Pick the days at the top and press "Replay these days".</Empty>;
+function Runs({ data, onCancel, names }: { data: RunsAnswer | null; onCancel: (id: number) => void; names: Map<number, string> }) {
+  const active = data?.runs.some((r) => r.status === 'running' || r.status === 'queued') ?? false;
+  const now = useNow(active);
+  if (data === null) return <Empty>Reading…</Empty>;
+  const { runs, worker, secondsPerDay } = data;
+  // The waiting ones start in order after the running one: each one's start is the sum of what is ahead of it.
+  let ahead = runs.filter((r) => r.status === 'running').reduce((s, r) => s + timeLeft(r, now, secondsPerDay), 0);
+  const startsIn = new Map<number, number>();
+  for (const r of [...runs].filter((x) => x.status === 'queued').sort((a, b) => a.requestedAt - b.requestedAt)) { startsIn.set(r.id, ahead); ahead += timeLeft(r, now, secondsPerDay); }
   return (
-    <ul className="m-0 grid list-none gap-1 p-0 text-[12.5px]">
-      {runs.slice(0, 10).map((r) => (
-        <li key={r.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border/40 pt-1">
-          <Badge tone={RUN_TONE[r.status]}>{RUN_WORDS[r.status]}</Badge>
-          <span className="font-medium">{r.from === r.to ? dayName(r.from) : `${dayName(r.from)} – ${dayName(r.to)}`}</span>
-          <span className="text-muted-foreground">{r.kind === 'button' ? 'asked here' : r.kind}</span>
-          {(r.status === 'running' || r.status === 'done') && r.totalDays > 0 && (
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-[6px] w-[80px] overflow-hidden rounded bg-muted"><span className="block h-full bg-[var(--accent)]" style={{ width: `${Math.round((r.doneDays / r.totalDays) * 100)}%` }} /></span>
-              {r.doneDays}/{r.totalDays} days{r.currentDay ? ` · now ${dayName(r.currentDay)}` : ''}
-            </span>
-          )}
-          <When className="text-[11.5px]">{clock(r.finishedAt ?? r.startedAt ?? r.requestedAt)}</When>
-          {r.error && <span className="text-[var(--down)]">{r.error}</span>}
-          {(r.status === 'queued' || r.status === 'running') && (
-            <button type="button" className="inline-flex items-center gap-1 text-[var(--accent)]" onClick={() => onCancel(r.id)}><Square size={11} aria-hidden /> Stop</button>
-          )}
-        </li>
-      ))}
+    <>
+      {!worker.alive && (
+        <p className="m-0 mb-2 rounded bg-[var(--down)]/10 px-2 py-1.5 text-[12.5px] text-[var(--down)]">
+          The replay worker is not running{worker.seenAt ? ` (last seen ${clock(worker.seenAt)})` : ''}. Asked replays wait in the queue and start as soon as it runs.
+        </p>
+      )}
+      {runs.length === 0 ? <Empty>No replay asked for yet. Pick the days at the top and press the replay button.</Empty> : (
+        <ul className="m-0 grid list-none gap-1 p-0 text-[12.5px]">
+          {runs.slice(0, 12).map((r) => {
+            const pct = r.totalDays ? Math.round((r.doneDays / r.totalDays) * 100) : 0;
+            const who = r.accounts.length > 1 ? `${r.accounts.length} accounts` : names.get(r.accounts[0]!) ?? `#${r.accounts[0]}`;
+            return (
+              <li key={r.id} className="grid gap-0.5 border-t border-border/40 pt-1">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <Badge tone={RUN_TONE[r.status]}>{RUN_WORDS[r.status]}</Badge>
+                  <span className="font-medium">{r.from === r.to ? dayName(r.from) : `${dayName(r.from)} – ${dayName(r.to)}`}</span>
+                  <span className="text-muted-foreground">{who} · {r.mode === 'then' ? "each day's own settings" : 'settings at the time asked'} · {r.totalDays} to run{r.reused ? `, ${r.reused} reused` : ''}</span>
+                  {(r.status === 'queued' || r.status === 'running') && (
+                    <button type="button" className="inline-flex items-center gap-1 text-[var(--accent)]" onClick={() => onCancel(r.id)}><Square size={11} aria-hidden /> Stop</button>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 text-muted-foreground tabular-nums">
+                  {r.status === 'running' && (
+                    <>
+                      <span className="flex items-center gap-1">
+                        <span className="inline-block h-[6px] w-[120px] overflow-hidden rounded bg-muted"><span className="block h-full bg-[var(--accent)]" style={{ width: `${pct}%` }} /></span>
+                        {r.doneDays}/{r.totalDays}{r.currentDay ? ` · now ${dayName(r.currentDay)}` : ''}
+                      </span>
+                      <span>running <b className="text-foreground">{clockOf(now - (r.startedAt ?? now))}</b></span>
+                      <span>about <b className="text-foreground">{span(timeLeft(r, now, secondsPerDay))}</b> left · done by <When>{clock(now + timeLeft(r, now, secondsPerDay) * 1000)}</When></span>
+                    </>
+                  )}
+                  {r.status === 'queued' && (
+                    <span>asked <When>{clock(r.requestedAt)}</When> · {worker.alive ? <>starts in about <b className="text-foreground">{span(startsIn.get(r.id) ?? 0)}</b>, takes about <b className="text-foreground">{span(timeLeft(r, now, secondsPerDay))}</b></> : <>takes about <b className="text-foreground">{span(timeLeft(r, now, secondsPerDay))}</b> once the worker runs</>}</span>
+                  )}
+                  {(r.status === 'done' || r.status === 'failed' || r.status === 'cancelled') && r.finishedAt && (
+                    <span>{r.startedAt ? <>took <b className="text-foreground">{span((r.finishedAt - r.startedAt) / 1000)}</b> · </> : null}{r.doneDays}/{r.totalDays} done · ended <When>{clock(r.finishedAt)}</When></span>
+                  )}
+                  {r.error && <span className="text-[var(--down)]">{r.error}</span>}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <p className="m-0 mt-2 text-[11.5px] text-muted-foreground">
+        One account's day takes about {span(secondsPerDay)}{data.measured ? ' (from the last runs)' : ' (a first guess until a run has been timed)'}.
+      </p>
+    </>
+  );
+}
+
+// ---------------------------------------------------------------- the replay log
+
+/** A settings difference in words: "Target 92% → 94%", "Move exit: sessions 13:00–14:00: pct 0.8 → 0.9". */
+export function diffWords(d: SettingDiff): { what: string; how: string } {
+  const m = /^(settings|strategies)\.([^.]+)(?:\.(.*))?$/.exec(d.field);
+  let what = d.field, field = d.field;
+  if (m && m[1] === 'settings') { const c = { kind: 'setting', key: m[2]!, field: m[3] ?? '' } as SettingChange; what = whatChanged(c); field = m[3] ?? m[2]!; }
+  else if (m) { const f = m[3] ?? ''; field = f; what = FIELD_WORDS[f] ?? (f ? words(f) : 'Strategy'); }
+  const inside = insideDiff(field, d.before, d.after);
+  const how = inside === null ? `${valueText(field, d.before)} → ${valueText(field, d.after)}`
+    : inside.length ? inside.slice(0, 3).join('; ') + (inside.length > 3 ? `; +${inside.length - 3} more` : '') : 'order only';
+  return { what, how };
+}
+/** The same difference on many strategies is one line, with how many. */
+export function groupDiffs(ds: readonly SettingDiff[]): { what: string; how: string; n: number }[] {
+  const out = new Map<string, { what: string; how: string; n: number }>();
+  for (const d of ds) { const w = diffWords(d); const k = `${w.what}|${w.how}`; const g = out.get(k); if (g) g.n++; else out.set(k, { ...w, n: 1 }); }
+  return [...out.values()];
+}
+
+function SavedLog({ saved, names, shown, onShow, onLabel }: {
+  saved: SavedReplay[] | null; names: Map<number, string>; shown: With; onShow: (w: With) => void; onLabel: (hash: string, label: string) => void;
+}) {
+  const [open, setOpen] = useState<string | null>(null);
+  const [editing, setEditing] = useState<{ hash: string; text: string } | null>(null);
+  if (saved === null) return <Empty>Reading the saved replays…</Empty>;
+  const used = saved.filter((s) => s.days > 0 || s.current);
+  if (used.length === 0) return <Empty>Nothing saved yet. Each replay is kept here under the settings it used, so old settings' results stay to compare.</Empty>;
+  return (
+    <ul className="m-0 grid list-none gap-1.5 p-0 text-[12.5px]">
+      {used.map((s) => {
+        const g = groupDiffs(s.changesToNow);
+        return (
+          <li key={s.hash} className={cn('rounded-lg border p-2', shown === s.hash ? 'border-[var(--accent)]' : 'border-border')}>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {s.current ? <Badge tone="up">current settings</Badge> : <Badge tone="dim">older settings</Badge>}
+              {editing?.hash === s.hash ? (
+                <form className="inline-flex gap-1" onSubmit={(e) => { e.preventDefault(); onLabel(s.hash, editing.text); setEditing(null); }}>
+                  <input autoFocus aria-label="Name" className="rounded border border-border bg-transparent px-1 text-[12.5px]" value={editing.text}
+                    onChange={(e) => setEditing({ hash: s.hash, text: e.target.value })} maxLength={80} />
+                  <button type="submit" className="text-[var(--accent)]">Save</button>
+                </form>
+              ) : (
+                <button type="button" className="font-semibold" title="Name it" onClick={() => setEditing({ hash: s.hash, text: s.label })}>
+                  {s.label || `Settings of ${clock(s.firstSeen)}`} ✎
+                </button>
+              )}
+              <span className="text-muted-foreground">{names.get(s.account) ?? `#${s.account}`} · first seen <When>{clock(s.firstSeen)}</When></span>
+              <span className="ml-auto flex items-center gap-2 tabular-nums">
+                {s.days > 0 ? <>{s.days} day{s.days === 1 ? '' : 's'} · <b className={toneCls(s.net)}>{signedInr(s.net)}</b> · {count(s.trades)} trades</> : <span className="text-muted-foreground">no day in this range</span>}
+                {!s.current && s.days > 0 && (
+                  <button type="button" className={cn('rounded border px-2 py-0.5', shown === s.hash ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-border')}
+                    onClick={() => onShow(shown === s.hash ? 'now' : s.hash)}>{shown === s.hash ? 'Showing' : 'Show this'}</button>
+                )}
+              </span>
+            </div>
+            {!s.current && s.changesToNowCount > 0 && (
+              <div className="mt-1">
+                <button type="button" className="text-[12px] text-muted-foreground underline decoration-dotted" onClick={() => setOpen(open === s.hash ? null : s.hash)}>
+                  {s.changesToNowCount} difference{s.changesToNowCount === 1 ? '' : 's'} from now
+                </button>
+                {open === s.hash && (
+                  <ul className="m-0 mt-1 list-disc pl-5 text-[12px]">
+                    {g.map((x, i) => <li key={i}><b>{x.what}</b> {x.how}{x.n > 1 ? <span className="text-muted-foreground"> · {x.n} strategies</span> : null}</li>)}
+                    {s.changesToNowCount > s.changesToNow.length && <li className="text-muted-foreground">and {s.changesToNowCount - s.changesToNow.length} more</li>}
+                  </ul>
+                )}
+              </div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -531,14 +674,25 @@ function bookOf(d: CompareDay): string {
   const b = new Set(d.replayed.map((x) => x.book));
   return b.size > 1 ? '10-s / 1-min' : b.has('10s') ? '10-s' : '1-min';
 }
+const STATE_BADGE: Record<DayState, { tone: 'up' | 'down' | 'dim' | 'accent'; text: string }> = {
+  fresh: { tone: 'up', text: 'up to date' }, 'old-settings': { tone: 'down', text: 'old settings' },
+  'old-engine': { tone: 'down', text: 'older replay' }, missing: { tone: 'dim', text: 'not replayed' },
+};
+/** A day's state across its accounts: the worst one says it. */
+export function dayState(d: CompareDay): DayState {
+  const s = new Set(d.states.map((x) => x.state));
+  return s.has('old-settings') ? 'old-settings' : s.has('old-engine') ? 'old-engine' : s.has('missing') ? 'missing' : 'fresh';
+}
 
 export function ReplayScreen({ account, accounts = [] }: { account: number | null; accounts?: { id: number; name: string }[] }) {
   const today = istToday();
   const [range, setRange] = useState<Range>({ from: shift(today, -6), to: today });
+  const [w, setW] = useState<With>('now');
   const [data, setData] = useState<Compare | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [changes, setChanges] = useState<SettingChange[] | null>(null);
-  const [runs, setRuns] = useState<ReplayRun[] | null>(null);
+  const [runs, setRuns] = useState<RunsAnswer | null>(null);
+  const [saved, setSaved] = useState<SavedReplay[] | null>(null);
   const [day, setDay] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
   const [asking, setAsking] = useState<string | null>(null);
@@ -547,20 +701,21 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const load = useCallback(() => {
     let live = true;
     setError(null); setData(null);
-    getCompare(range, account).then((x) => { if (live) setData(x); }, (e: Error) => { if (live) setError(e.message); });
+    getCompare(range, account, w).then((x) => { if (live) setData(x); }, (e: Error) => { if (live) setError(e.message); });
     getTimeline(range, account).then((x) => { if (live) setChanges(x.changes); }, () => { if (live) setChanges([]); });
+    getSaved(range, account).then((x) => { if (live) setSaved(x.saved); }, () => { if (live) setSaved([]); });
     return () => { live = false; };
-  }, [range.from, range.to, account]);
+  }, [range.from, range.to, account, w]);
   useEffect(() => load(), [load]);
 
-  const busy = runs?.some((r) => r.status === 'queued' || r.status === 'running') ?? false;
+  const busy = runs?.runs.some((r) => r.status === 'queued' || r.status === 'running') ?? false;
   useEffect(() => {
     let live = true;
-    const read = () => getRuns().then((x) => { if (live) setRuns(x.runs); }, () => { if (live) setRuns((r) => r ?? []); });
+    const read = () => getRuns().then((x) => { if (live) setRuns(x); }, () => undefined);
     void read();
-    // While a replay is waiting or running its progress is read every ten seconds, and the days again when it ends.
-    const id = busy ? setInterval(read, 10_000) : null;
-    return () => { live = false; if (id) clearInterval(id); };
+    // While a replay is waiting or running its progress is read every five seconds, and the days again when it ends.
+    const id = setInterval(read, busy ? 5_000 : 30_000);
+    return () => { live = false; clearInterval(id); };
   }, [busy]);
   const [wasBusy, setWasBusy] = useState(false);
   useEffect(() => { if (wasBusy && !busy) load(); setWasBusy(busy); }, [busy]);
@@ -569,40 +724,75 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
     setAsking('Asking…');
     try {
       const r = await askRun({ from: range.from, to: range.to > today ? today : range.to }, account);
-      setAsking(r.created ? 'Queued — the replay worker will run it.' : 'These days are already waiting or running.');
-      setRuns((await getRuns()).runs);
+      setAsking(r.upToDate ? `Already up to date: all ${r.reused} account-days are saved with the current settings.`
+        : r.created ? `Queued ${r.run?.totalDays ?? 0} account-days (about ${span(r.estimateSeconds)})${r.reused ? `; ${r.reused} reused` : ''}.`
+        : 'These days are already waiting or running.');
+      setRuns(await getRuns());
+      if (r.upToDate) load();
     } catch (e) { setAsking((e as Error).message); }
   };
-  const stop = async (id: number) => { try { await cancelRun(id); setRuns((await getRuns()).runs); } catch (e) { setAsking((e as Error).message); } };
+  const stop = async (id: number) => { try { await cancelRun(id); setRuns(await getRuns()); } catch (e) { setAsking((e as Error).message); } };
+  const label = async (hash: string, text: string) => { try { await labelSaved(hash, text); setSaved((await getSaved(range, account)).saved); } catch (e) { setAsking((e as Error).message); } };
 
   const dayRow = day ? data?.days.find((d) => d.day === day) ?? null : null;
   const t = data?.totals;
-  const missing = data ? data.days.filter((d) => d.missing.length > 0 && d.day < today).length : 0;
+  const plan = data?.plan;
   const who = account === null ? 'All accounts' : names.get(account) ?? `Account ${account}`;
   const openRange = (by: ExitKind | null, title: string) => setOpened({ from: range.from, to: range.to, by, title });
+  const oldDays = data ? data.days.filter((d) => dayState(d) === 'old-settings').length : 0;
+  const shownSaved = w !== 'now' && w !== 'own' ? saved?.find((s) => s.hash === w) ?? null : null;
+  const withText = w === 'now' ? 'current settings' : w === 'own' ? "each day's own settings" : shownSaved?.label || (shownSaved ? `settings of ${clock(shownSaved.firstSeen)}` : 'saved settings');
+
+  const button = !plan ? { text: 'Replay these days', disabled: false }
+    : plan.toRun === 0 ? { text: 'Up to date', disabled: true }
+    : { text: `${plan.old && !plan.missing ? 'Replay again' : 'Replay'} ${plan.toRun} account-day${plan.toRun === 1 ? '' : 's'} · about ${span(plan.estimateSeconds)}`, disabled: false };
 
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-      {/* Always on top, whatever has loaded: the days, and the button that has them replayed. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-[var(--card)] p-2.5">
-        <History size={16} aria-hidden className="text-[var(--accent)]" />
-        <b className="text-[14px]">Replay · {who}</b>
-        <DateRangePicker value={range} onChange={(v) => { setRange(v); setDay(null); setOpened(null); }} />
-        <button type="button" onClick={() => void ask()} disabled={asking === 'Asking…'}
-          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3 py-1.5 text-[13px] font-semibold text-black disabled:opacity-60">
-          <Play size={13} aria-hidden /> Replay these days
-        </button>
-        <span className="text-[12px] text-muted-foreground">
-          {asking ?? (missing > 0 ? `${missing} past day${missing === 1 ? '' : 's'} of ${describeRange(range)} not replayed yet` : 'Replays use the settings that were live each day; the 10-second book where it is kept, else 1-minute.')}
-        </span>
+      {/* Always on top, whatever has loaded: the days, what is shown, and the button that has them replayed. */}
+      <div className="grid gap-2 rounded-lg border border-border bg-[var(--card)] p-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <History size={16} aria-hidden className="text-[var(--accent)]" />
+          <b className="text-[14px]">Replay · {who}</b>
+          <DateRangePicker value={range} onChange={(v) => { setRange(v); setDay(null); setOpened(null); }} />
+          <label className="flex items-center gap-1 text-[12.5px] text-muted-foreground">
+            Compare with
+            <select aria-label="Compare with" className="rounded border border-border bg-transparent px-1 py-1 text-[12.5px] text-foreground" value={w}
+              onChange={(e) => { setW(e.target.value); setOpened(null); }}>
+              <option value="now">Current settings</option>
+              <option value="own">Each day's own settings</option>
+              {(saved ?? []).filter((s) => !s.current && s.days > 0).map((s) => (
+                <option key={s.hash} value={s.hash}>{s.label || `Settings of ${clock(s.firstSeen)}`} ({names.get(s.account) ?? `#${s.account}`})</option>
+              ))}
+            </select>
+          </label>
+          <button type="button" onClick={() => void ask()} disabled={asking === 'Asking…' || button.disabled}
+            className={cn('inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[13px] font-semibold disabled:opacity-60',
+              button.disabled ? 'border border-[var(--up)] text-[var(--up)]' : 'bg-[var(--accent)] text-black')}>
+            {button.disabled ? '✓' : <Play size={13} aria-hidden />} {button.text}
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
+          {plan && <span>Against the current settings: <b className="text-[var(--up)]">{plan.fresh}</b> saved and reused · <b className={plan.old ? 'text-[var(--down)]' : ''}>{plan.old}</b> with old settings · <b>{plan.missing}</b> not replayed</span>}
+          {runs && !runs.worker.alive && <span className="text-[var(--down)]">· the replay worker is not running</span>}
+          {asking && <span className="text-foreground">{asking}</span>}
+        </div>
       </div>
 
-      <Panel title={`${describeRange(range)} · real vs replay`}>
+      {oldDays > 0 && w === 'now' && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--down)]/40 bg-[var(--down)]/5 p-2.5 text-[12.5px]">
+          <b>{oldDays} day{oldDays === 1 ? ' was' : 's were'} replayed with older settings.</b>
+          <span className="text-muted-foreground">Those results stay saved in the replay log below. Replay again to see them with the current settings.</span>
+          <button type="button" className="rounded-md bg-[var(--accent)] px-2.5 py-1 font-semibold text-black" onClick={() => void ask()}>Replay again</button>
+        </div>
+      )}
+
+      <Panel title={`${describeRange(range)} · real vs replay (${withText})`}>
         {error ? <Empty>Could not read the trades: {error}. Try a shorter range.</Empty> : !data || !t ? <Empty>Reading the trades…</Empty> : (
           <>
             {t.replayedDays === 0 && (
               <p className="m-0 mb-2 rounded bg-muted/60 px-2 py-1.5 text-[12.5px] text-muted-foreground">
-                No day in this range is replayed yet, so only the real side shows. Press <b>Replay these days</b> to fill in the replay.
+                No day in this range is replayed with the {withText} yet, so only the real side shows.{w === 'now' ? <> Press <b>Replay</b> at the top to fill it in.</> : null}
               </p>
             )}
             <Figures real={t.replayedDays > 0 ? t.realOnReplayed : t.real} replay={t.replayedDays > 0 ? t.replay : null} onOpen={openRange} />
@@ -615,14 +805,14 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
         )}
       </Panel>
 
-      {opened && <TradesOpened opened={opened} account={account} names={names} onClose={() => setOpened(null)}
+      {opened && <TradesOpened opened={opened} account={account} names={names} w={w} onClose={() => setOpened(null)}
         onKind={(by, title) => setOpened({ ...opened, by, title })} />}
 
       {data && (
         <Panel title="Day by day">
           <p className="m-0 mb-1 text-[12px] text-muted-foreground">Tap a day for its own figures and setting changes.</p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] text-[13px] tabular-nums" aria-label="Day by day">
+            <table className="w-full min-w-[680px] text-[13px] tabular-nums" aria-label="Day by day">
               <thead>
                 <tr className="text-[10.5px] uppercase tracking-[0.5px] text-muted-foreground">
                   <th className="py-1 text-left font-medium">Day</th>
@@ -634,23 +824,27 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                 </tr>
               </thead>
               <tbody>
-                {[...data.days].reverse().map((d) => (
-                  <tr key={d.day} className={cn('cursor-pointer border-t border-border/40 hover:bg-muted/40', day === d.day && 'bg-muted/60')}
-                    onClick={() => { setDay(day === d.day ? null : d.day); setOpened(null); }}>
-                    <td className="py-1.5"><When>{dayName(d.day)}</When></td>
-                    <td className="py-1.5 text-right"><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span> <span className="text-[11px] text-muted-foreground">{d.real.trades}</span></td>
-                    <td className="py-1.5 text-right">{d.replay ? <><span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> <span className="text-[11px] text-muted-foreground">{d.replay.trades}</span></> : <span className="text-muted-foreground">—</span>}</td>
-                    <td className="py-1.5 text-right"><DiffBadge real={d.real.net} replay={d.replay?.net ?? null} /></td>
-                    <td className="py-1.5 text-right">{d.real.byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
-                    <td className="py-1.5 pl-2">
-                      <span className="flex flex-wrap gap-1">
-                        {bookOf(d) && <Badge tone="dim">{bookOf(d)} book</Badge>}
-                        {d.changes > 0 && <Badge tone="accent">{d.changes} setting change{d.changes === 1 ? '' : 's'}</Badge>}
-                        {d.day === today && <Badge tone="dim">today, still trading</Badge>}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
+                {[...data.days].reverse().map((d) => {
+                  const st = STATE_BADGE[dayState(d)];
+                  return (
+                    <tr key={d.day} className={cn('cursor-pointer border-t border-border/40 hover:bg-muted/40', day === d.day && 'bg-muted/60')}
+                      onClick={() => { setDay(day === d.day ? null : d.day); setOpened(null); }}>
+                      <td className="py-1.5"><When>{dayName(d.day)}</When></td>
+                      <td className="py-1.5 text-right"><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span> <span className="text-[11px] text-muted-foreground">{d.real.trades}</span></td>
+                      <td className="py-1.5 text-right">{d.replay ? <><span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> <span className="text-[11px] text-muted-foreground">{d.replay.trades}</span></> : <span className="text-muted-foreground">—</span>}</td>
+                      <td className="py-1.5 text-right"><DiffBadge real={d.real.net} replay={d.replay?.net ?? null} /></td>
+                      <td className="py-1.5 text-right">{d.real.byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
+                      <td className="py-1.5 pl-2">
+                        <span className="flex flex-wrap gap-1">
+                          {d.day < today && <Badge tone={st.tone}>{st.text}</Badge>}
+                          {bookOf(d) && <Badge tone="dim">{bookOf(d)} book</Badge>}
+                          {d.changes > 0 && <Badge tone="accent">{d.changes} setting change{d.changes === 1 ? '' : 's'}</Badge>}
+                          {d.day === today && <Badge tone="dim">today, still trading</Badge>}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -664,17 +858,21 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
           <p className="m-0 mt-1 text-[12px] text-muted-foreground">
             {dayRow.replayed.length
               ? `Replayed on the ${bookOf(dayRow)} book: ${dayRow.replayed.map((x) => `${names.get(x.account) ?? `account ${x.account}`} at ${clock(x.replayedAt)}`).join(', ')}.${dayRow.missing.length ? ` Not replayed: ${dayRow.missing.map((a) => names.get(a) ?? a).join(', ')}.` : ''}`
-              : 'This day is not replayed yet.'}
+              : `This day is not replayed with the ${withText} yet.`}
           </p>
         </Panel>
       )}
 
-      <Panel title={day ? `Setting changes · ${dayName(day)} session` : 'Setting changes'}>
-        <Timeline changes={changes} names={names} day={day} />
+      <Panel title="Replay runs">
+        <Runs data={runs} onCancel={(id) => void stop(id)} names={names} />
       </Panel>
 
-      <Panel title="Replay runs">
-        <Runs runs={runs} onCancel={(id) => void stop(id)} />
+      <Panel title="Replay log · saved by settings">
+        <SavedLog saved={saved} names={names} shown={w} onShow={(x) => { setW(x); setOpened(null); }} onLabel={(h, l) => void label(h, l)} />
+      </Panel>
+
+      <Panel title={day ? `Setting changes · ${dayName(day)} session` : 'Setting changes'}>
+        <Timeline changes={changes} names={names} day={day} />
       </Panel>
     </div>
   );

@@ -7,14 +7,15 @@ import type { Compare, DaySummary, ReplayTrade } from '@/api/replay';
  * a count opens its trades on both sides with their in and out; each day a row; the setting changes as a timeline.
  */
 
-const getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn();
+const getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn(), getSaved = vi.fn(), labelSaved = vi.fn();
 vi.mock('@/api/replay', async (orig) => ({
   ...(await orig<typeof import('@/api/replay')>()),
   getCompare: (...a: unknown[]) => getCompare(...a), getTrades: (...a: unknown[]) => getTrades(...a),
   getTimeline: (...a: unknown[]) => getTimeline(...a), getRuns: (...a: unknown[]) => getRuns(...a),
   askRun: (...a: unknown[]) => askRun(...a), cancelRun: (...a: unknown[]) => cancelRun(...a),
+  getSaved: (...a: unknown[]) => getSaved(...a), labelSaved: (...a: unknown[]) => labelSaved(...a),
 }));
-const { ReplayScreen, linesOf, sameOrDiff, sessionDayOf, pairTrades, groupChanges, insideDiff, valueText, dayName } = await import('@/components/report/ReplayScreen');
+const { ReplayScreen, linesOf, sameOrDiff, sessionDayOf, pairTrades, groupChanges, insideDiff, valueText, dayName, span, clockOf, timeLeft, groupDiffs } = await import('@/components/report/ReplayScreen');
 
 const zero = { n: 0, inr: 0 };
 const sum = (o: Omit<Partial<DaySummary>, 'byExit'> & { byExit?: Partial<DaySummary['byExit']> } = {}): DaySummary => ({
@@ -26,10 +27,21 @@ const rep = sum({ net: 160, profit: 180, loss: -20, charges: 10, trades: 3, wins
 const compare: Compare = {
   from: '2026-12-09', to: '2026-12-10', account: 1, accounts: [1],
   days: [
-    { day: '2026-12-09', real: sum(), replay: null, replayed: [], missing: [1], changes: 0 },
-    { day: '2026-12-10', real, replay: rep, replayed: [{ account: 1, book: '10s', replayedAt: 1, settingsAt: 1, note: '' }], missing: [], changes: 2 },
+    { day: '2026-12-09', real: sum(), replay: null, replayed: [], missing: [1], states: [{ account: 1, state: 'old-settings' }], changes: 0 },
+    { day: '2026-12-10', real, replay: rep, replayed: [{ account: 1, book: '10s', replayedAt: 1, settingsAt: 1, settingsHash: 'aaaaaaaaaaaaaaaa', own: false, note: '' }], missing: [], states: [{ account: 1, state: 'fresh' }], changes: 2 },
   ],
+  with: 'now', settingsNow: { 1: 'aaaaaaaaaaaaaaaa' },
+  plan: { fresh: 1, old: 1, missing: 0, toRun: 1, secondsPerDay: 60, measured: false, estimateSeconds: 60 },
   totals: { real, replay: rep, realOnReplayed: real, replayedDays: 1 },
+};
+const runsNone = { runs: [], worker: { alive: true, seenAt: 1, engine: 'study-1', note: '' }, secondsPerDay: 60, measured: false };
+const savedOld = {
+  hash: 'bbbbbbbbbbbbbbbb', account: 1, firstSeen: Date.parse('2026-12-14T12:57:00Z'), label: '', days: 1, ownDays: 1, from: '2026-12-09', to: '2026-12-09',
+  lastReplayedAt: 1, net: 42, trades: 7, current: false, changesToNowCount: 2,
+  changesToNow: [
+    { field: 'strategies.s1.config.takeProfitPct', before: 0.92, after: 0.94 },
+    { field: 'strategies.s2.config.takeProfitPct', before: 0.92, after: 0.94 },
+  ],
 };
 const trade = (o: Partial<ReplayTrade>): ReplayTrade => ({
   id: 'x', account: 1, day: '2026-12-10', side: 'PE', strike: 88_000, lots: 1, entryAt: Date.parse('2026-12-10T04:00:00Z'), entry: 40,
@@ -42,7 +54,8 @@ beforeEach(() => {
   getTimeline.mockResolvedValue({ from: '', to: '', changes: [
     { id: 1, at: Date.parse('2026-12-10T05:01:00Z'), kind: 'strategy', key: 'strategy:7', accountId: 1, field: 'config.takeProfitPct', before: 0.92, after: 0.94, source: 'watch', note: '' },
   ] });
-  getRuns.mockResolvedValue({ runs: [] });
+  getRuns.mockResolvedValue(runsNone);
+  getSaved.mockResolvedValue({ saved: [savedOld], settingsNow: { 1: 'aaaaaaaaaaaaaaaa' } });
   getTrades.mockImplementation((_r: unknown, _a: unknown, side: string) => Promise.resolve(
     side === 'real' ? { side, by: 'tgt', from: '', to: '', total: 1, trades: [trade({ id: 'C-1', netInr: 75 })] }
       : { side, by: 'tgt', from: '', to: '', total: 1, trades: [trade({ id: 'r-1', netInr: 90, strike: 87_500 })] },
@@ -72,10 +85,10 @@ describe('the Replay menu', () => {
     getCompare.mockRejectedValue(new Error('canceling statement due to statement timeout'));
     render(<ReplayScreen account={1} />);
     expect(await screen.findByText(/Could not read the trades/)).toBeTruthy();
-    askRun.mockResolvedValue({ run: {}, created: true });
+    askRun.mockResolvedValue({ run: { totalDays: 3 }, created: true, upToDate: false, reused: 4, estimateSeconds: 180 });
     fireEvent.click(screen.getByRole('button', { name: /Replay these days/ }));
     await waitFor(() => expect(askRun).toHaveBeenCalled());
-    expect(await screen.findByText(/Queued/)).toBeTruthy();
+    expect(await screen.findByText(/Queued 3 account-days \(about 3m\); 4 reused/)).toBeTruthy();
   });
 
   it('[critical] an exit card opens its trades, real and replay matched on one line each with in and out', async () => {
@@ -126,5 +139,58 @@ describe('the Replay menu', () => {
     expect(insideDiff('sessions', before, after)).toEqual(['13:00–14:00: pct 0.9 → 1']);
     expect(insideDiff('sessions', before, before.map((r) => ({ pct: r.pct, to: r.to, from: r.from })))).toEqual([]);
     expect(insideDiff('x', 1, 2)).toBeNull();
+  });
+
+  it('[critical] reuse: the button says what it will run and how long; nothing to run is "Up to date"; old settings are named, with a replay-again', async () => {
+    render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+    expect(await screen.findByRole('button', { name: /Replay again 1 account-day · about 1m/ })).toBeTruthy();
+    expect(screen.getByText(/1 day was replayed with older settings/)).toBeTruthy();
+    expect(screen.getAllByText('old settings').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('up to date').length).toBeGreaterThan(0);
+  });
+
+  it('nothing to run: the button is "Up to date" and cannot be pressed', async () => {
+    getCompare.mockResolvedValue({ ...compare, days: [compare.days[1]!], plan: { ...compare.plan, old: 0, toRun: 0, fresh: 1, estimateSeconds: 0 } });
+    render(<ReplayScreen account={1} />);
+    const b = await screen.findByRole('button', { name: /Up to date/ });
+    expect((b as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('[critical] the replay log: the old settings\' replay kept with its result and what differs from now; "Show this" puts it on the replay side', async () => {
+    render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+    expect(await screen.findByText('older settings')).toBeTruthy();
+    expect(screen.getAllByText('+₹42.00').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByRole('button', { name: /2 differences from now/ }));
+    expect(screen.getByText(/92% → 94%/)).toBeTruthy();
+    expect(screen.getByText(/2 strategies/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Show this' }));
+    await waitFor(() => expect(getCompare).toHaveBeenLastCalledWith(expect.anything(), 1, 'bbbbbbbbbbbbbbbb'));
+  });
+
+  it('[critical] a run shows its clock, what is left and when it should be done; a stopped worker is said plainly', async () => {
+    const now = Date.now();
+    getRuns.mockResolvedValue({
+      ...runsNone,
+      runs: [{ id: 1, kind: 'button', mode: 'now', from: '2026-12-09', to: '2026-12-10', accounts: [1, 2], status: 'running', doneDays: 2, totalDays: 8, currentDay: '2026-12-10', error: null, requestedAt: now - 130_000, startedAt: now - 120_000, finishedAt: null, reused: 0 }],
+    });
+    const { unmount } = render(<ReplayScreen account={1} />);
+    expect(await screen.findByText(/2\/8/)).toBeTruthy();
+    expect(screen.getByText(/^2:0\d$/)).toBeTruthy();
+    expect(screen.getByText('6m')).toBeTruthy(); // 60 s an account-day so far × 6 left
+    unmount();
+    getRuns.mockResolvedValue({ ...runsNone, worker: { alive: false, seenAt: null, engine: null, note: '' } });
+    render(<ReplayScreen account={1} />);
+    expect(await screen.findByText(/The replay worker is not running/)).toBeTruthy();
+  });
+
+  it('time in words', () => {
+    expect(span(45)).toBe('45s');
+    expect(span(360)).toBe('6m');
+    expect(span(4_800)).toBe('1h 20m');
+    expect(clockOf(125_000)).toBe('2:05');
+    expect(clockOf(3_725_000)).toBe('1:02:05');
+    const r = { status: 'queued', doneDays: 0, totalDays: 4, startedAt: null } as never;
+    expect(timeLeft(r, 0, 30)).toBe(120);
+    expect(groupDiffs(savedOld.changesToNow)).toEqual([{ what: 'Target', how: '92% → 94%', n: 2 }]);
   });
 });
