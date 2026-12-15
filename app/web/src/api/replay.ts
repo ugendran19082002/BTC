@@ -105,3 +105,23 @@ export const getCalendar = (account: number | null, w: With = 'now') => {
 export const getRuns = () => json<Runs>('/api/replay/runs');
 export const askRun = (r: Range, account: number | null, mode: 'now' | 'then' = 'now') => post<Asked>('/api/replay/runs', { ...r, account, mode });
 export const cancelRun = (id: number) => post<{ ok: true }>(`/api/replay/runs/${id}/cancel`, {});
+
+/**
+ * Burst buys in the replay (15 Dec 2026): worked out from every account's replayed stops, with today's burst-buy
+ * settings. One record per account and exit row, bought (`open`: not out yet) or skipped with why.
+ */
+export type BurstReplayRow = {
+  account: number; ruleNo: 1 | 2; side: 'CE' | 'PE'; triggerAt: number; buyAt: number; hits: number;
+  flow: number; blow: number | null; move4h: number | null; vol: number | null;
+  status: 'bought' | 'open' | 'skipped'; skipWhy: string | null;
+  symbol: string | null; strike: number | null; delta: number | null; leg: number | null; legs: number; lots: number;
+  entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null; netInr: number; chargesInr: number;
+};
+export type BurstSum = { net: number; loss: number; buys: number; legRows: number; wins: number; open: number; skipped: number };
+export type BurstDay = BurstSum & { day: string; counted: number[]; book: '10s' | '1m' | null; rows: BurstReplayRow[]; byRule: { 1: BurstSum; 2: BurstSum } };
+export type BurstReplay = {
+  from: string; to: string; account: number | null; with: With; accounts: number[];
+  rules: { 1: { on: boolean } | null; 2: { on: boolean } | null };
+  days: BurstDay[]; totals: BurstSum & { byRule: { 1: BurstSum; 2: BurstSum } };
+};
+export const getReplayBurst = (r: Range, account: number | null, w: With = 'now') => json<BurstReplay>(`/api/replay/burst?${q(r, account, { with: w })}`);
