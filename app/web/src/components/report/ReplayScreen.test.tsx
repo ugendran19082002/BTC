@@ -339,12 +339,12 @@ describe('the Replay menu', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Burst buys' }));
     const strip = await screen.findByLabelText('Burst buys in the replay');
     expect(getReplayBurst).toHaveBeenCalledWith(expect.objectContaining({ from: expect.any(String) }), 1, 'now');
-    expect(strip.textContent).toMatch(/Net \+₹50 · 1 buy, 1 of 2 rows in profit, loss −₹20 · 1 skipped/);
+    expect(strip.textContent).toMatch(/Net \+₹50\.00 · 1 buy, 1 of 2 rows in profit, loss −₹20\.00 · 1 skipped/);
     expect(strip.textContent).toMatch(/Replay \+ burst \+₹210 \(real \+₹100\)/);
     expect(strip.textContent).toMatch(/Rule 2: ₹0 · no buy/);
     // The day's row: the burst beside the replay, and the difference with it added (160 + 50 against 100).
     expect(screen.getByRole('columnheader', { name: 'Burst' })).toBeTruthy();
-    const day = within(screen.getByRole('table', { name: 'Day by day' })).getByText('+₹50').closest('tr')!;
+    const day = within(screen.getByRole('table', { name: 'Day by day' })).getByText('+₹50.00').closest('tr')!;
     expect(day.textContent).toMatch(/\+₹110/);
     // Every record of the range, the skipped one with its why; hidden on request.
     const list = screen.getByRole('table', { name: 'Burst buys' });
