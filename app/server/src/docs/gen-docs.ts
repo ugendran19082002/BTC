@@ -482,6 +482,10 @@ export const ENV_NOTES: Record<string, string> = {
   DESK_USER: 'Seeds the first sign-in user. Read once; afterwards the user lives in `auth_user`.',
   DESK_PASSWORD_HASH: 'Seeds the first user\'s password (scrypt hash from `npx tsx hash-password.mjs`). Never the password itself.',
   DESK_QUOTA_SAFE: 'Delta\'s rate limit met safely (2 Dec 2026). `on` (or 1, true, yes): an edit of a target or stop that Delta\'s rate limit refused leaves the order resting where it is -- no cancel-and-replace into the same refusal -- the position is not called unprotected while its stop rests, and the change is tried again just after the wait Delta named (`trading/engine.ts` `RATE_RETRY_MARGIN_MS`) instead of a back-off doubling to 60 s; and a strategy\'s time step that widens a stop waits while the account\'s quota is at 90% or more (`strategy/exit-steps.ts` `STOP_STEP_QUOTA_PCT`) -- the tighter stop rests meanwhile; a step that tightens a stop always goes on. Unset or anything else: as before. Read at start; a restart applies a change. Optional.',
+  REPLAY_READ_URL: 'The Replay menu\'s worker (`replay/worker.ts`, its own container, compose profile `replay`): the database URL its replays read through. Unset: built from DATABASE_URL\'s host with the read-only account `desk_ro` and DB_READONLY_PASSWORD; without that, DATABASE_URL itself (tests). Optional.',
+  REPLAY_CHILD: 'Set by the replay worker on the process it replays one account-day in (`replay/engine/run-one.ts`): `1` = a read-only replay -- no migrations, the market-day sums kept in memory. Not set by hand.',
+  REPLAY_CHILD_HEAP_MB: 'The replay worker: the heap of each account-day\'s replay process, MB (default 4500; the 10-second book takes a few GB). Optional.',
+  REPLAY_DAY_TIMEOUT_MS: 'The replay worker: the longest one account-day may take before it is given up and the run goes on, ms (default 45 minutes). Optional.',
   DESK_STOP_AT: 'Where a sold option\'s stop is judged. Unset, or anything but `desk`: the stop order rests at Delta at the stop itself, a limit 15% through armed by the mark, and Delta triggers it; the desk buys back only as the fallback -- the mark through the stop for two minutes with the position still held, or the mark at twice the stop (never past the backstop inside the close-out) (`trading/engine.ts` `EXCHANGE_STOP_WAIT_MS`). `desk`: the desk judges the stop on the offer and a backstop rests at Delta further out, as before 29 Nov 2026. Read at start; a restart applies a change. Optional.',
   DESK_SESSION_SECRET: 'Seals the authenticator secret, the recovery codes and the broker accounts\' API keys. Required for sign-in and for keeping an account; rotating it means setting up two-step sign-in again (`npm run auth -- reset-2fa`) and entering each API key again.',
   DESK_ALLOWED_ORIGINS: 'Extra origins, comma-separated, allowed to send a change besides the desk\'s own host. Normally empty.',
@@ -505,7 +509,9 @@ type EnvUse = { name: string; where: string[] };
 export function serverEnv(files: readonly string[] = repoFiles()): EnvUse[] {
   const uses = new Map<string, Set<string>>();
   // Not this file: its own comments name the pattern it looks for.
-  const src = files.filter((f) => f.startsWith('app/server/src/') && f.endsWith('.ts') && !f.startsWith('app/server/src/docs/'));
+  // Nor the replay engine's: its switches are how the replay worker hands one run's settings to the process that replays
+  // it (`replay/engine/setup.ts` `envOf`, from the saved settings), not anything an operator sets.
+  const src = files.filter((f) => f.startsWith('app/server/src/') && f.endsWith('.ts') && !f.startsWith('app/server/src/docs/') && !f.startsWith('app/server/src/replay/engine/'));
   for (const f of src) {
     const text = readFileSync(join(ROOT, f), 'utf8');
     for (const m of text.matchAll(/process\.env(?:\.([A-Z][A-Z0-9_]*)|\[['"]([A-Z][A-Z0-9_]*)['"]\])/g)) {

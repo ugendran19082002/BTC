@@ -237,6 +237,45 @@ services:
 
   # One-shot: tops the chain cache up with any day it is missing, then exits.
   # Schedule it from cron or a systemd timer after the 12:00 UTC settlement.
+  # The Replay menu's worker (15 Dec 2026): takes the screen's replay runs from the queue (replay_jobs) one at a time and
+  # replays each account-day in a child process of its own (app/server/src/replay/worker.ts). Reads the desk through the
+  # read-only account (desk_ro); writes only the replay tables. Low priority beside the desk: cpu_shares 128 (the api's
+  # 1024 wins any contest), at most one core, one day at a time.
+  # Off until asked for (profile "replay"): docker compose --profile replay up -d replay-worker
+  replay-worker:
+    image: btc-desk-api:${TAG:-latest}
+    profiles: ["replay"]
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["node", "app/server/dist/replay/worker.js"]
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      CHAIN_DB: /srv/data/chain.db
+      DATABASE_URL: postgres://desk:${POSTGRES_PASSWORD}@db:5432/btc_desk
+      DB_READONLY_PASSWORD: ${DB_READONLY_PASSWORD:-}
+      NODE_OPTIONS: --max-old-space-size=512
+      REPLAY_CHILD_HEAP_MB: "4300"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      disable: true
+    cpu_shares: 128
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 5G
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
   harvester:
     build:
       context: ..

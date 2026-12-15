@@ -36,15 +36,32 @@ const daysOf = (from: string, to: string) => { const out: string[] = []; for (le
 
 let stopping = false;
 
+/**
+ * The database the replay reads: the read-only account (`desk_ro`, deploy/db-readonly-role.sh) on the desk's own
+ * database -- REPLAY_READ_URL if given, else built from DATABASE_URL's host and DB_READONLY_PASSWORD. Without either,
+ * the desk's own URL (tests, a laptop).
+ */
+export function readOnlyUrl(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.REPLAY_READ_URL) return env.REPLAY_READ_URL;
+  if (env.DB_READONLY_PASSWORD && env.DATABASE_URL) {
+    const u = new URL(env.DATABASE_URL);
+    u.username = 'desk_ro'; u.password = encodeURIComponent(env.DB_READONLY_PASSWORD);
+    u.search = '?options=' + encodeURIComponent('-c default_transaction_read_only=on');
+    return u.toString();
+  }
+  return env.DATABASE_URL;
+}
+
 /** One account-day in a child process; its answer, or why there is none. */
 export function replayOneDay(job: Job, env: NodeJS.ProcessEnv = process.env): Promise<Answer> {
   const self = fileURLToPath(import.meta.url);
   const child = self.replace(/worker\.(ts|js)$/, (_m, ext: string) => `engine/run-one.${ext}`);
   return new Promise((resolve) => {
-    const readUrl = env.REPLAY_READ_URL ?? env.DATABASE_URL;
+    const readUrl = readOnlyUrl(env);
     const p = fork(child, [], {
       execArgv: [...process.execArgv.filter((a) => !a.startsWith('--max-old-space-size')), `--max-old-space-size=${CHILD_HEAP_MB}`],
-      env: { ...env, DATABASE_URL: readUrl, REPLAY_READ_URL: undefined, REPLAY_CHILD: '1' },
+      // The child gets the read-only URL only: no password of the desk's own account, none to build another from.
+      env: { ...env, DATABASE_URL: readUrl, REPLAY_READ_URL: undefined, DB_READONLY_PASSWORD: undefined, POSTGRES_PASSWORD: undefined, NODE_OPTIONS: undefined, REPLAY_CHILD: '1' },
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     });
     let err = '';

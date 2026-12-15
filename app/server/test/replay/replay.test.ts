@@ -259,3 +259,67 @@ test('[critical] the watcher: a list of objects whose keys Postgres keeps in ano
   await query(`UPDATE settings SET value = '{"on":true,"sessions":[{"zzzz":"13:00","pct":0.9,"a":10}]}' WHERE key = 'signal_move_exit@3'`);
   assert.equal(await C.watchTick(t0 + 180_000), 1, 'a real change is still seen');
 });
+
+test('[critical] the replay engine\'s settings come from the saved value alone: trend guard, move-exit OI skip and slow test, weekend delta; an account\'s own setting wins', async () => {
+  const E = await import('../../src/replay/engine/setup.js');
+  const seen = [
+    { kind: 'setting' as const, key: 'signal_trend_guard@7', account: 7, value: { on: true, pct: 3, minutes: 240 } },
+    { kind: 'setting' as const, key: 'signal_trend_guard', account: null, value: { on: false, pct: 5, minutes: 240 } },
+    { kind: 'setting' as const, key: 'signal_move_exit@7', account: 7, value: { on: true, pct: 0.8, minutes: 10, nearPct: 2, from: '07:00', to: null, oiSkip: { on: true, pct: 0, minutes: 30 }, slow: { on: true, pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null, minute: true } } },
+    { kind: 'setting' as const, key: 'signal_weekend_delta@7', account: 7, value: { on: true, am: 0.09, pm: 0.08 } },
+    { kind: 'strategy' as const, key: '70', account: 7, value: { enabled: true, name: '3m time', config: { trigger: 'signal', signal: { tf: '3m', methods: ['a'] }, delta: { max: 0.12 }, strikeBlocks: [{ at: '13:00', delta: { max: 0.1 } }] } } },
+  ];
+  const v = P.settingsOfAccount(seen, 7) as any;
+  assert.deepEqual(v.settings.signal_trend_guard, { on: true, pct: 3, minutes: 240 }, 'the account\'s own value, not the desk-wide one read after it');
+  const env = E.envOf(v, true);
+  assert.deepEqual(JSON.parse(env.NSKIP!), { trend: 3, trendMin: 240 });
+  assert.deepEqual(JSON.parse(env.MVSKIP!), { oiOver: 0, oiMin: 30 });
+  assert.deepEqual(JSON.parse(env.SLOWX!), { pct: 1.5, minutes: 90, nearPct: 1.7, from: '09:00', to: null, vwap: true });
+  assert.equal(env.Q10, '1');
+  const cats = [{ key: 'c1' }, { key: 'c2' }, { key: 'c5' }];
+  const fri = E.replayOf(v, 7, '2026-12-11', 0, cats).settings.accounts[0]!.delta;
+  const sat = E.replayOf(v, 7, '2026-12-12', 0, cats).settings.accounts[0]!.delta;
+  assert.deepEqual(fri, { start: 0.12, steps: [{ at: '13:00', value: 0.1 }] }, 'a weekday: the strategies\' own');
+  assert.deepEqual(sat, { start: 0.09, steps: [{ at: '13:00', value: 0.08 }] }, 'a Saturday: the weekend delta');
+});
+
+test('[critical] the worker: each account-day saved under its settings and reused after a stop; a failed day is said, the rest still saved; a day\'s own settings read back from the log', async () => {
+  const W = await import('../../src/replay/worker.js');
+  for (const r of await S.listRuns(100)) if (r.status === 'queued' || r.status === 'running') await S.cancelRun(r.id);
+  const now = await P.settingsNow([1]);
+  const h = now.get(1)!;
+  const asked: string[] = [];
+  const fake = async (job: { account: number; day: string; value: unknown }) => {
+    asked.push(job.day);
+    if (job.day === '2026-10-03') return { ok: false as const, error: 'no book' };
+    return { ok: true as const, book: '1m' as const, notes: ['n'], ms: 1, counts: {},
+      trades: [{ side: 'CE' as const, strike: 90000, lots: 1, entryAt: 1, entry: 10, exitAt: 2, exit: 1, by: 'tgt' as const, reason: 'option-tgt', netInr: 7.5, chargesInr: 0.5, method: 'm', tf: '3m' }] };
+  };
+  const work = ['2026-10-01', '2026-10-02', '2026-10-03'].map((day) => ({ account: 1, day }));
+  const a = await S.askRun('button', 'now', '2026-10-01', '2026-10-03', [1], { 1: h }, work, 0, 5_000);
+  const run = await S.takeRun(6_000);
+  assert.equal(run?.id, (a as any).run.id);
+  await W.doRun(run!, fake as any, () => 7_000);
+  assert.deepEqual(asked, ['2026-10-01', '2026-10-02', '2026-10-03']);
+  const done = (await S.listRuns(100)).find((r) => r.id === run!.id)!;
+  assert.equal(done.status, 'failed');
+  assert.match(done.error ?? '', /1 of 3 .*2026-10-03: no book/);
+  const days = await S.replayDays('2026-10-01', '2026-10-03', 1, new Map([[1, h]]));
+  assert.deepEqual(days.map((d) => d.day), ['2026-10-01', '2026-10-02']);
+  assert.equal(days[0]!.engine, P.ENGINE);
+  // Asked again (or picked up after a stop): the saved days are not run again.
+  asked.length = 0;
+  const b = await S.askRun('button', 'now', '2026-10-01', '2026-10-03', [1], { 1: h }, work, 0, 8_000);
+  await W.doRun((await S.takeRun(9_000))!, fake as any, () => 10_000);
+  assert.deepEqual(asked, ['2026-10-03']);
+  void b;
+  // `then`: a setting changed after the day is read as it was before the change.
+  const T = 4_000_000_000_000;
+  await query(`INSERT INTO settings (key, value) VALUES ('signal_replay_knob@1', '120') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  await query(`INSERT INTO settings_changes (at, kind, key, account_id, field, before, after, source, note) VALUES ($1, 'setting', 'signal_replay_knob@1', 1, '', '150', '120', 'watch', '')`, [T]);
+  const pick = (xs: { key: string; value: unknown }[]) => xs.find((x) => x.key === 'signal_replay_knob@1')?.value;
+  assert.equal(pick((await P.seenAt(T + 1)).seen), 120, 'after the change: as now');
+  assert.equal(pick((await P.seenAt(T - 1)).seen), 150, 'before it: the value it had');
+  await query(`DELETE FROM settings WHERE key = 'signal_replay_knob@1'`);
+  await query(`DELETE FROM settings_changes WHERE key = 'signal_replay_knob@1'`);
+});
