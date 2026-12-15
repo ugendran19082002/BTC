@@ -292,8 +292,8 @@ export type PlaceInput = {
   /** The signal a signal strategy traded (engine.ts `TradePlan.signal`). Never set from the ticket. */
   signal?: TradePlan['signal'];
   /**
-   * Sold to open -- the only way this desk trades (21 Oct 2026). `buy` is refused by the engine's gate (`SELL_ONLY`);
-   * it is named here only so a caller that asks for it is told no, rather than quietly sold.
+   * Sold to open -- the way this desk trades (21 Oct 2026). `buy` is refused by the engine's gate (`SELL_ONLY`), but for
+   * the burst buy's live rows (`origin: 'burst'`, 15 Dec 2026), which have their own gate.
    */
   action?: 'sell' | 'buy';
 };

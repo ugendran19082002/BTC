@@ -33,7 +33,7 @@ import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type Wipe
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
 import { BURST_BUY_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy } from '../strategy/burst-buy.js';
-import { burstWatch } from './burst-buy.js';
+import { BURST_FILL_MS, burstWatch, type BurstDesk } from './burst-buy.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
@@ -590,7 +590,32 @@ export class TradingService {
     return { ok: true, btcLevelDelta: this.btcLevelDeltaSetting };
   }
 
-  /** This account's burst buy as kept (strategy/burst-buy.ts, 15 Dec 2026); off until it is set, paper only. */
+  /**
+   * This account's desk as the burst buy's live rows use it (trading/burst-buy.ts, 15 Dec 2026): a row bought at a limit
+   * (`origin: 'burst'`, the engine's one buy; nothing put behind it), sold at the market by the desk's close, and read back.
+   */
+  get burstDesk(): BurstDesk {
+    return {
+      place: async (x) => {
+        const r = await this.place({
+          symbol: x.symbol, optionSide: x.side, strike: x.strike, expiryTs: x.expiryTs, lots: x.lots, action: 'buy', origin: 'burst', strategyName: x.name,
+          limitPrice: x.limitPrice, timeoutMs: BURST_FILL_MS, marketFallback: false, takeProfitPrice: null, stopPrice: null,
+        });
+        if (r.ok) return { ok: true, tradeId: r.state.tradeId };
+        const failures = r.precheck.ok ? [] : r.precheck.failures;
+        return { ok: false, why: failures.map((f) => f.message).join(' ') || r.state.note || 'refused' };
+      },
+      close: (tradeId, why) => this.close(tradeId, undefined, why),
+      trade: async (tradeId) => {
+        const rec = await this.store.get(tradeId);
+        if (!rec) return null;
+        const t = rec.state;
+        return { position: t.position, entrySize: t.entrySize, entryAvgPrice: t.entryAvgPrice, exitSize: t.exitSize, exitAvgPrice: t.exitAvgPrice, done: isDone(t), note: t.note };
+      },
+    };
+  }
+
+  /** This account's burst buy as kept (strategy/burst-buy.ts, 15 Dec 2026); off until it is set. */
   get burstBuySetting(): BurstBuy {
     return parseBurstBuy(accountSetting(this.settings, BURST_BUY_KEY, this.currentAccountId));
   }

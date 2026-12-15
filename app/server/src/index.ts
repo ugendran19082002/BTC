@@ -441,9 +441,13 @@ resumeSync().catch(warn('ledger-sync'));
 // The settings timeline (replay/changes.ts, 15 Dec 2026): every setting and strategy compared once a minute with the last look,
 // each changed field written with its old and new value. Only the process holding the desk lock looks.
 setInterval(() => { watchTick(Date.now()).catch(warn('settings-watch')); }, 60_000).unref();
-// The burst buy (trading/burst-buy.ts, 15 Dec 2026, paper): hits counted as each account's sales go flat; its open buys
+// The burst buy (trading/burst-buy.ts, 15 Dec 2026; paper or live by account): hits counted as each account's sales go flat; its open rows
 // walked through the 10-second book every 10 seconds. Only the process holding the desk lock counts and writes.
-const burst = startBurstWatch(dbDeps(() => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, rule: d.burstBuySetting }))));
+const burst = startBurstWatch(dbDeps(
+  () => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, rule: d.burstBuySetting })),
+  // A live row's desk: its account's, open or not now (a row bought before the account was closed is still followed).
+  (account) => tradingServices().find((d) => d.accountId === account)?.burstDesk ?? null,
+));
 setInterval(() => { burst.look().catch(warn('burst-buy')); }, 10_000).unref();
 // The paper log on the live tape: fills, stops and targets as they print (entry/live-grade.ts). Four looks a
 // second, and never two at once: a look still writing is not joined by another queued behind it.

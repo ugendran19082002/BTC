@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 
 /**
  * The burst buy (owner, 15 Dec 2026): 125 stops / move exits on one side in 3 minutes, flow calm, buy that side at 0.6
- * delta, out at +100%, −50%, 120 minutes held or the session's end. Paper: written down, nothing sent.
+ * delta, out at +100%, −50%, 120 minutes held or the session's end. Split into exit rows, each with its own target, stop,
+ * time and trail; paper (written down, nothing sent) or live (each row its own order on the desk).
  */
 
 const B = await import('../../src/strategy/burst-buy.js');
@@ -14,15 +15,26 @@ after(async () => { W.stopBurstWatch(); await closePool(); });
 const IST = (day: string, hm: string) => Date.parse(`${day}T${hm}:00+05:30`);
 const rule = { ...B.BURST_BUY_DEFAULT, on: true };
 
-test('[critical] the setting: off until set, paper only, every number checked; a bad one reads as off', () => {
+test('[critical] the setting: off until set, paper or live, every number checked per row; a bad one reads as off; one kept before the rows reads as its one row', () => {
   assert.equal(B.BURST_BUY_DEFAULT.on, false);
+  assert.equal(B.BURST_BUY_DEFAULT.mode, 'paper');
   assert.deepEqual(B.burstBuyProblems(rule), []);
-  assert.match(B.burstBuyProblems({ ...rule, mode: 'live' }).join(' '), /Paper only/);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, mode: 'live' }), []);
+  assert.match(B.burstBuyProblems({ ...rule, mode: 'real' }).join(' '), /Paper or live/);
   assert.equal(B.burstBuyProblems({ ...rule, hits: 5 }).length, 1);
-  assert.equal(B.burstBuyProblems({ ...rule, stopPct: 100 }).length, 1);
-  assert.deepEqual(B.burstBuyProblems({ ...rule, flowMax: null, holdMin: null }), [], 'flow check and time limit can be off');
+  const leg = B.BURST_BUY_DEFAULT.legs[0]!;
+  assert.match(B.burstBuyProblems({ ...rule, legs: [leg, { ...leg, stopPct: 100 }] }).join(' '), /^Row 2: the stop is 5% to 95%/);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, flowMax: null, legs: [{ lots: 4, targetPct: null, stopPct: null, holdMin: null, trail: null }] }), [], 'no target, stop or time: held to the end');
+  assert.match(B.burstBuyProblems({ ...rule, legs: [] }).join(' '), /1 to 6 exit rows/);
+  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...leg, lots: 300 }, { ...leg, lots: 300 }] }).join(' '), /at most 500 \(now 600\)/);
+  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...leg, stopPct: null, trail: { move: 10, by: 5, unit: 'pt' } }] }).join(' '), /a trail moves the stop: give the stop too/);
+  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...leg, trail: { move: 10, by: 5, unit: 'x' } }] }).join(' '), /points or %/);
   assert.equal(B.parseBurstBuy(JSON.stringify({ ...rule, delta: 2 })).on, false);
   assert.deepEqual(B.parseBurstBuy(JSON.stringify(rule)), rule);
+  // As kept on 15 Dec before the rows (High's): one row, nothing lost.
+  const old = { on: true, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, delta: 0.6, lots: 100, targetPct: 100, stopPct: 50, holdMin: null, lastEntry: '17:20' };
+  assert.deepEqual(B.parseBurstBuy(JSON.stringify(old)).legs, [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: null, trail: null }]);
+  assert.equal(B.parseBurstBuy(JSON.stringify(old)).on, true);
 });
 
 test('[critical] the trigger: 125 on one side within 3 minutes, once per 30 minutes per side, the buy at the next minute, none from 17:20', () => {
@@ -70,14 +82,33 @@ test('the strike: the session\'s own contract, the side\'s delta nearest 0.6, wi
   assert.equal(B.pickBurstStrike(book, 'PE', '151226', 0.6)?.symbol, 'P-BTC-45600-151226');
 });
 
-test('[critical] out at the first of: time held, target, stop, the session\'s end', () => {
+test('[critical] out at the first of: time held, target, stop, the session\'s end; a blank one not checked', () => {
   const t = IST('2026-12-15', '10:03'), end = B.sessionEndOf('151226');
+  const leg = B.BURST_BUY_DEFAULT.legs[0]!;
   assert.equal(end, IST('2026-12-15', '17:29'));
-  assert.equal(B.burstExitAt(rule, 100, t, end, t + 60_000, 199), null);
-  assert.equal(B.burstExitAt(rule, 100, t, end, t + 60_000, 200), 'target');
-  assert.equal(B.burstExitAt(rule, 100, t, end, t + 60_000, 50), 'stop');
-  assert.equal(B.burstExitAt(rule, 100, t, end, t + 120 * 60_000, 250), 'time', 'the time limit is read first, as studied');
-  assert.equal(B.burstExitAt({ ...rule, holdMin: null }, 100, t, end, end, 120), 'end');
+  assert.equal(B.burstExitAt(leg, 100, t, end, t + 60_000, 199), null);
+  assert.equal(B.burstExitAt(leg, 100, t, end, t + 60_000, 200), 'target');
+  assert.equal(B.burstExitAt(leg, 100, t, end, t + 60_000, 50), 'stop');
+  assert.equal(B.burstExitAt(leg, 100, t, end, t + 120 * 60_000, 250), 'time', 'the time limit is read first, as studied');
+  const bare = { lots: 4, targetPct: null, stopPct: null, holdMin: null, trail: null };
+  assert.equal(B.burstExitAt(bare, 100, t, end, t + 300 * 60_000, 900), null, 'no target, no stop, no time: held');
+  assert.equal(B.burstExitAt(bare, 100, t, end, t + 300 * 60_000, 1), null);
+  assert.equal(B.burstExitAt(bare, 100, t, end, end, 120), 'end');
+});
+
+test('[critical] the trail: for every whole move over the price bought (its best bid), the stop up a step; points or %', () => {
+  const pt = { lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 20, by: 10, unit: 'pt' as const } };
+  assert.equal(B.burstStopAt(pt, 100, 100), 50);
+  assert.equal(B.burstStopAt(pt, 100, 119), 50, 'not a whole move yet');
+  assert.equal(B.burstStopAt(pt, 100, 120), 60);
+  assert.equal(B.burstStopAt(pt, 100, 165), 80, 'three moves: three steps');
+  const pct = { ...pt, trail: { move: 50, by: 40, unit: 'pct' as const } };
+  assert.equal(B.burstStopAt(pct, 200, 300), 180, '+50% once: the stop up 40% of 200');
+  assert.equal(B.burstStopAt({ ...pt, stopPct: null }, 100, 500), null);
+  const t = IST('2026-12-15', '10:03'), end = B.sessionEndOf('151226');
+  assert.equal(B.burstExitAt(pt, 100, t, end, t + 60_000, 81, 165), null);
+  assert.equal(B.burstExitAt(pt, 100, t, end, t + 60_000, 80, 165), 'trail', 'the stop moved up by the trail, then reached');
+  assert.equal(B.burstExitAt(pt, 100, t, end, t + 60_000, 50, 110), 'stop', 'never moved: the stop itself');
 });
 
 test('[critical] the watcher: a burst writes a paper buy per account with the rule on (flow not calm: skipped, with why), followed to its exit; nothing when off', async () => {
@@ -118,10 +149,10 @@ test('[critical] the watcher: a burst writes a paper buy per account with the ru
   assert.equal(list.length, 1);
   assert.equal(list[0]!.exitWhy, 'target');
   assert.deepEqual(await W.burstRows(2, t0 - 1, now + 1).then((xs) => xs.map((r) => r.status)), ['skipped'], 'each account its own');
-  // Totals: a buy is open or closed; a skipped trigger is not a buy.
-  const open = { ...list[0]!, status: 'open' as const, netInr: null, openNetInr: -120 };
+  // Totals: a buy (its rows together) is open or closed; a skipped trigger is not a buy.
+  const open = { ...list[0]!, id: 99, leg: 2, status: 'open' as const, netInr: null, openNetInr: -120 };
   const t = W.burstTotals([...list, ...(await W.burstRows(2, t0 - 1, now + 1)), open]);
-  assert.deepEqual([t.bought, t.open, t.skipped, t.closed, t.wins, Math.round(t.net), t.openNet], [2, 1, 1, 1, 1, Math.round(x!.net_inr), -120]);
+  assert.deepEqual([t.bought, t.rows, t.open, t.skipped, t.closed, t.wins, Math.round(t.net), t.openNet], [1, 2, 1, 1, 1, 1, Math.round(x!.net_inr), -120]);
   await query('DELETE FROM burst_buys');
 });
 
@@ -133,4 +164,127 @@ test('[critical] not the live desk (no desk lock): nothing counted, nothing writ
   for (let i = 0; i < 200; i++) w.noteClose(IST('2026-12-15', '10:00') + i, 'CE', 'stop_loss', null);
   assert.equal(w.counter.count('CE', IST('2026-12-15', '10:01'), 3), 0);
   assert.equal(await w.look(), 0);
+});
+
+const BOOK = [{ symbol: 'C-BTC-45000-151226', bid: 95, ask: 100, delta: 0.6, spot: 45300 }];
+const calm = async (from: number, to: number) => { const out = []; for (let a = from; a < to; a += 60_000) out.push({ at: a, buy: 50, sell: 50 }); return out; };
+type Row = { leg: number; status: string; lots: number; exit: number | null; exit_why: string | null; peak: number | null; trade_id: string | null; skip_why: string | null; entry: number | null };
+const legRows = () => rows<Row>('SELECT leg, status, lots, exit, exit_why, peak, trade_id, skip_why, entry FROM burst_buys WHERE leg IS NOT NULL ORDER BY leg');
+
+test('[critical] the rows (owner\'s example): 12 lots in 3 rows -- 4 and 4 at +100%, 4 held to the end with no target -- each sold on its own; one trails its stop', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  let now = e;
+  const quotes: { at: number; bid: number; spot: number }[] = [];
+  const legs = [
+    { lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null },
+    { lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null },
+    { lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 50, by: 50, unit: 'pct' as const } },
+  ];
+  const w = W.startBurstWatch({
+    now: () => now, accounts: () => [{ id: 1, rule: { ...rule, legs } }], inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async (_s, after, upTo) => quotes.filter((q) => q.at > after && q.at <= upTo),
+  });
+  await w.buy('CE', e - 30_000, 130, e);
+  assert.deepEqual((await legRows()).map((r) => [r.leg, r.status, r.lots, r.entry]), [[1, 'open', 4, 100], [2, 'open', 4, 100], [3, 'open', 4, 100]]);
+  // 100 → 210: rows 1 and 2 at their target; row 3 has no target, its stop trailed up two steps (+50% twice: 50 → 150).
+  quotes.push({ at: e + 10_000, bid: 160, spot: 1 }, { at: e + 20_000, bid: 210, spot: 1 });
+  now = e + 30_000;
+  assert.equal(await w.look(), 2);
+  let r = await legRows();
+  assert.deepEqual(r.map((x) => [x.leg, x.status, x.exit, x.exit_why]), [[1, 'closed', 160, null], [2, 'closed', 160, null], [3, 'open', null, null]].map((x, i) => i < 2 ? [x[0], 'closed', 210, 'target'] : x));
+  assert.equal(r[2]!.peak, 210);
+  const shown = (await W.burstRows(1, e - 60_000, now + 1)).find((x) => x.leg === 3)!;
+  assert.equal(shown.stopNow, 150, 'its stop now, as the screen shows it');
+  // Back down to 150: the trailed stop sells row 3 -- not the end of the session, and not its own −50%.
+  quotes.push({ at: e + 40_000, bid: 170, spot: 1 }, { at: e + 50_000, bid: 150, spot: 1 });
+  now = e + 60_000;
+  assert.equal(await w.look(), 1);
+  r = await legRows();
+  assert.deepEqual([r[2]!.status, r[2]!.exit, r[2]!.exit_why], ['closed', 150, 'trail']);
+  const t = W.burstTotals(await W.burstRows(1, e - 60_000, now + 1));
+  assert.deepEqual([t.bought, t.rows, t.closed, t.wins], [1, 3, 3, 3]);
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
+test('[critical] live: each row its own buy on the desk at the offer + 2%, its fill what it cost; at its exit the desk closes it, at the close\'s fill; refused or not filled: said, nothing followed', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  let now = e;
+  const quotes: { at: number; bid: number; spot: number }[] = [];
+  type T = { position: number; entrySize: number; entryAvgPrice: number | null; exitSize: number; exitAvgPrice: number | null; done: boolean; note: string | null };
+  const trades = new Map<string, T>();
+  const placed: { lots: number; limitPrice: number; name: string; expiryTs: number }[] = [], closed: string[] = [];
+  let n = 0;
+  const desk: import('../../src/trading/burst-buy.js').BurstDesk = {
+    place: async (x) => {
+      placed.push({ lots: x.lots, limitPrice: x.limitPrice, name: x.name, expiryTs: x.expiryTs });
+      if (x.lots === 9) return { ok: false, why: 'Needs $95.00 to buy, have $10.00.' };
+      const id = `T${++n}`;
+      trades.set(id, { position: 0, entrySize: 0, entryAvgPrice: null, exitSize: 0, exitAvgPrice: null, done: false, note: null });
+      return { ok: true, tradeId: id };
+    },
+    close: async (id) => { closed.push(id); },
+    trade: async (id) => trades.get(id) ?? null,
+  };
+  const legs = [{ lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null }, { lots: 9, targetPct: 100, stopPct: 50, holdMin: null, trail: null }, { lots: 3, targetPct: null, stopPct: 50, holdMin: 60, trail: null }];
+  const w = W.startBurstWatch({
+    now: () => now, accounts: () => [{ id: 1, rule: { ...rule, mode: 'live' as const, legs } }], desk: (a) => (a === 1 ? desk : null), inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async (_s, after, upTo) => quotes.filter((q) => q.at > after && q.at <= upTo),
+  });
+  await w.buy('CE', e - 30_000, 130, e);
+  assert.deepEqual(placed.map((p) => [p.lots, p.limitPrice, p.name]), [[4, 102, 'Burst buy CE row 1/3'], [9, 102, 'Burst buy CE row 2/3'], [3, 102, 'Burst buy CE row 3/3']]);
+  assert.equal(placed[0]!.expiryTs, Date.parse('2026-12-15T12:00:00Z'), 'the day\'s contract, 17:30 IST');
+  let r = await legRows();
+  assert.deepEqual(r.map((x) => [x.leg, x.status, x.trade_id]), [[1, 'open', 'T1'], [2, 'skipped', null], [3, 'open', 'T2']]);
+  assert.match(r[1]!.skip_why!, /^Delta refused the buy: Needs \$95/);
+  // Not filled yet: nothing judged, even at the target.
+  quotes.push({ at: e + 10_000, bid: 205, spot: 1 });
+  now = e + 15_000;
+  assert.equal(await w.look(), 0);
+  assert.deepEqual(closed, []);
+  // T1 filled 4 at 101; T2's 30 s ran out with nothing: not filled.
+  trades.set('T1', { position: 4, entrySize: 4, entryAvgPrice: 101, exitSize: 0, exitAvgPrice: null, done: false, note: null });
+  trades.set('T2', { position: 0, entrySize: 0, entryAvgPrice: null, exitSize: 0, exitAvgPrice: null, done: true, note: 'entry timed out' });
+  quotes.push({ at: e + 20_000, bid: 203, spot: 1 });
+  now = e + 25_000;
+  assert.equal(await w.look(), 0);
+  r = await legRows();
+  assert.deepEqual([r[0]!.status, r[0]!.entry, r[0]!.exit_why], ['closing', 101, 'target'], 'at +100% of its own fill (202): the desk asked to close');
+  assert.deepEqual(closed, ['T1']);
+  assert.deepEqual([r[2]!.status, r[2]!.skip_why], ['skipped', 'not filled on Delta: entry timed out']);
+  // The close filled at 200: the row closed at that price.
+  trades.set('T1', { position: 0, entrySize: 4, entryAvgPrice: 101, exitSize: 4, exitAvgPrice: 200, done: true, note: null });
+  now = e + 35_000;
+  assert.equal(await w.look(), 1);
+  const [x] = await rows<{ status: string; exit: number; exit_why: string; gross_inr: number }>('SELECT status, exit, exit_why, gross_inr FROM burst_buys WHERE leg = 1');
+  assert.deepEqual([x!.status, x!.exit, x!.exit_why], ['closed', 200, 'target']);
+  assert.equal(Math.round(x!.gross_inr), Math.round((200 - 101) * 4 * 0.001 * 85));
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
+test('[critical] live, closed on the desk by anything else (a square off): read off its trade as closed by the desk; live with no desk running: skipped, nothing sent', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  const trades = new Map([['T9', { position: 0, entrySize: 0, entryAvgPrice: null as number | null, exitSize: 0, exitAvgPrice: null as number | null, done: false, note: null }]]);
+  const desk = { place: async () => ({ ok: true as const, tradeId: 'T9' }), close: async () => undefined, trade: async (id: string) => trades.get(id) ?? null };
+  const live = { ...rule, mode: 'live' as const };
+  const w = W.startBurstWatch({
+    now: () => e + 60_000, accounts: () => [{ id: 1, rule: live }, { id: 2, rule: live }], desk: (a) => (a === 1 ? desk : null), inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => [],
+  });
+  await w.buy('CE', e - 30_000, 130, e);
+  const skipped = await rows<{ skip_why: string }>("SELECT skip_why FROM burst_buys WHERE broker_account_id = 2");
+  assert.match(skipped[0]!.skip_why, /desk is not running here: nothing sent/);
+  trades.set('T9', { position: 0, entrySize: 100, entryAvgPrice: 100, exitSize: 100, exitAvgPrice: 120, done: true, note: null });
+  assert.equal(await w.look(), 1);
+  const [x] = await rows<{ status: string; exit: number; exit_why: string }>('SELECT status, exit, exit_why FROM burst_buys WHERE broker_account_id = 1');
+  assert.deepEqual([x!.status, x!.exit, x!.exit_why], ['closed', 120, 'desk']);
+  w.stop();
+  await query('DELETE FROM burst_buys');
 });

@@ -19,25 +19,51 @@
  *    nearest `delta`, bought at the offer;
  *  - out at the first of: the bid at +`targetPct`%, the bid at −`stopPct`%, `holdMin` minutes held, the session's end.
  *
- * Kept per account (`BURST_BUY_KEY`): each account with it on writes down its own buy of `lots`. Off until switched on.
+ * The buy is split into exit rows (`legs`, owner 15 Dec 2026: "1 row add ... total 12 split 3, 2 lot tgt 100%, 1 lot held
+ * end no tgt"): each row its own lots, target, stop and time held, each a blank (null) for none -- a row with none is held
+ * to the session's end. All rows are bought together at the one price; each is sold on its own.
+ *
+ * Each row may trail its stop (owner, 15 Dec 2026: "trailing SL 2 field move point, trailing point, pt / %, every row"): for
+ * every `move` the bid has gone over the price bought (at its best), the stop goes up by `by` -- both in points or both in
+ * % of the price bought. A trail needs a stop to move.
+ *
+ * Paper or live (owner, 15 Dec 2026: "paper trade vena, live trade panunum"): on paper each row is priced and followed, no
+ * order sent; live, each row is its own order on Delta, bought at the offer (the engine's one opening in its sell-only
+ * gate: `origin: 'burst'`), and sold by the desk's close when its exit is reached on the 10-second book.
+ *
+ * Kept per account (`BURST_BUY_KEY`): each account with it on buys its own rows' lots. Off until switched on.
+ * A setting kept before the rows (one `lots`, `targetPct`, `stopPct`, `holdMin`) reads as one row.
  */
+/** A row's trailing stop: for every `move` over the price bought, the stop up by `by`; points, or % of the price bought. */
+export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' };
+export type BurstLeg = {
+  lots: number;
+  /** +% over the price bought; null: no target. */
+  targetPct: number | null;
+  /** −% under the price bought; null: no stop. */
+  stopPct: number | null;
+  /** Minutes held before it is sold whatever the price; null: to the target, the stop or the session's end. */
+  holdMin: number | null;
+  /** null: the stop stays where it was put. */
+  trail: BurstTrail | null;
+};
+export const BURST_LEGS_MAX = 6;
 export type BurstBuy = {
   on: boolean;
-  /** Paper only: priced and followed, no order sent. */
-  mode: 'paper';
+  /** Paper: priced and followed, no order sent. Live: each row bought and sold on Delta. */
+  mode: 'paper' | 'live';
   hits: number; windowMin: number; rearmMin: number;
   /** The flow-calm line; null: not checked. */
   flowMax: number | null;
-  delta: number; lots: number;
-  targetPct: number; stopPct: number;
-  /** Minutes held before it is sold whatever the price; null: held to the target, the stop or the session's end. */
-  holdMin: number | null;
+  delta: number;
+  /** The exit rows, 1 to `BURST_LEGS_MAX`; the buy is their lots together. */
+  legs: BurstLeg[];
   /** No buy from this time on (IST, HH:MM). */
   lastEntry: string;
 };
 export const BURST_BUY_KEY = 'signal_burst_buy';
 export const BURST_BUY_DEFAULT: BurstBuy = {
-  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, delta: 0.6, lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, lastEntry: '17:20',
+  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
 };
 /** The session's end: an open buy is sold here at the latest (IST minutes; the daily contract expires at 17:30). */
 export const BURST_SESSION_END_MIN = 17 * 60 + 29;
@@ -46,30 +72,67 @@ const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const num = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
 const int = (n: unknown, lo: number, hi: number): n is number => num(n, lo, hi) && Number.isInteger(n);
 
+/** A setting kept before the exit rows (one `lots` / `targetPct` / `stopPct` / `holdMin`): its one row. Anything else as it is. */
+function withLegs(x: unknown): unknown {
+  if (!x || typeof x !== 'object' || 'legs' in x) return x;
+  const { lots, targetPct, stopPct, holdMin, ...rest } = x as Record<string, unknown>;
+  return { ...rest, legs: [{ lots, targetPct, stopPct, holdMin, trail: null }] };
+}
+/** What is wrong with one exit row (`n` from 1), in words. */
+function legProblems(l: unknown, n: number): string[] {
+  if (!l || typeof l !== 'object') return [`Row ${n}: give its lots.`];
+  const v = l as Partial<BurstLeg>, bad: string[] = [];
+  if (!int(v.lots, 1, 500)) bad.push(`Row ${n}: the lots are a whole number, 1 to 500.`);
+  if (v.targetPct !== null && !num(v.targetPct, 5, 2_000)) bad.push(`Row ${n}: the target is 5% to 2,000% over the price bought, or blank (none).`);
+  if (v.stopPct !== null && !num(v.stopPct, 5, 95)) bad.push(`Row ${n}: the stop is 5% to 95% under the price bought, or blank (none).`);
+  if (v.holdMin !== null && !int(v.holdMin, 1, 1_440)) bad.push(`Row ${n}: held at most 1 to 1,440 whole minutes, or blank (to the session's end).`);
+  const t = (v as { trail?: unknown }).trail;
+  if (t !== null && t !== undefined) {
+    const x = t as Partial<BurstTrail>;
+    if (x.unit !== 'pt' && x.unit !== 'pct') bad.push(`Row ${n}: the trail is in points or %.`);
+    else if (!num(x.move, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000) || !num(x.by, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000)) {
+      bad.push(x.unit === 'pct' ? `Row ${n}: the trail's move and step are 1% to 1,000%.` : `Row ${n}: the trail's move and step are 0.1 to 100,000 points.`);
+    }
+    if (v.stopPct === null) bad.push(`Row ${n}: a trail moves the stop: give the stop too.`);
+  }
+  return bad;
+}
 /** What is wrong with a setting, in words; empty when it can be kept. */
-export function burstBuyProblems(x: unknown): string[] {
+export function burstBuyProblems(raw: unknown): string[] {
+  const x = withLegs(raw);
   if (!x || typeof x !== 'object') return ['Give the switch and the numbers.'];
   const v = x as Partial<Omit<BurstBuy, 'mode'>> & { mode?: unknown };
   const bad: string[] = [];
   if (typeof v.on !== 'boolean') bad.push('The switch is on or off.');
-  if (v.mode !== 'paper') bad.push('Paper only for now: each buy is priced and written down, no order is sent.');
+  if (v.mode !== 'paper' && v.mode !== 'live') bad.push('Paper or live.');
   if (!int(v.hits, 10, 2_000)) bad.push('The hits are a whole number, 10 to 2,000.');
   if (!int(v.windowMin, 1, 30)) bad.push('The hits are counted over 1 to 30 whole minutes.');
   if (!int(v.rearmMin, 0, 600)) bad.push('Again on the same side after 0 to 600 whole minutes.');
   if (v.flowMax !== null && !num(v.flowMax, 0, 100)) bad.push('The flow line is 0 to 100, or off.');
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
-  if (!int(v.lots, 1, 500)) bad.push('The lots are a whole number, 1 to 500.');
-  if (!num(v.targetPct, 5, 2_000)) bad.push('The target is 5% to 2,000% over the price bought.');
-  if (!num(v.stopPct, 5, 95)) bad.push('The stop is 5% to 95% under the price bought.');
-  if (v.holdMin !== null && !int(v.holdMin, 1, 1_440)) bad.push('Held at most 1 to 1,440 whole minutes, or to the session\'s end.');
+  if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
+  else {
+    v.legs.forEach((l, i) => bad.push(...legProblems(l, i + 1)));
+    const total = v.legs.reduce((t, l) => t + (Number((l as BurstLeg | null)?.lots) || 0), 0);
+    if (total > 500) bad.push(`The rows' lots together are at most 500 (now ${total}).`);
+  }
   if (typeof v.lastEntry !== 'string' || !HM.test(v.lastEntry)) bad.push('The last buy is a time, HH:MM (IST).');
   return bad;
 }
-/** Only the setting's own fields, as kept. */
-export const keptBurstBuy = (v: BurstBuy): BurstBuy => ({
-  on: v.on, mode: 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, delta: v.delta, lots: v.lots,
-  targetPct: v.targetPct, stopPct: v.stopPct, holdMin: v.holdMin, lastEntry: v.lastEntry,
-});
+/** Only the setting's own fields, as kept (a setting from before the rows as its one row). */
+export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
+  const v = withLegs(raw) as BurstBuy;
+  return {
+    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, delta: v.delta,
+    legs: v.legs.map((l) => ({
+      lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
+      trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
+    })),
+    lastEntry: v.lastEntry,
+  };
+};
+/** The lots of a buy: its rows' together. */
+export const burstLots = (s: Pick<BurstBuy, 'legs'>): number => s.legs.reduce((t, l) => t + l.lots, 0);
 /** A kept setting, read: anything that will not read is off. */
 export function parseBurstBuy(raw: string | null | undefined): BurstBuy {
   if (!raw) return BURST_BUY_DEFAULT;
@@ -147,11 +210,29 @@ export function sessionEndOf(contract: string): number {
   const iso = `20${contract.slice(4, 6)}-${contract.slice(2, 4)}-${contract.slice(0, 2)}`;
   return Date.parse(`${iso}T00:00:00Z`) - 19_800_000 + BURST_SESSION_END_MIN * 60_000;
 }
-/** Why an open buy is sold at a quote, or null: held. Checked in this order, as studied: time, target, stop, session end. */
-export function burstExitAt(s: Pick<BurstBuy, 'targetPct' | 'stopPct' | 'holdMin'>, entry: number, entryAt: number, endAt: number, at: number, bid: number): 'time' | 'target' | 'stop' | 'end' | null {
+/**
+ * A row's stop now: put at −`stopPct`% under the price bought, and with a trail up `by` for every whole `move` its best bid
+ * (`peak`) has gone over that price. Null: no stop.
+ */
+export function burstStopAt(s: Pick<BurstLeg, 'stopPct' | 'trail'>, entry: number, peak: number): number | null {
+  if (s.stopPct === null) return null;
+  const base = entry * (1 - s.stopPct / 100);
+  const t = s.trail;
+  if (!t) return base;
+  const abs = (v: number) => (t.unit === 'pct' ? entry * v / 100 : v);
+  const steps = Math.floor((peak - entry) / abs(t.move) + 1e-9);
+  return steps > 0 ? base + steps * abs(t.by) : base;
+}
+/**
+ * Why an open row is sold at a quote, or null: held. Checked in this order, as studied: time, target, stop, session end; a
+ * blank one is not checked. `peak`: its best bid so far, this one counted (for the trail); a stop moved up by the trail
+ * and then reached is 'trail'.
+ */
+export function burstExitAt(s: BurstLeg, entry: number, entryAt: number, endAt: number, at: number, bid: number, peak = Math.max(entry, bid)): 'time' | 'target' | 'stop' | 'trail' | 'end' | null {
   if (s.holdMin !== null && at >= entryAt + s.holdMin * 60_000) return 'time';
-  if (bid >= entry * (1 + s.targetPct / 100)) return 'target';
-  if (bid <= entry * (1 - s.stopPct / 100)) return 'stop';
+  if (s.targetPct !== null && bid >= entry * (1 + s.targetPct / 100)) return 'target';
+  const stop = burstStopAt(s, entry, Math.max(peak, bid));
+  if (stop !== null && bid <= stop) return stop > entry * (1 - (s.stopPct ?? 0) / 100) + 1e-9 ? 'trail' : 'stop';
   if (at >= endAt) return 'end';
   return null;
 }

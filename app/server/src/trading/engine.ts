@@ -121,7 +121,8 @@ export function chaseFloor(bid: number, ask: number | null, maxSpreadPct: number
 /** What an alarm is (`EngineDeps.onAlarm`): an exit filled far from its level, the trade's own alarm, or a notice. */
 export type AlarmKind = 'slippage' | 'state' | 'notice';
 
-export type TradeOrigin = 'manual' | 'strategy' | 'best-pick';
+/** Who placed a trade. `burst`: the burst buy's live row (trading/burst-buy.ts, 15 Dec 2026), the one trade this desk buys to open. */
+export type TradeOrigin = 'manual' | 'strategy' | 'best-pick' | 'burst';
 
 export type TradeSignal = {
   method: string; n: number; name: string; mode: 'mtf' | 'single'; tf: string; dir: 1 | -1; triggerTime: number;
@@ -1138,9 +1139,15 @@ export class TradeEngine {
      * This desk sells options and buys them back; it does not buy one to hold (owner, 21 Oct 2026: "I only sell and exit
      * -- no BUY entries"). A plan to buy is refused here, whoever asks, before anything is sent.
      */
-    if (plan.action === 'buy') {
+    if (plan.action === 'buy' && plan.origin !== 'burst') {
       return { ok: false, failures: [{ code: 'SELL_ONLY', message: 'This desk only sells options: buying one to hold is not taken.' }] };
     }
+    /*
+     * The one buy it takes (owner, 15 Dec 2026: "paper trade vena, live trade panunum"): the burst buy's live row, placed by
+     * its watcher (trading/burst-buy.ts) and sold by it. Its own checks -- a sale's (margin at leverage, the short cap, the
+     * worst case at a stop) do not fit a bought option, whose most to lose is what is paid for it.
+     */
+    if (plan.action === 'buy') return this.burstBuyGate(plan, quote, size, held, balance, product);
     /*
      * "Already holding" is about who is asking (0011). A strategy is refused
      * only when it already holds this contract itself -- another strategy's
@@ -1216,6 +1223,30 @@ export class TradeEngine {
       return judged.ok ? { ok: false, failures: [failure] } : { ok: false, failures: [...judged.failures, failure] };
     }
     return judged;
+  }
+
+  /**
+   * The burst buy's gate: trading on, no entry block (the session loss limit and the like), a fresh book with an offer, a
+   * price to buy at, no short held on the contract (Delta nets: a buy would close it, not open), and the premium plus
+   * charges within the balance.
+   */
+  private burstBuyGate(plan: TradePlan, quote: Quote | null, size: number, held: number, balance: number | null, product: ProductSpec | null): PrecheckResult {
+    const failures: Failure[] = [];
+    const refuse = (code: Failure['code'], message: string) => { failures.push({ code, message }); };
+    if (this.d.tradingEnabled === false) refuse('KILL_SWITCH', 'Trading is switched off.');
+    const block = this.d.entryBlock?.() ?? null;
+    if (block) refuse('SESSION_LOSS_LIMIT', block);
+    if (!this.feedHealthy()) refuse('FEED_DOWN', 'Price feed is not connected.');
+    if (!quote || !(quote.ask && quote.ask > 0)) refuse('NO_QUOTE', 'No offer on the book to buy at.');
+    else if (this.now() - quote.ts > STALE_QUOTE_RETRY_WITHIN_MS) refuse('STALE_QUOTE', 'The book is stale.');
+    const price = plan.entry.type === 'limit' ? plan.entry.limitPrice ?? null : quote?.ask ?? null;
+    if (price === null || !(price > 0)) refuse('NO_QUOTE', 'No price to buy at.');
+    if (held < 0) refuse('DUPLICATE_POSITION', `This account is short ${-held} on this contract: a buy would close that, not open a position.`);
+    // The premium, and its charges with room.
+    const cost = premiumUsd(price ?? 0, size, product?.contractValue) * 1.05;
+    if (balance === null) refuse('BALANCE_UNREAD', 'The balance cannot be read.');
+    else if (cost > balance) refuse('INSUFFICIENT_MARGIN', `Needs $${cost.toFixed(2)} to buy, have $${balance.toFixed(2)}.`);
+    return { ok: failures.length === 0, failures } as PrecheckResult;
   }
 
   // ----------------------------------------------------------------- open
@@ -1868,7 +1899,8 @@ export class TradeEngine {
       rec = await this.stopIfReached(rec, fromBoard ? board : undefined, 'loop', fromBoard ? 'board' : 'rest');
     }
     // A bought position is not this desk's (it only sells): said once, and left to be closed by hand (`notOurs`).
-    if (rec.state.position > 0 && rec.state.phase !== 'exit_pending') rec = await this.notOurs(rec);
+    // The burst buy's own (`origin: 'burst'`) is its watcher's to sell: not said.
+    if (rec.state.position > 0 && rec.state.phase !== 'exit_pending' && rec.plan.origin !== 'burst') rec = await this.notOurs(rec);
 
     if (rec.state.position === 0 && rec.state.entrySize > 0 && rec.state.phase !== 'flat') {
       rec = await this.cancelSiblings(rec, true);

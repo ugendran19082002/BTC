@@ -23,7 +23,7 @@ export type PrecheckCode =
   /** The account's session loss limit was hit: squared off, and no new entry until the session ends (session-loss.ts). */
   | 'SESSION_LOSS_LIMIT'
   | 'LEVERAGE_TOO_HIGH' | 'STOP_BEYOND_LIQUIDATION' | 'EXIT_WRONG_SIDE_OF_ENTRY' | 'STOP_INSIDE_SPREAD'
-  /** This desk only sells options (21 Oct 2026): an order to buy one to hold. */
+  /** This desk only sells options (21 Oct 2026): an order to buy one to hold -- but the burst buy's own (`origin: 'burst'`, 15 Dec 2026). */
   | 'SELL_ONLY';
 
 export type Failure = { code: PrecheckCode; message: string };

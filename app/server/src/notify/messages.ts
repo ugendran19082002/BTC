@@ -568,6 +568,7 @@ const ORIGIN_WORDS: Record<string, string> = {
   manual: 'manual',
   strategy: 'strategy',
   'best-pick': 'best pick, automatic',
+  burst: 'burst buy, automatic',
 };
 
 function footer(at: number, plan: TradePlan, ctx: AlertContext): string {
