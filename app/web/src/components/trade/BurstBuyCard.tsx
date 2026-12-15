@@ -142,7 +142,7 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
   // Each account's lots: the rows it is on (All, or chosen).
   const perAccount = accounts.map((a) => ({ name: a.name, lots: legs.filter((l) => !l.accounts || l.accounts.includes(a.id)).reduce((t, l) => t + (Number(l.lots) || 0), 0) }));
   const cell = 'px-1 py-1 text-left font-normal';
-  const box = (i: number, k: keyof LegDraft, label: string, hint: string, step = 1) => (
+  const box = (i: number, k: Exclude<keyof LegDraft, 'unit' | 'accounts'>, label: string, hint: string, step = 1) => (
     <input
       type="number" inputMode="decimal" step={step} aria-label={`Row ${i + 1} ${label}`} placeholder={hint}
       value={legs[i]![k]} onChange={(e) => set(i, { [k]: e.target.value } as Partial<LegDraft>)} className={cn(input, 'h-8 min-w-[52px]')}
@@ -270,6 +270,46 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
   );
 }
 
+/** Today / 7 days / 30 days. */
+function DayPick({ days, onDays }: { days: number; onDays: (d: number) => void }) {
+  return (
+    <div role="group" aria-label="Burst buys over" className="flex gap-1">
+      {DAYS.map(([d, w]) => (
+        <button
+          key={d} type="button" aria-pressed={days === d} onClick={() => onDays(d)}
+          className={cn('h-7 rounded-full border border-solid px-2.5 font-[inherit] text-[12px]', days === d ? 'border-foreground bg-foreground text-background' : 'border-border bg-transparent text-foreground')}
+        >
+          {w}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The burst buy at a glance, for the phone's Home (owner, 15 Dec 2026: "mobile app side show this"): on or off, paper or
+ * live, the hits now (all accounts together), and the buys of today / 7 / 30 days by account. Nothing to set here.
+ */
+export function BurstBuyStatus({ accounts = [] }: { accounts?: Names }) {
+  const [days, setDays] = useState<number>(1);
+  const { data, error } = usePoll(() => getBurstBuy(days), 15_000, { deps: [days] });
+  if (!data) return <p className="m-0 text-[12px] text-muted-foreground">{error ? `Burst buy: ${error.message}` : 'Reading the burst buy…'}</p>;
+  const s = data.setting;
+  return (
+    <section aria-label="Burst buy status" className="grid min-w-0 gap-2">
+      <p className="m-0 text-[12px]">
+        {!s.on ? <span className="text-muted-foreground">Off</span> : s.mode === 'live'
+          ? <span className="rounded bg-[var(--down)] px-1 text-[11px] font-semibold text-background">LIVE</span>
+          : <span className="font-semibold">Paper</span>}
+        {s.on && <span className="text-muted-foreground"> · {s.hits} hits in {s.windowMin} min · {s.legs.map((l) => legWords(l, accounts)).join(' | ')}</span>}
+      </p>
+      <Now v={data} />
+      <DayPick days={days} onDays={setDays} />
+      <Buys v={data} accounts={accounts} />
+    </section>
+  );
+}
+
 export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
   const [days, setDays] = useState<number>(1);
   const { data, error, refresh } = usePoll(() => getBurstBuy(days), 15_000, { deps: [days] });
@@ -355,16 +395,7 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
         </div>
       )}
       <Now v={data} />
-      <div role="group" aria-label="Burst buys over" className="flex gap-1">
-        {DAYS.map(([d, w]) => (
-          <button
-            key={d} type="button" aria-pressed={days === d} onClick={() => setDays(d)}
-            className={cn('h-7 rounded-full border border-solid px-2.5 font-[inherit] text-[12px]', days === d ? 'border-foreground bg-foreground text-background' : 'border-border bg-transparent text-foreground')}
-          >
-            {w}
-          </button>
-        ))}
-      </div>
+      <DayPick days={days} onDays={setDays} />
       <Buys v={data} accounts={accounts} />
     </section>
   );

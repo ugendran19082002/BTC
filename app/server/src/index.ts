@@ -441,7 +441,7 @@ resumeSync().catch(warn('ledger-sync'));
 // The settings timeline (replay/changes.ts, 15 Dec 2026): every setting and strategy compared once a minute with the last look,
 // each changed field written with its old and new value. Only the process holding the desk lock looks.
 setInterval(() => { watchTick(Date.now()).catch(warn('settings-watch')); }, 60_000).unref();
-// The burst buy (trading/burst-buy.ts, 15 Dec 2026; paper or live by account): hits counted as each account's sales go flat; its open rows
+// The burst buy (trading/burst-buy.ts, 15 Dec 2026; one desk-wide setting, each row on its accounts): hits counted as every account's sales go flat; its open rows
 // walked through the 10-second book every 10 seconds. Only the process holding the desk lock counts and writes.
 const burst = startBurstWatch(dbDeps(
   () => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, rule: d.burstBuySetting })),

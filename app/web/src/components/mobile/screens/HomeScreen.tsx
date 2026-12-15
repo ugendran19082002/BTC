@@ -21,6 +21,7 @@ import { PressureStrip } from '@/components/mobile/PressureStrip';
 import { MiniRail } from '@/components/mobile/MiniRail';
 import { GuardStrip } from '@/components/mobile/GuardStrip';
 import { DeltaTag } from '@/components/trade/DeltaTag';
+import { BurstBuyStatus } from '@/components/trade/BurstBuyCard';
 
 /** When a position was sold: its first entry fill; null before one. */
 const soldAt = (t: Trade): number | null => {
@@ -138,6 +139,11 @@ export function HomeScreen() {
           </div>
         )}
         {/* Switched off, it says nothing here (owner, 22 Nov 2026: "remove the daily loss limit Off line"); the P&L screen still says Off. */}
+      </Panel>
+
+      {/* The burst buy at a glance (15 Dec 2026, owner: "mobile app side show this", "read purpose, not update setting"): set on the desktop only. */}
+      <Panel title="Burst buy">
+        <BurstBuyStatus accounts={p.trading.map((a) => ({ id: a.id, name: a.name }))} />
       </Panel>
 
       {/* Under Today's P&L: Margin used, Available and the 0.14 distance, one row of three (owner, 20 / 30 Nov 2026), then the positions.

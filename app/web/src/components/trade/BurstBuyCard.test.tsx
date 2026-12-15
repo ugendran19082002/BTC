@@ -12,7 +12,7 @@ vi.mock('@/api/desk', async (orig) => ({
   getBurstBuy: (...a: unknown[]) => getBurstBuy(...a),
   saveBurstBuy: (...a: unknown[]) => saveBurstBuy(...a),
 }));
-const { BurstBuyCard, fromDraft, legWords } = await import('@/components/trade/BurstBuyCard');
+const { BurstBuyCard, BurstBuyStatus, fromDraft, legWords } = await import('@/components/trade/BurstBuyCard');
 
 const LEG = { lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null };
 const OFF = { on: false, mode: 'paper' as const, hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, delta: 0.6, legs: [LEG], lastEntry: '17:20' };
@@ -153,6 +153,18 @@ describe('Burst buy', () => {
     fireEvent.click(within(screen.getByRole('group', { name: 'Row 1 accounts' })).getByRole('button', { name: 'Medium' }));
     expect(within(screen.getByRole('group', { name: 'Row 1 accounts' })).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
     expect(legWords({ lots: 5, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [1, 7] }, [{ id: 1, name: 'High' }])).toBe('5 lots: +100%, −50%, to the end · on High, #7');
+  });
+
+  it('[critical] the phone\'s glance: live or off, the hits now (all accounts together), the buys by account; nothing to set', async () => {
+    getBurstBuy.mockResolvedValue(view({ ...OFF, on: true, mode: 'live', hits: 125, legs: [{ lots: 25, targetPct: 100, stopPct: 50, holdMin: null, trail: null }] }, [row({ account: 2 })]));
+    render(<BurstBuyStatus accounts={[{ id: 2, name: 'Medium' }]} />);
+    const box = await screen.findByLabelText('Burst buy status');
+    expect(box).toHaveTextContent('LIVE · 125 hits in 3 min · 25 lots: +100%, −50%, to the end');
+    expect(screen.getByLabelText('Burst buy now')).toHaveTextContent('Hits in the last 3 min, all accounts together: CE 12/125');
+    expect(within(screen.getByRole('table', { name: 'Burst buys' })).getByText('Medium')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '7 days' }));
+    await waitFor(() => expect(getBurstBuy).toHaveBeenLastCalledWith(7));
   });
 
   it('fromDraft and the row in words', () => {
