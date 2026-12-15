@@ -411,3 +411,46 @@ test('the calendar: the days with a replay, all accounts up to date or partly', 
   assert.equal(r.body.marks[back(4)], 'part', 'saved before its signals were counted');
   assert.equal(r.body.marks[back(110)], undefined, 'never replayed');
 });
+
+test('[critical] every switch the replay reads: on is applied, off is not (15 Dec 2026: "on replay apply aakanum, off na apply aaka kudathu")', async () => {
+  const E = await import('../../src/replay/engine/setup.js');
+  const L = await import('../../src/strategy/btc-level-delta.js');
+  const cats = [{ key: 'c1' }, { key: 'c2' }, { key: 'c5' }];
+  const strat = { kind: 'strategy' as const, key: '80', account: 8, value: { enabled: true, name: 's', config: { trigger: 'signal', signal: { tf: '3m', methods: ['a'] }, delta: { max: 0.12 } } } };
+  const set = (key: string, value: unknown) => ({ kind: 'setting' as const, key: `${key}@8`, account: 8, value });
+  const level = { ...L.BTC_LEVEL_DELTA_DEFAULT, on: true };
+  const on = [strat,
+    set('signal_btc_level_delta', level), set('signal_trend_guard', { on: true, pct: 3, minutes: 240 }),
+    set('signal_flow_skip', { on: true, from: '13:00', to: '17:30', funding: { on: true, line: 0.5 }, volume: { on: true, ratio: 2.09 } }),
+    set('signal_wipe_skip', { on: true, maxOpen: 19, volRatio: 0.67, ivPts: 2.9, ivMinutes: 30, from: '07:00', to: '17:30' }),
+    set('signal_distance_delta', { on: true, ref: 0.14, zoneLo: 0, zoneHi: 0.8, near: 1.1, fall: 0.1, zoneDelta: 0.08, fallDelta: 0.1 }),
+    set('signal_weekend_delta', { on: true, am: 0.09, pm: 0.09 }),
+    set('signal_reentry', { sl: { on: true, from: '07:00', to: '16:29', entries: 2 }, tgt: { on: false, from: '07:00', to: '16:29', entries: 2 } }),
+    set('daily_loss_limit_on', '1'),
+  ];
+  const off = [strat,
+    set('signal_btc_level_delta', { ...level, on: false }), set('signal_trend_guard', { on: false, pct: 3, minutes: 240 }),
+    set('signal_flow_skip', { on: false, from: '13:00', to: '17:30', funding: { on: true, line: 0.5 }, volume: { on: true, ratio: 2.09 } }),
+    set('signal_wipe_skip', { on: false, maxOpen: 19, volRatio: 0.67, ivPts: 2.9, ivMinutes: 30, from: '07:00', to: '17:30' }),
+    set('signal_distance_delta', { on: false, ref: 0.14 }), set('signal_weekend_delta', { on: false, am: 0.09, pm: 0.09 }),
+    set('signal_reentry', { sl: { on: false, from: '07:00', to: '16:29', entries: 2 }, tgt: { on: false, from: '07:00', to: '16:29', entries: 2 } }),
+    set('daily_loss_limit_on', '0'),
+  ];
+  const vOn = P.settingsOfAccount(on, 8) as any, vOff = P.settingsOfAccount(off, 8) as any;
+  const fri = E.replayOf(vOn, 8, '2026-12-11', 0, cats), sat = E.replayOf(vOn, 8, '2026-12-12', 0, cats), none = E.replayOf(vOff, 8, '2026-12-11', 0, cats);
+  // BTC-level delta: on, the engine gets the live table; off, never; on a weekend day the weekend delta wins, as live.
+  assert.deepEqual((fri.settings.accounts[0] as any).level.levels, level.levels);
+  assert.equal((sat.settings.accounts[0] as any).level, null);
+  assert.match(sat.notes.join(' | '), /weekend delta wins/);
+  assert.equal((none.settings.accounts[0] as any).level, null);
+  assert.doesNotMatch(fri.notes.join(' | '), /BTC-level delta is on: not replayed/);
+  // The rest, both ways.
+  assert.equal(fri.flow.on, true); assert.equal(none.flow.on, false);
+  assert.equal(fri.wipe.on, true); assert.equal(none.wipe.on, false);
+  assert.notEqual(fri.rule.rule, null); assert.equal(none.rule.rule, null);
+  assert.ok(E.envOf(vOn, false).NSKIP); assert.equal(E.envOf(vOff, false).NSKIP, undefined);
+  // What the engine cannot replay is said while on, and not while off.
+  assert.match(fri.notes.join(' | '), /re-entry after SL is on: not replayed/);
+  assert.match(fri.notes.join(' | '), /daily loss limit is on: not replayed/);
+  assert.equal(none.notes.length, 0, none.notes.join(' | '));
+});

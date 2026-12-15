@@ -1,6 +1,6 @@
 import { DISTANCE_SKIP_KEY, parseDistanceSkip } from '../../strategy/distance-skip.js';
 import { DEFAULT_CONFIG, GLOBAL_MAX_OPEN_KEY, SIDE_MAX_KEYS, STRIKE_MAX_KEY, STRIKE_FIXED_KEY, STRIKE_FULL_KEY, CAP_SWAP_KEY, SIGNAL_SWAP_KEY, MOMENTUM_GUARD_KEY,
-  capSwapOf, signalSwapOf, globalMaxOpenOf, sideMaxOf, strikeMaxOf, strikeFixedOf, strikeFullOf, strikeCapOf, momentumGuardOf, type Strategy } from '../../strategy/types.js';
+  capSwapOf, signalSwapOf, globalMaxOpenOf, REENTRY_KEY, reentryOf, sideMaxOf, strikeMaxOf, strikeFixedOf, strikeFullOf, strikeCapOf, momentumGuardOf, type Strategy } from '../../strategy/types.js';
 import { SESSION_LOSS_KEY, parseSessionLoss } from '../../trading/session-loss.js';
 import { MOVE_EXIT_KEY, parseMoveExit } from '../../trading/move-exit.js';
 import { TREND_GUARD_KEY, parseTrendGuard } from '../../strategy/trend-guard.js';
@@ -74,12 +74,26 @@ export function accountOf(v: AccountValue, account: number, day: string, strateg
   let delta = { start: st?.delta?.max ?? 0.13, steps: (st?.strikeBlocks ?? []).filter((b) => b.delta).map((b) => ({ at: b.at, value: b.delta!.max })) };
   const wk = parseWeekendDelta(setting(WEEKEND_DELTA_KEY));
   if (wk.on && isWeekendDay(day)) delta = { start: wk.am, steps: [{ at: '13:00', value: wk.pm }] };
-  if (parseBtcLevelDelta(setting(BTC_LEVEL_DELTA_KEY)).on) notes.push('BTC-level delta is on: not replayed (the strategies’ own delta used)');
+  // The BTC-level delta (replayed since 15 Dec 2026): on, the engine reads the live rule's pick; on a weekend day where the
+  // weekend delta is on, that one wins, as live (runner.ts), so the table is not read. Off: never read.
+  const lvl = parseBtcLevelDelta(setting(BTC_LEVEL_DELTA_KEY));
+  const level = lvl.on && !(wk.on && isWeekendDay(day)) ? lvl : null;
+  if (lvl.on && !level) notes.push('BTC-level delta is on but the weekend delta wins on this day, as live');
+  // Two live rules the engine has no model of (15 Dec 2026 cross-check): said on the day while on, never silently left out.
+  const re = reentryOf(setting(REENTRY_KEY));
+  if (re.sl.on || re.tgt.on) notes.push(`re-entry after ${[re.sl.on ? 'SL' : '', re.tgt.on ? 'target' : ''].filter(Boolean).join(' and ')} is on: not replayed`);
+  if (setting('daily_loss_limit_on') !== null && setting('daily_loss_limit_on') !== '0') notes.push('the daily loss limit is on: not replayed');
+  // The replay takes the target, stop, minimum premium and delta of the account's first strategy for all of them.
+  const differ = (f: (c: Record<string, unknown>) => unknown) => new Set(strategies.map((s) => JSON.stringify(f(s.config as unknown as Record<string, unknown>) ?? null))).size > 1;
+  if (strategies.length > 1 && (differ((c) => c.takeProfitPct) || differ((c) => c.stopLossPct) || differ((c) => c.targetSteps) || differ((c) => c.stopSteps)
+    || differ((c) => c.minPremiumUsd) || differ((c) => (c.delta as { max?: unknown } | undefined)?.max) || differ((c) => c.strikeBlocks))) {
+    notes.push('the strategies differ in target, stop, minimum premium or delta: the first strategy\'s are replayed for all');
+  }
   return {
     id: account, name: String(account), on: true, maxOpen: max,
     cePct: sideMaxOf(setting(SIDE_MAX_KEYS.CE)), pePct: sideMaxOf(setting(SIDE_MAX_KEYS.PE)),
     strikeMax: Math.min(48, fixed ?? strikeCapOf(max, strikeMaxOf(setting(STRIKE_MAX_KEY))) ?? 48), strikeFull: strikeFullOf(setting(STRIKE_FULL_KEY)),
-    delta,
+    delta, level,
     everySwap: { on: ev.on, pct: ev.pct, perMin: ev.perMin }, capSwap: { on: cp.on, pct: cp.pct, perMin: cp.perMin },
     session: s0 ? { from: s0.from, to: s0.to, limit: s0.limit, unit: s0.unit } : null, soft: sess.on ? sess.soft ?? null : null,
     dskip: parseDistanceSkip(setting(DISTANCE_SKIP_KEY)), guard: momentumGuardOf(setting(MOMENTUM_GUARD_KEY)),

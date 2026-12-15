@@ -1,4 +1,5 @@
 import { distanceSkipWhy } from '../../strategy/distance-skip.js';
+import { btcLevelPick, highDaysNeeded, type BtcLevelDelta } from '../../strategy/btc-level-delta.js';
 import { rows } from '../../db/pool.js';
 import { liveCheckHere, noteSkip, setStudyFlip, setStudySlMin, studySlMinStats, studyFloorOf, type AccountExtras, type BoardRow, type BtTrade } from './backtest.js';
 import type { ExitStep, MomentumGuard, Strategy } from '../../strategy/types.js';
@@ -53,6 +54,8 @@ export type ReplayAccount = {
   strikeMax: number; strikeFull: 'next' | 'skip';
   /** The strike's delta: from the day's start, then each step's from its time (IST). */
   delta: { start: number; steps: ExitStep[] };
+  /** The BTC-level delta as the live desk reads it (strategy/btc-level-delta.ts); null or off: not applied. */
+  level?: BtcLevelDelta | null;
   everySwap: { on: boolean; pct: number; perMin: number };
   capSwap: { on: boolean; pct: number; perMin: number };
   /** The session loss limit (one session), rupees or per cent of the margin at most open; off is null. */
@@ -452,6 +455,8 @@ let studyTilt: { hi: number; lo: number; ratio?: number; from?: string; to?: str
 type AbcRule = { a?: number; b?: number; bLo?: number; c?: boolean | number; from?: string; to?: string | null; aLo?: number; aHi?: number; bAt?: number };
 const studyMvSkip: { premOver?: number; imbUnder?: number; zOver?: number; ratioUnder?: number; oiOver?: number; oiMin?: number } | null = process.env.MVSKIP ? JSON.parse(process.env.MVSKIP) : null;
 export const studyMvSkipHits = { n: 0 };
+/** The BTC-level delta's sales (the app replay): `n` read a cell other than the strategy's own, `moved` sold another strike for it. */
+export const studyLevelHits = { n: 0, moved: 0 };
 const studySlow: { pct: number; minutes: number; nearPct: number; from: string; to?: string | null; vwap?: boolean } | null = process.env.SLOWX ? JSON.parse(process.env.SLOWX) : null;
 export const studySlowHits = { n: 0 };
 /**
@@ -889,6 +894,44 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
       if (np.strike !== row.strike) studyDlvHits.moved++;
       return np.strike !== row.strike ? np : null;
     };
+    /*
+     * The BTC-level delta (owner, 15 Dec 2026: "on replay apply aakanum, off na apply aaka kudathu"): where the account has it
+     * on, each sale's delta is the live rule's own pick (`btcLevelPick`) -- the row by how far BTC is under its high of the
+     * last `windowDays` (read as `btcHighAt` reads it: the most perp spot over the window, once per 10 minutes, none under
+     * 5/6 of its days on record), the cell by the time session, a blank cell or "lower only" keeping the strategy's own.
+     * Where the distance rule fires it wins, as live. Off (or a weekend day, where the weekend delta wins): never read.
+     */
+    const lvl = a.level?.on ? a.level : null;
+    let lvlHigh: ((at: number) => number | null) | null = null;
+    if (lvl) {
+      const W = lvl.windowDays * 86_400_000, need = highDaysNeeded(lvl.windowDays);
+      const t0 = Date.parse(s.from + 'T00:00:00+05:30') - W - 2 * 86_400_000, t1 = Date.parse(s.to + 'T23:59:59+05:30');
+      const pr = await rows<{ at: string; spot: number }>('SELECT at, spot FROM perp_snapshots WHERE at > $1 AND at <= $2 AND spot > 0 ORDER BY at', [t0, t1]);
+      const A = pr.map((x) => Number(x.at)), P = pr.map((x) => Number(x.spot));
+      const firstOver = (t: number) => { let lo = 0, hi = A.length; while (lo < hi) { const m = (lo + hi) >> 1; if (A[m]! > t) hi = m; else lo = m + 1; } return lo; };
+      const hc = new Map<number, number | null>();
+      lvlHigh = (at: number) => {
+        const b = Math.floor(at / 600_000); if (hc.has(b)) return hc.get(b)!;
+        const now = b * 600_000;   // live: the first read of the 10 minutes stands for them all
+        let hiP = 0; const days = new Set<number>();
+        for (let i = firstOver(now - W), i1 = firstOver(now); i < i1; i++) { if (P[i]! > hiP) hiP = P[i]!; days.add(Math.floor(A[i]! / 86_400_000)); }
+        const v = hiP > 0 && days.size >= need ? hiP : null; hc.set(b, v); return v;
+      };
+    }
+    const relocateLv = !lvl ? relocateDl : (at: number, side: 'CE' | 'PE', row: BoardRow, reading: readonly BoardRow[]) => {
+      const r = relocateDl ? relocateDl(at, side, row, reading) : null;
+      if (r === 'skip' || r) return r;
+      const c = cats ? catAt(at) : null; if (c && cats![c].delta !== null && cats![c].delta !== undefined) return r;
+      const own = accDeltaAt(at);
+      const mm = Math.floor((((at + 19_800_000) % 86_400_000) + 86_400_000) % 86_400_000 / 60_000);
+      const p = btcLevelPick(lvl, f.px(at), lvlHigh!(at), mm, own);
+      if (p.delta === null || Math.abs(p.delta - own) < 1e-9) return r;
+      studyLevelHits.n++;
+      const np = pickAt(reading, row.cp, p.delta, at);
+      if (!np) { noteSkip('no-strike'); return 'skip'; }
+      if (np.strike !== row.strike) studyLevelHits.moved++;
+      return np.strike !== row.strike ? np : null;
+    };
     const trades: { day: string; t: BtTrade }[] = [];
     const hits = new Map<string, number | null>();
     await liveCheckHere({
@@ -932,7 +975,7 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
         }
         return ((a.guard.bid.on && typeof row.bidSize === 'number' && Number.isFinite(row.bidSize) && row.bidSize < a.guard.bid.min) && noteSkip('thin-bid')) || (studyMaxSpread !== null && spreadWide(row) && noteSkip('spread'));
       } : undefined,
-      ...(relocateDl ? { relocate: relocateDl } : {}),
+      ...(relocateLv ? { relocate: relocateLv } : {}),
       // STUDY copy (8 Dec 2026, owner: "slow exit ... 1.2% in 90 min, strike within 1.5%, from 09:00", merged with the move exit):
       // SLOWX = {pct, minutes, nearPct, from, to?} -- a second, slow move test beside the live one; either buys back.
       ...(a.moveExit.on ? { moveExit: ((fast: (at: number, side: 'CE' | 'PE', strike: number, entryAt: number, offer: number, entry: number) => boolean) => (at: number, side: 'CE' | 'PE', strike: number, entryAt: number, offer: number, entry: number): boolean => {

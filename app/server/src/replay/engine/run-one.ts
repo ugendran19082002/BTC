@@ -103,7 +103,7 @@ async function run(job: Job): Promise<Answer> {
   type Kept = { key: string; day: string; t: import('./backtest.js').BtTrade; slow: boolean };
   const pass = async (block: (at: number, side: 'CE' | 'PE') => boolean): Promise<Kept[]> => {
     const kept: Kept[] = [];
-    eng.studyMvSkipHits.n = 0; eng.studySlowHits.n = 0; eng.studyNsHits.trend = 0; eng.studyDskipStats.n = 0;
+    eng.studyMvSkipHits.n = 0; eng.studySlowHits.n = 0; eng.studyLevelHits.n = 0; eng.studyLevelHits.moved = 0; eng.studyNsHits.trend = 0; eng.studyDskipStats.n = 0;
     eng.keepReplayTrades(kept);
     eng.setReplayBlock((_key, at, side) => block(at, side));
     byReason = {};
@@ -136,7 +136,7 @@ async function run(job: Job): Promise<Answer> {
     };
   });
   // The engine's own rules, how often each held a sale back or closed one (the last pass).
-  Object.assign(counts, { moveExitOiSkip: eng.studyMvSkipHits.n, slowExit: eng.studySlowHits.n, trendGuard: eng.studyNsHits.trend, distanceSkip: eng.studyDskipStats.n });
+  Object.assign(counts, { moveExitOiSkip: eng.studyMvSkipHits.n, slowExit: eng.studySlowHits.n, trendGuard: eng.studyNsHits.trend, distanceSkip: eng.studyDskipStats.n, btcLevel: eng.studyLevelHits.n, btcLevelMoved: eng.studyLevelHits.moved });
   const skips: ReplaySkips = { taken: trades.length, swaps: trades.filter((t) => t.reason === 'swap-cap' || t.reason === 'swap-every').length, byReason };
   return { ok: true, trades, book: q10 ? '10s' : '1m', notes: r.notes, ms: Date.now() - t0, counts, skips };
 }
