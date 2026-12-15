@@ -8,6 +8,7 @@ import { MoveExitCard } from '@/components/trade/MoveExitCard';
 import { DistanceDeltaCard } from '@/components/trade/DistanceDeltaCard';
 import { DistanceSkipCard } from '@/components/trade/DistanceSkipCard';
 import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
+import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
 import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
 import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
@@ -49,6 +50,11 @@ export function AccountScreen() {
       {/* The BTC-move exit (22 Nov 2026): sales near BTC bought back when it runs against them; off by default. */}
       <Panel title="BTC-move exit">
         <MoveExitCard several={p.shown === 'all'} />
+      </Panel>
+
+      {/* The weekend delta (14 Dec 2026): the morning's and the afternoon's delta on Saturday and Sunday; off by default. */}
+      <Panel title="Weekend delta">
+        <WeekendDeltaCard several={p.shown === 'all'} />
       </Panel>
 
       {/* The distance rules (30 Nov and 7 Dec 2026): a strike further out near BTC, and no sale too far from it. */}

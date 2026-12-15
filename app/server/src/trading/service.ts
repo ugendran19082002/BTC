@@ -31,6 +31,7 @@ import { DISTANCE_SKIP_KEY, distanceSkipProblems, keptDistanceSkip, parseDistanc
 import { TREND_GUARD_KEY, trendGuardProblems, keptTrendGuard, parseTrendGuard, type TrendGuard } from '../strategy/trend-guard.js';
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
+import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
@@ -581,6 +582,19 @@ export class TradingService {
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(accountKey(BTC_LEVEL_DELTA_KEY, this.currentAccountId), JSON.stringify(keptBtcLevelDelta(x as BtcLevelDelta)));
     return { ok: true, btcLevelDelta: this.btcLevelDeltaSetting };
+  }
+
+  /** This account's weekend delta as kept (strategy/weekend-delta.ts, 14 Dec 2026); off until it is set. */
+  get weekendDeltaSetting(): WeekendDelta {
+    return parseWeekendDelta(accountSetting(this.settings, WEEKEND_DELTA_KEY, this.currentAccountId));
+  }
+
+  /** Change this account's weekend delta. Checked first; nothing kept that will not read. */
+  async setWeekendDelta(x: unknown): Promise<{ ok: true; weekendDelta: WeekendDelta } | { ok: false; reason: string }> {
+    const bad = weekendDeltaProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(accountKey(WEEKEND_DELTA_KEY, this.currentAccountId), JSON.stringify(keptWeekendDelta(x as WeekendDelta)));
+    return { ok: true, weekendDelta: this.weekendDeltaSetting };
   }
 
   /** The OI check letting the fast exit's hits go (14 Dec 2026): the log only, once a minute at most. */

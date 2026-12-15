@@ -11,6 +11,7 @@ import { MoveExitCard } from '@/components/trade/MoveExitCard';
 import { DistanceDeltaCard } from '@/components/trade/DistanceDeltaCard';
 import { DistanceSkipCard } from '@/components/trade/DistanceSkipCard';
 import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
+import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
 import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
 import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
@@ -120,6 +121,8 @@ export function AccountCard({ status }: { status: TradeStatus | null }) {
         {/* The BTC-move exit (22 Nov 2026): on an account's own tab, beside its session limit. */}
         <div className="my-0.5 h-px bg-border" />
         <MoveExitCard several={Boolean(combined)} />
+        <div className="my-0.5 h-px bg-border" />
+        <WeekendDeltaCard several={Boolean(combined)} />
         <div className="my-0.5 h-px bg-border" />
         <DistanceDeltaCard several={Boolean(combined)} />
         <div className="my-0.5 h-px bg-border" />

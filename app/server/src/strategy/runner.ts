@@ -2,6 +2,7 @@ import { liveChain, WHOLE_BOARD } from '../market/chain.js';
 import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelta, sideReadings } from './distance-delta.js';
 import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from './distance-skip.js';
 import { BTC_LEVEL_DELTA_KEY, btcHighAt, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
+import { WEEKEND_DELTA_KEY, parseWeekendDelta, weekendDeltaAt } from './weekend-delta.js';
 import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
 import { TREND_GUARD_KEY, parseTrendGuard, trendGuardWhy } from './trend-guard.js';
 import { WIPE_SKIP_KEY, parseWipeSkip, wipeSkipHours, wipeSkipWhy } from './wipe-skip.js';
@@ -650,9 +651,13 @@ export class StrategyRunner {
     const { s } = await this.byVolatility(given, this.now());
     const leg = legOfSignal(r.dir === 'long' ? 1 : -1, actionOf(s.config.signal));
     const at = strikePickAt(s.config, istMinutes(this.now()));
-    const sel = selectLegs({ ...s, config: { ...s.config, ...at.pick, legs: leg } }, sellable(snap.expiry, snap.candidates, this.now()), { wallWithinEm: wallWithinEm(), spot: snap.spot, hoursToExpiry: hoursLeft(snap.expiryTs, this.now()) });
+    // The weekend delta here too, so the contract readied is the one the signal will sell.
+    const svc = tradingService();
+    const wkd = weekendDeltaAt(parseWeekendDelta(accountSetting(svc.settings, WEEKEND_DELTA_KEY, svc.accountId)), this.now());
+    const pick = wkd && at.pick.strikeRule === 'delta' ? { ...at.pick, delta: { ...(at.pick.delta ?? {}), max: wkd.delta } } : at.pick;
+    const sel = selectLegs({ ...s, config: { ...s.config, ...pick, legs: leg } }, sellable(snap.expiry, snap.candidates, this.now()), { wallWithinEm: wallWithinEm(), spot: snap.spot, hoursToExpiry: hoursLeft(snap.expiryTs, this.now()) });
     const chosen = sel.legs[0];
-    if (chosen) await tradingService().warmEntry(`${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`);
+    if (chosen) await svc.warmEntry(`${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`);
   }
 
   /** A group's name and its strategies' ids (`members`). One no longer there is a group of none: nothing of its own counts. */
@@ -954,7 +959,14 @@ export class StrategyRunner {
      * it. Off until set. Read before the distance rule, which wins where it fires.
      */
     const lvl = parseBtcLevelDelta(accountSetting(svc.settings, BTC_LEVEL_DELTA_KEY, svc.accountId));
-    if (lvl.on && pickNow.strikeRule === 'delta') {
+    /*
+     * The weekend delta (owner, 14 Dec 2026; strategy/weekend-delta.ts): on Saturday and Sunday the account's own morning or
+     * afternoon delta, in place of the strategy's and of the BTC-level table's. Off until set. The distance rule still wins.
+     */
+    const wkd = weekendDeltaAt(parseWeekendDelta(accountSetting(svc.settings, WEEKEND_DELTA_KEY, svc.accountId)), now);
+    if (wkd && pickNow.strikeRule === 'delta') {
+      pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: wkd.delta } }; distWords = ` · ${wkd.why}`;
+    } else if (lvl.on && pickNow.strikeRule === 'delta') {
       const hi = await btcHighAt(now, lvl.windowDays);
       const r = btcLevelPick(lvl, snap.spot ?? null, hi.high, istMinutes(now), pickNow.delta?.max ?? null);
       if (r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords = ` · BTC level: ${r.why}`; }

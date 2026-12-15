@@ -287,6 +287,15 @@ export type DistanceSkipReading = { at: number; ce: number | null; pe: number | 
 export const getDistanceSkip = () => json<{ setting: DistanceSkipSetting; reading?: DistanceSkipReading }>(withAccount('/api/desk/distance-skip'));
 export const saveDistanceSkip = (setting: DistanceSkipSetting) => post<{ ok: true; setting: DistanceSkipSetting }>(withAccount('/api/desk/distance-skip'), setting);
 /**
+ * The weekend delta (14 Dec 2026, server strategy/weekend-delta.ts): on Saturday and Sunday (IST) a new sale takes `am`, and
+ * `pm` from 13:00, in place of the strategy's own delta. Off until set.
+ */
+export type WeekendDeltaSetting = { on: boolean; am: number; pm: number };
+/** Whether it is a weekend now, and the delta the rule gives this minute (null: the strategy's own). */
+export type WeekendDeltaReading = { at: number; weekend: boolean; delta: number | null; part: 'am' | 'pm' | null };
+export const getWeekendDelta = () => json<{ setting: WeekendDeltaSetting; reading?: WeekendDeltaReading }>(withAccount('/api/desk/weekend-delta'));
+export const saveWeekendDelta = (setting: WeekendDeltaSetting) => post<{ ok: true; setting: WeekendDeltaSetting }>(withAccount('/api/desk/weekend-delta'), setting);
+/**
  * The BTC-level delta (11 Dec 2026, server strategy/btc-level-delta.ts): the delta of a new sale read from the account's table
  * of rows (`from`: % below the high at or over, until the next) by time sessions (a session ending at or before its start runs over
  * midnight); a blank (null) cell keeps the strategy's own. `lowerOnly`: a cell above the strategy's own is not taken.

@@ -19,6 +19,7 @@ import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, opt
 import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/distance-delta.js';
 import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
 import { btcHighAt, btcLevelPick } from '../../strategy/btc-level-delta.js';
+import { isWeekendIst, weekendDeltaAt } from '../../strategy/weekend-delta.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
 import { trendGuardWhy } from '../../strategy/trend-guard.js';
 import { wipeSkipHours, wipeSkipWhy } from '../../strategy/wipe-skip.js';
@@ -755,6 +756,23 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const res = await tradingService().setWipeSkip(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.wipeSkip };
+  });
+
+  /*
+   * The weekend delta of the account asked for (14 Dec 2026, strategy/weekend-delta.ts): off until set. `POST` `{ on, am, pm }`,
+   * checked, then kept; refused (400) with the reason. `GET` says whether it is a weekend now (IST) and the delta a sale
+   * takes by this rule at this minute (null: the strategy's own).
+   */
+  app.get('/api/desk/weekend-delta', async () => {
+    const setting = tradingService().weekendDeltaSetting;
+    const at = Date.now();
+    const r = weekendDeltaAt(setting, at);
+    return { setting, reading: { at, weekend: isWeekendIst(at), delta: r?.delta ?? null, part: r?.part ?? null } };
+  });
+  app.post('/api/desk/weekend-delta', async (req, reply) => {
+    const res = await tradingService().setWeekendDelta(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.weekendDelta };
   });
 
   app.get('/api/desk/btc-level-delta', async () => {

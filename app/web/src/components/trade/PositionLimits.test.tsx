@@ -13,6 +13,7 @@ vi.mock('@/api/desk', () => ({
   getDistanceDelta: () => new Promise(() => {}),
   getDistanceSkip: () => new Promise(() => {}),
   getBtcLevelDelta: () => new Promise(() => {}),
+  getWeekendDelta: () => new Promise(() => {}),
   getFlowSkip: () => new Promise(() => {}),
   getTrendGuard: () => new Promise(() => {}),
   getWipeSkip: () => new Promise(() => {}),

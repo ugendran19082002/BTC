@@ -1015,6 +1015,79 @@ test('[critical] the BTC-level delta (11 Dec 2026; by the fall from the 30-day h
     await api('POST', '/api/strategies/sig-level/enabled', { enabled: false });
   }
 });
+test('[critical] the weekend delta (14 Dec 2026): Saturday and Sunday (IST) sell the account\'s morning and afternoon delta; a weekday, and off, the strategy\'s own; the distance rule still wins', async () => {
+  await freshAccount();
+  const { optionSnapshotsSchema } = await import('../../src/market/option-snapshots.js');
+  const { DISTANCE_DELTA_DEFAULT, resetDistanceCacheForTest } = await import('../../src/strategy/distance-delta.js');
+  const { WEEKEND_DELTA_DEFAULT } = await import('../../src/strategy/weekend-delta.js');
+  await optionSnapshotsSchema();
+  for (const [strike, pid, bid] of [[83_600, 7111, 9], [83_000, 7112, 5]] as const) {
+    const symbol = `P-BTC-${strike}-${EXPIRY}`;
+    paper().addProduct({ symbol, productId: pid, underlying: 'BTC', optionSide: 'PE', strike, expiryTs: EXPIRY_TS, tickSize: 0.1, lotSize: 1, contractValue: 0.001, state: 'live' });
+    paper().setQuote({ symbol, bid, ask: bid + 0.5, bidSize: 5_000, askSize: 5_000, mark: bid + 0.2, ts: Date.now() });
+  }
+  const cfg = { ...config, signal: { ...config.signal, maxOpen: 10 }, strikeRule: 'delta', delta: { max: 0.1 }, minPremiumUsd: 1 };
+  assert.equal((await api('POST', '/api/strategies', { name: 'Sig weekend', config: cfg })).status, 200);
+  const deltas: SignalBoard = {
+    ...board,
+    candidates: [
+      { cp: 'P', strike: PUT, sellPrice: 18, pOtm: 0.8, moneyness: 'OTM', ask: 18.5, delta: -0.12 },
+      { cp: 'P', strike: 83_600, sellPrice: 9, pOtm: 0.9, moneyness: 'OTM', ask: 9.5, delta: -0.09 },
+      { cp: 'P', strike: 83_000, sellPrice: 5, pOtm: 0.95, moneyness: 'OTM', ask: 5.5, delta: -0.04 },
+    ],
+  };
+  const r = new StrategyRunner(strategyStore(), () => clock, async () => deltas);
+  const sell = async (at: number) => { clock = at; await r.onSignal(signal()); return (await runsOf('sig-weekend')).at(-1)!.detail; };
+  // The last Saturday, Sunday and Friday at 10:00 IST, whatever day the test runs on.
+  const day = 86_400_000;
+  const lastDay = (wd: number) => { let at = TEN; while (new Date(at + 330 * 60_000).getUTCDay() !== wd) at -= day; return at; };
+  const SAT = lastDay(6), SUN = lastDay(0), FRI = lastDay(5);
+  const minute = Math.floor(SAT / 60_000) * 60_000;
+  try {
+    await api('POST', '/api/strategies/sig-weekend/enabled', { enabled: true });
+    await tradingService().settings.set('scheduler_enabled', '1');
+    // Off (the default): the strategy's own 0.1 sells 83,600 on a Saturday too.
+    assert.deepEqual((await api('GET', '/api/desk/weekend-delta')).body.setting, WEEKEND_DELTA_DEFAULT);
+    assert.deepEqual(Object.keys((await api('GET', '/api/desk/weekend-delta')).body.reading).sort(), ['at', 'delta', 'part', 'weekend']);
+    const off = await sell(SAT);
+    assert.match(off, /would sell PE 83600 /);
+    assert.doesNotMatch(off, /weekend/);
+    const bad = await api('POST', '/api/desk/weekend-delta', { on: true, am: 0.5, pm: 0.09 });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /morning delta is 0.03 to 0.15/);
+    assert.equal((await api('POST', '/api/desk/weekend-delta', { on: true, am: 0.06, pm: 0.13 })).status, 200);
+    assert.deepEqual((await api('GET', '/api/desk/weekend-delta')).body.setting, { on: true, am: 0.06, pm: 0.13 });
+    // The morning's 0.06 sells 83,000; the afternoon's 0.13 sells 84,000; Friday keeps the strategy's own.
+    const am = await sell(SAT);
+    assert.match(am, /would sell PE 83000 /);
+    assert.match(am, /weekend morning → delta 0.06/);
+    const pm = await sell(SUN + 3.5 * 3_600_000);
+    assert.match(pm, /would sell PE 84000 /);
+    assert.match(pm, /weekend afternoon → delta 0.13/);
+    const fri = await sell(FRI);
+    assert.match(fri, /would sell PE 83600 /);
+    assert.doesNotMatch(fri, /weekend/);
+    // The distance rule in its zone (the 0.14 strike 0.65% out) still wins: its 0.1 sells 83,600.
+    const e = new Date(SAT + day + 330 * 60_000);
+    const exp = `${String(e.getUTCDate()).padStart(2, '0')}${String(e.getUTCMonth() + 1).padStart(2, '0')}${String(e.getUTCFullYear()).slice(2)}`;
+    for (const [cp, strike, delta] of [['P', 84_500, -0.16], ['P', 84_400, -0.12], ['C', 85_500, 0.16], ['C', 85_600, 0.12]] as const) {
+      await query(`INSERT INTO option_snapshots_1m (at, symbol, expiry, cp, strike, spot, mark, bid, ask, delta) VALUES ($1, $2, $3, $4, $5, 85000, 10, 9, 11, $6)`,
+        [minute, `${cp}-BTC-${strike}-${exp}`, exp, cp, strike, delta]);
+    }
+    resetDistanceCacheForTest();
+    assert.equal((await api('POST', '/api/desk/distance-delta', { ...DISTANCE_DELTA_DEFAULT, on: true, zoneDelta: 0.1 })).status, 200);
+    const zone = await sell(SAT);
+    assert.match(zone, /would sell PE 83600 /);
+    assert.match(zone, /weekend morning → delta 0.06 · distance rule \(zone\)/);
+  } finally {
+    clock = TEN;
+    await api('POST', '/api/desk/distance-delta', DISTANCE_DELTA_DEFAULT);
+    await api('POST', '/api/desk/weekend-delta', WEEKEND_DELTA_DEFAULT);
+    await query('DELETE FROM option_snapshots_1m WHERE at = $1', [minute]);
+    resetDistanceCacheForTest();
+    await api('POST', '/api/strategies/sig-weekend/enabled', { enabled: false });
+  }
+});
 test('[critical] a real sale keeps the delta its strike was picked at, and the screens read it (30 Nov 2026, the delta tag)', async () => {
   await freshAccount();
   const FAR = 83_600;
