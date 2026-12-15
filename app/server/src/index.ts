@@ -39,6 +39,8 @@ import { readsOf, useReadsThread } from './entry/reads-run.js';
 import { startMinuteLog } from './observability/minute-log.js';
 import { telegramLogSchema } from './notify/telegram-log.js';
 import { ledgerSchema, ledgerTick, resumeSync } from './ledger/ledger.js';
+import { changesSchema, watchTick } from './replay/changes.js';
+import { replaySchema } from './replay/store.js';
 import { pruneSignals, recordSignals, signalsSchema } from './entry/signals.js';
 import { methodsSchema } from './entry/catalogue.js';
 import { readEntryContext } from './entry/read.js';
@@ -102,6 +104,8 @@ await gatesSchema();
 await alertsSchema();
 await telegramLogSchema();
 await ledgerSchema();
+await changesSchema();
+await replaySchema();
 await signalsSchema();
 await methodsSchema();
 await privateShadowSchema();
@@ -433,6 +437,9 @@ setInterval(() => { runAutoMethodsAlone(Date.now(), autoMethodsDeps())?.catch(wa
 setInterval(() => { ledgerTick(Date.now()).catch(warn('ledger')); }, 60_000).unref();
 // A ledger sync the last process left running (a deploy in the middle of it) carries on where it stopped.
 resumeSync().catch(warn('ledger-sync'));
+// The settings timeline (replay/changes.ts, 15 Dec 2026): every setting and strategy compared once a minute with the last look,
+// each changed field written with its old and new value. Only the process holding the desk lock looks.
+setInterval(() => { watchTick(Date.now()).catch(warn('settings-watch')); }, 60_000).unref();
 // The paper log on the live tape: fills, stops and targets as they print (entry/live-grade.ts). Four looks a
 // second, and never two at once: a look still writing is not joined by another queued behind it.
 let grading = false;

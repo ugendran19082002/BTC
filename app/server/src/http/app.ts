@@ -15,6 +15,7 @@ import { registerStreamRoutes } from './routes/stream.routes.js';
 import { registerEntryRoutes } from './routes/entry.routes.js';
 import { registerAccountRoutes } from './routes/accounts.routes.js';
 import { registerLedgerRoutes } from './routes/ledger.routes.js';
+import { registerReplayRoutes } from './routes/replay.routes.js';
 import { deskOfRequest } from './account-query.js';
 import { runAsDesk } from '../trading/service.js';
 import type { Tester } from '../delta/accounts.js';
@@ -246,6 +247,7 @@ export async function buildApp(o: {
   registerEntryRoutes(app, () => { try { return tradingService().notifier; } catch { return null; } });
   registerAccountRoutes(app, { test: o.accountTest, summary: o.accountSummary, auth });
   registerLedgerRoutes(app);
+  registerReplayRoutes(app);
 
   return app;
 }

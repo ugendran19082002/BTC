@@ -1,7 +1,7 @@
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange,
+  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange, History,
 } from 'lucide-react';
 import { NotSignedIn } from '@/api/client';
 import { getCandles, getChain, getExpiries, getHealth, getSpot } from '@/api/desk';
@@ -65,6 +65,7 @@ const screenChunks = {
   SignalHistory: () => import('@/components/desk/entry/SignalHistory'),
   OptionHistory: () => import('@/components/report/OptionHistory'),
   LogsPanel: () => import('@/components/layout/LogsPanel'),
+  ReplayScreen: () => import('@/components/report/ReplayScreen'),
 };
 const Overview = lazy(() => import('@/components/overview/Overview').then((m) => ({ default: m.Overview })));
 const OrderTicket = lazy(() => import('@/components/trade/OrderTicket').then((m) => ({ default: m.OrderTicket })));
@@ -79,6 +80,7 @@ const MarketReport = memo(lazy(() => screenChunks.MarketReport().then((m) => ({ 
 const SignalHistory = memo(lazy(() => screenChunks.SignalHistory().then((m) => ({ default: m.SignalHistory }))));
 const OptionHistory = memo(lazy(() => screenChunks.OptionHistory().then((m) => ({ default: m.OptionHistory }))));
 const LogsPanel = memo(lazy(() => screenChunks.LogsPanel().then((m) => ({ default: m.LogsPanel }))));
+const ReplayScreen = memo(lazy(() => screenChunks.ReplayScreen().then((m) => ({ default: m.ReplayScreen }))));
 const AccountSummaryCard = lazy(() => import('@/components/accounts/AccountSummaryCard').then((m) => ({ default: m.AccountSummaryCard })));
 // The calendar library is a sixth of the first download and is needed only
 // once somebody chooses a past date.
@@ -101,7 +103,7 @@ const Board = memo(ChainTable);
 /** One empty list, so "no bars yet" is the same prop every render. */
 const NO_BARS: never[] = [];
 
-type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'errors';
+type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'replay' | 'errors';
 
 /** Of two answers to the same question, the one that arrived last; either may be missing. */
 function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | null): T | null {
@@ -118,7 +120,8 @@ function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | nu
  * that exists in three places and not in the fourth is invisible.
  */
 // In the menu's own order. Strategy is first (4 Oct 2026): the signal strategies are what the desk trades.
-export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'errors'];
+// Replay (15 Dec 2026): each day's real trades beside the same day replayed with that day's settings.
+export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'replay', 'errors'];
 /** The screen a browser that remembers none opens on. */
 export const FIRST_TAB: Tab = 'strategy';
 export const asTab = (v: string): Tab => (TABS as readonly string[]).includes(v) ? (v as Tab) : 'desk';
@@ -356,6 +359,7 @@ export default function App() {
    */
   const accountsPoll = usePoll(getAccounts, 15_000, { enabled: signedIn === true });
   const accountList = accountsPoll.data?.accounts ?? [];
+  const accountNames = useMemo(() => accountList.map((a) => ({ id: a.id, name: a.name })), [accountsPoll.data]);
   const accountsKnown = accountsPoll.data !== null || accountsPoll.error !== null;
   const [accountChoice, setAccountChoice] = usePersisted<AccountChoice | null>('account:shown', null);
   // Strategy is by account only: a strategy belongs to one, so "All accounts" is not a tab there (owner, 5 Oct 2026).
@@ -404,7 +408,7 @@ export default function App() {
   );
   const dayOfAll = dayPoll.data?.key === tradingKey ? dayPoll.data.status : null;
   const mergedDay = onAllPositions ? allTrade ?? dayOfAll : dayOfAll ?? allTrade;
-  const accountScreens = tab === 'strategy' || tab === 'trade' || tab === 'orders' || tab === 'pnl';
+  const accountScreens = tab === 'strategy' || tab === 'trade' || tab === 'orders' || tab === 'pnl' || tab === 'replay';
   const { data: polledTick, updatedAt: polledTickAt } = usePoll(getSpot, 1_000, { enabled: polls });
   const trade = newer(stream.status, stream.statusAt, polledTrade, polledTradeAt);
   const tick = useMemo(() => {
@@ -669,6 +673,9 @@ export default function App() {
         <button className={tab === 'market' ? 'on' : ''} onClick={() => openTab('market')}>
           <CalendarRange aria-hidden /> <span>Market report</span>
         </button>
+        <button className={tab === 'replay' ? 'on' : ''} onClick={() => openTab('replay')}>
+          <History aria-hidden /> <span>Replay</span>
+        </button>
         <button className={tab === 'errors' ? 'on' : ''} onClick={() => openTab('errors')}>
           <AlertTriangle aria-hidden /> <span>Logs</span>
           {errors && errors.summary.unresolved > 0 && (
@@ -922,6 +929,10 @@ export default function App() {
         // The kind of market each expiry day had, and what the methods made on it -- for the account shown.
         <ErrorBoundary where="Market report">
           <MarketReport key={`market-${shown}`} account={shownId} wide />
+        </ErrorBoundary>
+      ) : tab === 'replay' ? (
+        <ErrorBoundary where="Replay">
+          <ReplayScreen key={`replay-${shown}`} account={shownId} accounts={accountNames} />
         </ErrorBoundary>
       ) : (
         <ErrorBoundary where="Logs">
