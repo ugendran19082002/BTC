@@ -320,6 +320,15 @@ for i in $(seq 1 30); do
     # Reported, never required: the desk is healthy without it.
     # Healthy: this is now the build a bare `docker compose up` should start.
     tag_latest "$TAG"
+    # The replay worker (profile "replay") runs the same image but is not part of the hand-over: without this it
+    # kept the old build after every deploy (15 Dec 2026). Restarted on the new build only if it is running now --
+    # never started by a deploy -- and before the prune, so its old image is no longer in use. It only replays;
+    # it never trades, and a run it was in the middle of is queued again when it starts.
+    if [[ -n "$($COMPOSE --profile replay ps -q replay-worker 2>/dev/null)" ]]; then
+      say "restarting the replay worker on ${TAG}"
+      $COMPOSE --profile replay up -d --no-deps --no-build replay-worker \
+        || printf '\033[33m==>\033[0m the replay worker did not restart; the desk is fine -- restart it by hand\n' >&2
+    fi
     if [[ $PRUNE -eq 1 ]]; then prune_images; fi
     exit 0
   fi
