@@ -93,6 +93,13 @@ export type BurstBuy = {
    * null (or missing, on a setting from before it): off.
    */
   volMax?: number | null;
+  /**
+   * Rule 2 only (owner, 16 Dec 2026: "build both switch with flow under 7"): also buy a side rule 1 has bought within its
+   * re-arm, on top of rule 1's buy (its own checks still apply). The replay, 13 Oct – 15 Dec at 100 lots a rule, flow under 7:
+   * rule 1 + rule 2 +₹97,221 against +₹82,369 with rule 2 skipping rule 1's bursts; loss −₹2,612 against −₹1,412 (7 Dec bought
+   * twice). Missing or false: off (rule 2 skips rule 1's bursts). Rule 1 does not read it.
+   */
+  alsoRule1?: boolean;
   delta: number;
   /** The exit rows, 1 to `BURST_LEGS_MAX`; the buy is their lots together. */
   legs: BurstLeg[];
@@ -168,6 +175,7 @@ export function burstBuyProblems(raw: unknown): string[] {
   if (v.blowMax !== null && v.blowMax !== undefined && !num(v.blowMax, 0, 10_000)) bad.push('The blown-up line is 0% to 10,000%, or off.');
   if (v.moveMax !== null && v.moveMax !== undefined && !num(v.moveMax, 0, 50)) bad.push('The 4-hour move line is 0% to 50%, or off.');
   if (v.volMax !== null && v.volMax !== undefined && !num(v.volMax, 0.5, 100)) bad.push('The volume line is 0.5 to 100 times, or off.');
+  if (v.alsoRule1 !== undefined && typeof v.alsoRule1 !== 'boolean') bad.push("Also on rule 1's bursts is on or off.");
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
   else {
@@ -182,7 +190,7 @@ export function burstBuyProblems(raw: unknown): string[] {
 export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   const v = withLegs(raw) as BurstBuy;
   return {
-    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, delta: v.delta,
+    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, ...(v.alsoRule1 === true ? { alsoRule1: true } : {}), delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
       trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,

@@ -20,7 +20,7 @@ type Names = readonly { id: number; name: string }[];
 type TrailUnit = BurstTrail['unit'];
 /** `accounts`: the row's accounts; null: every account. */
 type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: TrailUnit; accounts: number[] | null };
-type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; legs: LegDraft[] };
+type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; alsoRule1?: boolean; legs: LegDraft[] };
 const str = (n: number | null) => (n === null ? '' : String(n));
 const toLeg = (l: BurstLeg): LegDraft => ({
   lots: String(l.lots), targetPct: str(l.targetPct), stopPct: str(l.stopPct), holdMin: str(l.holdMin),
@@ -28,7 +28,7 @@ const toLeg = (l: BurstLeg): LegDraft => ({
 });
 const toDraft = (s: BurstBuySetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null), volMax: str(s.volMax ?? null),
-  delta: String(s.delta), lastEntry: s.lastEntry, legs: s.legs.map(toLeg),
+  delta: String(s.delta), lastEntry: s.lastEntry, alsoRule1: s.alsoRule1 === true, legs: s.legs.map(toLeg),
 });
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 export const NEW_ROW: LegDraft = { lots: '4', targetPct: '100', stopPct: '50', holdMin: '', move: '', by: '', unit: 'pt', accounts: null };
@@ -79,7 +79,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   return {
     setting: {
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin), flowMax: blank(d.flowMax) ? null : n(d.flowMax),
-      blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), delta: n(d.delta), legs, lastEntry: d.lastEntry,
+      blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), ...(d.alsoRule1 ? { alsoRule1: true } : {}), delta: n(d.delta), legs, lastEntry: d.lastEntry,
     },
     why: null,
   };
@@ -104,7 +104,7 @@ export const burstBuyWords = (s: BurstBuySetting) => {
   const own = s.legs.some((l) => l.accounts?.length);
   return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}${s.moveMax == null ? '' : ` and BTC has not already moved over ${s.moveMax}% toward the side in the last 4 hours`}${s.volMax == null ? '' : ` and the last 15 minutes' volume is not over ${s.volMax}× its 4-hour normal`}, ` +
     `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, at the offer${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
-    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; no buy from ${s.lastEntry}.`;
+    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; no buy from ${s.lastEntry}.${s.alsoRule1 ? ' Also on bursts rule 1 has bought, on top of its buy.' : ''}`;
 };
 
 const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', trail: 'Trailed stop', time: 'Time held', end: 'Session end', desk: 'Closed on the desk' };
@@ -390,6 +390,14 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
           ? 'Live: each row is a real buy order on Delta at the offer (+2%, 30 s to fill), sold at the market at its exit. Real money.'
           : 'Paper: each buy is priced on the 10-second book and followed to its exit. No order is sent to Delta.'}
       </p>
+      {draft.on && rule === 2 && (
+        <Switch
+          label="Also buy on rule 1's bursts" checked={draft.alsoRule1 === true} onCheckedChange={(v) => set({ alsoRule1: v })}
+          description={draft.alsoRule1
+            ? 'On: when rule 1 has bought a side, rule 2 buys it too (its own checks still apply). More lots on those bursts.'
+            : 'Off: rule 2 skips a side rule 1 has bought within its “again after” minutes.'}
+        />
+      )}
       {draft.on && (
         <>
           <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-9">
@@ -423,7 +431,11 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
       )}
       <Now v={data} />
       {rule === 2 ? (
-        <p className="m-0 text-[11px] text-muted-foreground">Rule 2 buys a side only where rule 1 has not bought that side within rule 1&apos;s “again after” minutes. Its buys are listed under rule 1, marked R2.</p>
+        <p className="m-0 text-[11px] text-muted-foreground">
+          {kept.alsoRule1
+            ? 'Rule 2 also buys on bursts rule 1 has bought, on top of rule 1\'s buy (its own checks still apply).'
+            : 'Rule 2 buys a side only where rule 1 has not bought that side within rule 1\'s “again after” minutes.'} Its buys are listed under rule 1, marked R2.
+        </p>
       ) : (
         <>
           <DayPick days={days} onDays={setDays} />

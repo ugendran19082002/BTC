@@ -394,6 +394,26 @@ test('[critical] the volume check (owner: "+ volume check (> 3.5 times)"): the l
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] rule 2 "also buy on rule 1\'s bursts" (owner, 16 Dec 2026): on, rule 2 buys the side rule 1 bought, on top; off or missing, skipped; kept only when on', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:36');
+  const r1 = { ...rule, hits: 100, windowMin: 3, flowMax: 7, legs: [{ lots: 3, targetPct: null, stopPct: 50, holdMin: null, trail: null }] };
+  const r2 = { ...rule, hits: 100, windowMin: 5, flowMax: 7, delta: 0.7, alsoRule1: true, legs: [{ lots: 5, targetPct: 50, stopPct: 40, holdMin: null, trail: null }] };
+  const w = W.startBurstWatch({
+    now: () => e, inCharge: () => true, book: async () => BOOK, quotes: async () => [], flow: calm,
+    accounts: () => [{ id: 1, rule: r1, rule2: r2 }],
+  });
+  await w.buy('CE', e - 30_000, 100, e, 1);
+  await w.buy('CE', e - 30_000, 100, e, 2);
+  const got = await rows<{ rule_no: number; status: string; lots: number | null }>('SELECT rule_no, status, lots FROM burst_buys ORDER BY rule_no, id');
+  assert.deepEqual(got.map((x) => [x.rule_no, x.status, x.lots]), [[1, 'open', 3], [2, 'open', 5]], 'both bought the same burst');
+  assert.deepEqual(B.burstBuyProblems({ ...r2, alsoRule1: 'yes' }), ["Also on rule 1's bursts is on or off."]);
+  assert.equal(B.keptBurstBuy(r2).alsoRule1, true);
+  assert.equal('alsoRule1' in B.keptBurstBuy({ ...r2, alsoRule1: false }), false, 'off: nothing kept');
+  assert.equal('alsoRule1' in B.keptBurstBuy(rule), false);
+});
+
 test('[critical] the second rule (owner: Wide + Mid): its own hits and setting; a side rule 1 bought within its re-arm is not bought twice; where rule 1 did not buy, rule 2 buys; each record says its rule', async () => {
   await W.burstSchema();
   await query('DELETE FROM burst_buys');

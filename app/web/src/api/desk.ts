@@ -364,6 +364,8 @@ export type BurstBuySetting = {
   moveMax?: number | null;
   /** The volume line, × (no buy when the last 15 minutes' volume per minute is over this many times the 4 hours before); null or missing: off. */
   volMax?: number | null;
+  /** Rule 2 only: also buy on bursts rule 1 has bought (on top of rule 1's buy); missing or false: rule 2 skips them. */
+  alsoRule1?: boolean;
   delta: number; legs: BurstLeg[]; lastEntry: string;
 };
 export type BurstBuyRow = {

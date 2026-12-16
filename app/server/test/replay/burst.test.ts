@@ -57,6 +57,16 @@ test('[critical] a burst in the replay: rule 1 bought at the offer, each row to 
   assert.equal(rows.filter((r) => r.account === 2).length, 3, 'every account with the rule on');
 });
 
+test('[critical] rule 2 "also buy on rule 1\'s bursts" in the replay: bought on top of rule 1, at its own delta and exit', async () => {
+  const sym = `C-BTC-91500-${CONTRACT}`;
+  const both = [{ id: 1, rule: rule1, rule2: { ...rule2, alsoRule1: true } }];
+  const rows = await R.replayBurstDay(burst('CE', '10:00', 100), both, deps({ [sym]: [['10:05', 120], ['10:30', 210], ['12:00', 90], ['17:29', 150]] }));
+  const r2 = rows.filter((r) => r.ruleNo === 2);
+  assert.equal(r2.length, 1);
+  assert.notEqual(r2[0]!.status, 'skipped', String(r2[0]!.skipWhy));
+  assert.equal(rows.filter((r) => r.ruleNo === 1 && r.status === 'bought').length, 2, 'rule 1 still bought');
+});
+
 test('[critical] only stops and BTC move exits count; fewer than the hits, or spread too wide, buy nothing', async () => {
   assert.deepEqual(await R.replayBurstDay(burst('CE', '10:00', 150, 'tgt'), accounts, deps({})), [], 'target exits are not hits');
   assert.deepEqual(await R.replayBurstDay(burst('CE', '10:00', 99), accounts, deps({})), []);

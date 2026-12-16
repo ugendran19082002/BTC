@@ -106,7 +106,7 @@ export async function replayBurstDay(hits: readonly BurstHit[], accounts: readon
         entry: null, exitAt: null, exit: null, exitWhy: null, netInr: 0, chargesInr: 0,
       };
       const skip = (why: string) => out.push({ ...base, status: 'skipped', skipWhy: why });
-      if (ruleNo === 2 && a.rule) {
+      if (ruleNo === 2 && a.rule && !s.alsoRule1) {
         const since = buyAt - keptBurstBuy(a.rule).rearmMin * 60_000;
         const first = out.filter((r) => r.account === a.id && r.ruleNo === 1 && r.side === side && r.status !== 'skipped' && r.triggerAt >= since).pop();
         if (first) { skip(`rule 1 bought ${side} on this account (trigger ${istClock(first.triggerAt)}): not bought twice`); continue; }

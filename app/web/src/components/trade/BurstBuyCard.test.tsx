@@ -241,6 +241,28 @@ describe('Burst buy', () => {
     expect(within(table).getAllByText('R2')).toHaveLength(1);
   });
 
+  it('[critical] rule 2 "also buy on rule 1\'s bursts" (owner, 16 Dec 2026): a switch on rule 2\'s card only, off by default, saved as alsoRule1', async () => {
+    getBurstBuy.mockImplementation(async () => view({ ...OFF, on: true, windowMin: 5, flowMax: 4, delta: 0.7 }));
+    const { unmount } = render(<BurstBuyCard rule={2} />);
+    const sw = await screen.findByRole('switch', { name: /Also buy on rule 1's bursts/ });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/Off: rule 2 skips a side rule 1 has bought/)).toBeInTheDocument();
+    fireEvent.click(sw);
+    fireEvent.change(screen.getByLabelText('Burst buy rule 2 flow under'), { target: { value: '7' } });
+    expect(screen.getByText(/Also on bursts rule 1 has bought, on top of its buy\./)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
+    expect(saveBurstBuy.mock.calls[0]![1]).toBe(2);
+    expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ alsoRule1: true, flowMax: 7 });
+    unmount();
+    render(<BurstBuyCard />);
+    await screen.findByLabelText('Burst buy within min');
+    expect(screen.queryByRole('switch', { name: /Also buy on rule 1's bursts/ })).toBeNull();
+    const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '5', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.7', lastEntry: '17:20', legs: [{ lots: '5', targetPct: '50', stopPct: '40', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] };
+    expect(fromDraft(d).setting).not.toHaveProperty('alsoRule1');
+    expect(fromDraft({ ...d, alsoRule1: true }).setting).toMatchObject({ alsoRule1: true });
+  });
+
   it('fromDraft and the row in words', () => {
     const d = { on: true, mode: 'paper' as const, hits: '125', windowMin: '3', rearmMin: '30', flowMax: '', blowMax: '', moveMax: '', volMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '4', targetPct: '', stopPct: '50', holdMin: '', move: '20', by: '10', unit: 'pt' as const, accounts: null }] };
     expect(fromDraft(d).setting).toMatchObject({ flowMax: null, legs: [{ lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 20, by: 10, unit: 'pt' } }] });

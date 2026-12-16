@@ -247,8 +247,9 @@ export class BurstWatch {
       const s = keptBurstBuy(own);
       if (!s.legs.some((l) => legOnAccount(l, a.id))) continue;   // no row buys on this account: nothing written
       const base = { account: a.id, ruleNo, mode: s.mode, side, triggerAt, hits, flow, blow, move4h, vol, setting: s };
-      // The second rule: not where rule 1 has bought this side within its re-arm (as studied: "Mid only where Wide did not buy").
-      if (ruleNo === 2) {
+      // The second rule: not where rule 1 has bought this side within its re-arm (as studied: "Mid only where Wide did not buy"),
+      // unless its "also on rule 1's bursts" switch is on (then it buys on top, its own checks still applying).
+      if (ruleNo === 2 && !s.alsoRule1) {
         const since = buyAt - keptBurstBuy(a.rule).rearmMin * 60_000;
         const first = await one<{ trigger_at: string }>(
           `SELECT trigger_at FROM burst_buys WHERE broker_account_id = $1 AND rule_no = 1 AND side = $2 AND status <> 'skipped' AND trigger_at >= $3
