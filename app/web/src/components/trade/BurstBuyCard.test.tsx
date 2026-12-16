@@ -311,6 +311,16 @@ describe('Burst buy', () => {
     expect(sizeWords([{ until: '11:00', pct: 150 }, { until: '14:00', pct: 100 }, { until: null, pct: 50 }])).toBe('150% before 11:00, 100% before 14:00, 50% after');
   });
 
+  it('[critical] first buy (16 Dec 2026): blank by default (any time); a time is saved and said; one after the last buy refused', () => {
+    const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '3', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '7', targetPct: '', stopPct: '50', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] };
+    expect(fromDraft(d).setting).not.toHaveProperty('firstEntry');
+    const s = fromDraft({ ...d, firstEntry: '07:00' }).setting!;
+    expect(s).toMatchObject({ firstEntry: '07:00' });
+    expect(burstBuyWords(s)).toMatch(/no buy before 07:00 or from 17:20\./);
+    expect(fromDraft({ ...d, firstEntry: '17:25' }).why).toBe('The first buy comes before the last buy (the session runs 17:30 to 17:29).');
+    expect(fromDraft({ ...d, firstEntry: '20:00' }).setting).toMatchObject({ firstEntry: '20:00' });
+  });
+
   it('fromDraft and the row in words', () => {
     const d = { on: true, mode: 'paper' as const, hits: '125', windowMin: '3', rearmMin: '30', flowMax: '', blowMax: '', moveMax: '', volMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '4', targetPct: '', stopPct: '50', holdMin: '', move: '20', by: '10', unit: 'pt' as const, accounts: null }] };
     expect(fromDraft(d).setting).toMatchObject({ flowMax: null, legs: [{ lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 20, by: 10, unit: 'pt' } }] });

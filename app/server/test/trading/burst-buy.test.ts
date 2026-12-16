@@ -540,6 +540,28 @@ test('[critical] lots by time of day (16 Dec 2026: "150 before 11:00, 100 to 14:
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] the first buy (16 Dec 2026: "last buy time iruku first buy time venum"): no trigger before it, counted from the session\'s 17:30 start; off by default; checked', () => {
+  const s = { ...rule, hits: 3, windowMin: 3, rearmMin: 0, firstEntry: '07:00', lastEntry: '17:20' };
+  const fire = (hm: string, day = '2026-12-16') => { const c = new B.BurstCounter(); let r = { trigger: false } as { trigger: boolean }; for (let i = 0; i < 3; i++) r = c.note(IST(day, hm) + i * 1_000, 'CE', s); return r.trigger; };
+  assert.equal(fire('06:30'), false, 'before 07:00: not bought');
+  assert.equal(fire('07:05'), true);
+  assert.equal(fire('16:00'), true);
+  assert.equal(fire('17:25'), false, 'after the last buy: as before');
+  assert.equal(fire('21:00', '2026-12-15'), false, 'the evening before is early in the session: before 07:00');
+  assert.equal(fire('06:30') === fire('06:30'), true);
+  const off = { ...s, firstEntry: null };
+  const c = new B.BurstCounter(); let r = { trigger: false } as { trigger: boolean };
+  for (let i = 0; i < 3; i++) r = c.note(IST('2026-12-16', '06:30') + i * 1_000, 'CE', off);
+  assert.equal(r.trigger, true, 'off: any time');
+  assert.equal(B.afterFirstEntry(IST('2026-12-16', '06:59'), '07:00'), false);
+  assert.equal(B.afterFirstEntry(IST('2026-12-16', '07:00'), '07:00'), true);
+  assert.equal(B.keptBurstBuy({ ...rule, firstEntry: '07:00' }).firstEntry, '07:00');
+  assert.equal('firstEntry' in B.keptBurstBuy(rule), false, 'off by default');
+  assert.deepEqual(B.burstBuyProblems({ ...rule, firstEntry: '07:00' }), []);
+  assert.match(B.burstBuyProblems({ ...rule, firstEntry: '17:25' }).join(' '), /first buy comes before the last buy/);
+  assert.match(B.burstBuyProblems({ ...rule, firstEntry: '7am' }).join(' '), /first buy is a time/);
+});
+
 test('[critical] the second rule (owner: Wide + Mid): its own hits and setting; a side rule 1 bought within its re-arm is not bought twice; where rule 1 did not buy, rule 2 buys; each record says its rule', async () => {
   await W.burstSchema();
   await query('DELETE FROM burst_buys');

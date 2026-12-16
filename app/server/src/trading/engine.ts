@@ -419,6 +419,16 @@ export type EngineDeps = {
    * Absent or false: as before. Production reads `DESK_QUOTA_SAFE` (trading/service.ts).
    */
   quotaSafe?: boolean;
+  /**
+   * The close guard (16 Dec 2026, owner: "fix all best pratice and deploy"; `DESK_CLOSE_GUARD`, on unless `off`). At the
+   * 14:48 crash a buy-back went out, Delta gave no answer, and the stop watch sent a second one ten seconds later: both
+   * filled, and a 1-lot sale became a 1-lot long. Then 456 closes Delta refused (`no_position_for_reduce_only`) in 48
+   * minutes. With it: (1) no close is sent while this trade's last close is still working or unanswered -- it is looked up
+   * by its id first, and only a close known gone (cancelled, refused, not found) is followed by another; (2) a close Delta
+   * refuses for having no position to reduce reads the trade from Delta again and holds further closes of it for
+   * `CLOSE_HOLD_MS`. The stop resting at Delta is untouched either way.
+   */
+  closeGuard?: boolean;
   store: TradeStore;
   now: () => number;
   limits?: RiskLimits;
@@ -708,6 +718,10 @@ export type StopAt = 'exchange' | 'desk';
 export const stopAtFromEnv = (v: string | undefined): StopAt => (v?.trim().toLowerCase() === 'desk' ? 'desk' : 'exchange');
 /** `DESK_QUOTA_SAFE`: `on` (or 1, true, yes) turns on `EngineDeps.quotaSafe` and the exit steps' quota hold; anything else, off. */
 export const quotaSafeFromEnv = (v: string | undefined): boolean => /^(on|1|true|yes)$/i.test(v?.trim() ?? '');
+/** `DESK_CLOSE_GUARD`: on unless `off` (or 0, false, no) -- `EngineDeps.closeGuard`. */
+export const closeGuardFromEnv = (v: string | undefined): boolean => !/^(off|0|false|no)$/i.test(v?.trim() ?? '');
+/** How long a trade's closes are held after Delta refused one for having no position to reduce (`EngineDeps.closeGuard`). */
+export const CLOSE_HOLD_MS = 60_000;
 /**
  * The stop at Delta (29 Nov 2026). At 13:52 the P-59000's offer went from 68 to 339 inside forty seconds, past stops at
  * 90-164 on four accounts; the desk saw 339 first, took Delta's backstop off so as not to buy twice, and bought back at
@@ -939,6 +953,8 @@ export class TradeEngine {
   private entryDeadline = new Map<string, number>();
   /** Earliest time protection may be attempted again, per trade. */
   private protectAfter = new Map<string, number>();
+  /** The close guard's hold, per trade: no close before this time (`EngineDeps.closeGuard`, `CLOSE_HOLD_MS`). */
+  private closeHold = new Map<string, number>();
   /**
    * Trades whose book still owes the plan a change: protection held back for the venue (`restriction`), or one that
    * failed with its orders still resting -- a target left at its old level is not missing, so `missingProtection`
@@ -3163,6 +3179,27 @@ export class TradeEngine {
   private async closeNowInner(tradeId: string, reason = 'manual exit', want?: number, offer?: number, via?: 'watch' | 'loop', quoteAgeMs?: number, quoteFrom?: 'board' | 'rest'): Promise<TradeState | null> {
     let rec = await this.d.store.get(tradeId);
     if (!rec) return null;
+    if (this.d.closeGuard) {
+      // Delta said there was nothing to reduce: not asked again until the hold is over (the trade was read again then).
+      const hold = this.closeHold.get(tradeId);
+      if (hold !== undefined && this.now() < hold) return rec.state;
+      this.closeHold.delete(tradeId);
+      // Never a second close beside one that may be working: the last one looked up first; unanswered, nothing more sent.
+      const prior = rec.state.closing?.clientOrderId ?? null;
+      if (prior) {
+        let order: ExchangeOrder | null;
+        try {
+          order = await this.exchange.getOrderByClientId(prior, rec.plan.symbol);
+        } catch {
+          return rec.state;
+        }
+        if (order) {
+          rec = await this.absorb(rec, order, 'exit');
+          // Working: it is followed up (`followUpClose`), not doubled. Filled or gone: what is left may be closed.
+          if (rec.state.position === 0 || order.status === 'open' || order.status === 'partial') return rec.state;
+        }
+      }
+    }
     // Size from the exchange, not from memory: someone may have closed part of
     // it by hand while we were not looking.
     // An add still working would sell again after the close and re-open the
@@ -3233,6 +3270,13 @@ export class TradeEngine {
       // Delta's rate limit is a refusal too (25 Nov 2026): it answered, and nothing was placed.
       const refused = e instanceof OrderRejected || isRateLimited(e);
       rec = await this.commit(rec, { t: 'protection_failed', reason: `${reason} failed: ${(e as Error).message}`, at: this.now(), ...(refused ? { close: true } : {}) });
+      // Nothing to reduce at Delta (the close guard): the trade read again from Delta, and its closes held a while -- not
+      // one refused close a second (16 Dec 2026: 456 of them in 48 minutes).
+      if (this.d.closeGuard && /no_position_for_reduce_only|no_position_left_for_reduce_only/.test((e as Error).message)) {
+        this.closeHold.set(tradeId, this.now() + CLOSE_HOLD_MS);
+        rec = await this.reconcileInner(tradeId) ?? rec;
+        return rec.state;
+      }
       // Refused is an answer -- nothing was placed -- and the exits were taken off for it: they go back on now, not a
       // poll later (30 Oct 2026: `immediate_liquidation`, six seconds short with no stop at Delta). No answer is not
       // one: the close may be working, and the poll reads it before anything is put beside it. Inside Delta's named wait

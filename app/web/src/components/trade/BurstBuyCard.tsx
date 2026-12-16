@@ -26,6 +26,8 @@ type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 
   firstOnly?: boolean;
   /** Lots by time of day: on, and its bands (the last one's `until` blank: to the session's end). */
   size?: { on: boolean; bands: { until: string; pct: string }[] };
+  /** The first buy, HH:MM; blank: from the session's start. Optional: a draft from before it reads as blank. */
+  firstEntry?: string;
 };
 /** Lots by time as the replay found it (16 Dec 2026): 150% before 11:00, 100% to 14:00, 50% after. */
 const SIZE_BANDS = [{ until: '11:00', pct: '150' }, { until: '14:00', pct: '100' }, { until: '', pct: '50' }];
@@ -40,6 +42,7 @@ const toDraft = (s: BurstBuySetting): Draft => ({
   delta: String(s.delta), lastEntry: s.lastEntry, alsoRule1: s.alsoRule1 === true, legs: s.legs.map(toLeg),
   late: { on: !!s.lateTrail, at: s.lateTrail?.at ?? LATE_AT, pct: String(s.lateTrail?.pct ?? LATE_PCT) }, firstOnly: s.firstOnly === true,
   size: s.sizeByTime?.length ? { on: true, bands: s.sizeByTime.map((b) => ({ until: b.until ?? '', pct: String(b.pct) })) } : { on: false, bands: SIZE_BANDS },
+  firstEntry: s.firstEntry ?? '',
 });
 /** The late trail as the replay found it best (16 Dec 2026): from 16:30, 30% under the best bid since. */
 const LATE_AT = '16:30';
@@ -63,6 +66,13 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   if (!blank(d.volMax) && !within(d.volMax, 0.5, 100)) return { setting: null, why: 'The volume line is 0.5 to 100 times, or blank (not checked).' };
   if (!within(d.delta, 0.1, 0.95)) return { setting: null, why: 'The delta is 0.10 to 0.95.' };
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.lastEntry)) return { setting: null, why: 'The last buy is a time, HH:MM.' };
+  const first = (d.firstEntry ?? '').trim();
+  if (first) {
+    // Counted from the session's start at 17:30, as the desk counts them.
+    const rel = (hm: string) => (Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) - 1_050 + 1_440) % 1_440;
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(first)) return { setting: null, why: 'The first buy is a time, HH:MM, or blank (from the session\'s start).' };
+    if (rel(first) >= rel(d.lastEntry)) return { setting: null, why: 'The first buy comes before the last buy (the session runs 17:30 to 17:29).' };
+  }
   if (d.late?.on) {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.late.at) || d.late.at >= '17:29') return { setting: null, why: 'The late trail starts at a time before 17:29, HH:MM.' };
     if (!within(d.late.pct, 5, 95)) return { setting: null, why: 'The late trail is 5% to 95% under the best bid.' };
@@ -110,7 +120,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
       blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), ...(d.alsoRule1 ? { alsoRule1: true } : {}),
       ...(d.late?.on ? { lateTrail: { at: d.late.at, pct: n(d.late.pct) } } : {}), ...(d.firstOnly ? { firstOnly: true } : {}),
       ...(d.size?.on ? { sizeByTime: d.size.bands.map((b, i, all) => ({ until: i === all.length - 1 ? null : b.until, pct: n(b.pct) })) } : {}),
-      delta: n(d.delta), legs, lastEntry: d.lastEntry,
+      delta: n(d.delta), legs, lastEntry: d.lastEntry, ...(first ? { firstEntry: first } : {}),
     },
     why: null,
   };
@@ -135,7 +145,7 @@ export const burstBuyWords = (s: BurstBuySetting) => {
   const own = s.legs.some((l) => l.accounts?.length);
   return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}${s.moveMax == null ? '' : ` and BTC has not already moved over ${s.moveMax}% toward the side in the last 4 hours`}${s.volMax == null ? '' : ` and the last 15 minutes' volume is not over ${s.volMax}× its 4-hour normal`}, ` +
     `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, at the offer${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
-    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; no buy from ${s.lastEntry}.${s.alsoRule1 ? ' Also on bursts rule 1 has bought, on top of its buy.' : ''}` +
+    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; ${s.firstEntry ? `no buy before ${s.firstEntry} or ` : 'no buy '}from ${s.lastEntry}.${s.alsoRule1 ? ' Also on bursts rule 1 has bought, on top of its buy.' : ''}` +
     `${s.lateTrail ? ` From ${s.lateTrail.at}, a row still held is sold ${s.lateTrail.pct}% under its best bid since then.` : ''}` +
     `${s.firstOnly ? ' Only the first burst a side in a session is bought.' : ''}` +
     `${s.sizeByTime?.length ? ` Lots by time: ${sizeWords(s.sizeByTime)}.` : ''}`;
@@ -437,7 +447,7 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
       )}
       {draft.on && (
         <>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-9">
+          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-10">
             <Field who={who} label="Hits (all accounts)" name="Hits" value={draft.hits} onChange={(v) => set({ hits: v })} />
             <Field who={who} label="Within min" value={draft.windowMin} onChange={(v) => set({ windowMin: v })} />
             <Field who={who} label="Again after min" value={draft.rearmMin} onChange={(v) => set({ rearmMin: v })} />
@@ -446,6 +456,7 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
             <Field who={who} label="BTC 4h move over %" name="4h move" hint="off" step={0.1} value={draft.moveMax} onChange={(v) => set({ moveMax: v })} />
             <Field who={who} label="Volume over ×" name="Volume" hint="off" step={0.1} value={draft.volMax} onChange={(v) => set({ volMax: v })} />
             <Field who={who} label="Delta" step={0.05} value={draft.delta} onChange={(v) => set({ delta: v })} />
+            <Field who={who} label="First buy" type="time" value={draft.firstEntry ?? ''} onChange={(v) => set({ firstEntry: v })} />
             <Field who={who} label="Last buy" type="time" value={draft.lastEntry} onChange={(v) => set({ lastEntry: v })} />
           </div>
           <Rows legs={draft.legs} accounts={accounts} onChange={(legs) => set({ legs })} />

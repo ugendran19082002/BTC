@@ -128,6 +128,12 @@ export type BurstBuy = {
   legs: BurstLeg[];
   /** No buy from this time on (IST, HH:MM). */
   lastEntry: string;
+  /**
+   * No buy before this time (IST, HH:MM; owner, 16 Dec 2026: "last buy time iruku first buy time venum"), counted from the
+   * session's start at 17:30 as `lastEntry` is: a burst before it is not bought (and re-arms, as one after the last buy
+   * does). Missing or null: from the session's start.
+   */
+  firstEntry?: string | null;
 };
 export type BurstLateTrail = { at: string; pct: number };
 /** A band of `BurstBuy.sizeByTime`: the rows' lots at `pct`% for a buy before `until` (null: to the session's end). */
@@ -233,6 +239,10 @@ export function burstBuyProblems(raw: unknown): string[] {
     if (total > 500) bad.push(`The rows' lots together are at most 500 (now ${total}).`);
   }
   if (typeof v.lastEntry !== 'string' || !HM.test(v.lastEntry)) bad.push('The last buy is a time, HH:MM (IST).');
+  else if (v.firstEntry !== undefined && v.firstEntry !== null) {
+    if (typeof v.firstEntry !== 'string' || !HM.test(v.firstEntry)) bad.push('The first buy is a time, HH:MM (IST), or off.');
+    else if (sessionRel(minOf(v.firstEntry)) >= sessionRel(minOf(v.lastEntry))) bad.push('The first buy comes before the last buy (the session runs 17:30 to 17:29).');
+  }
   return bad;
 }
 /** Only the setting's own fields, as kept (a setting from before the rows as its one row). */
@@ -248,6 +258,7 @@ export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
       ...(Array.isArray(l.accounts) ? { accounts: [...l.accounts].sort((x, y) => x - y) } : {}),
     })),
     lastEntry: v.lastEntry,
+    ...(typeof v.firstEntry === 'string' ? { firstEntry: v.firstEntry } : {}),
   };
 };
 /** The lots of a buy: its rows' together. */
@@ -272,9 +283,14 @@ const minOf = (hm: string) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5
  * 18:10 it compared the clock alone and refused every evening trigger.
  */
 export function beforeLastEntry(ms: number, lastEntry: string): boolean {
-  const rel = (m: number) => (m - SESSION_START_MIN + 1_440) % 1_440;
-  return rel(istMin(ms)) < rel(minOf(lastEntry));
+  return sessionRel(istMin(ms)) < sessionRel(minOf(lastEntry));
 }
+/** Whether a buy at `ms` is at or after the session's first buy (`firstEntry`, IST, counted as `lastEntry`); none: always. */
+export function afterFirstEntry(ms: number, firstEntry: string | null | undefined): boolean {
+  return !firstEntry || sessionRel(istMin(ms)) >= sessionRel(minOf(firstEntry));
+}
+/** Minutes of the day counted from the session's start at 17:30 IST. */
+function sessionRel(m: number): number { return (m - SESSION_START_MIN + 1_440) % 1_440; }
 const SESSION_START_MIN = 17 * 60 + 30;
 /** The session day a moment belongs to (17:30 IST, 12:00 UTC, starts the next), as the daily contract's `ddmmyy`. */
 export function sessionContract(ms: number): string {
@@ -293,14 +309,14 @@ export class BurstCounter {
   /** Closes kept: the longest window a setting may ask for. */
   private static readonly KEEP_MS = 30 * 60_000;
 
-  note(at: number, side: 'CE' | 'PE', s: Pick<BurstBuy, 'hits' | 'windowMin' | 'rearmMin' | 'lastEntry'>): { trigger: boolean; hits: number; buyAt: number } {
+  note(at: number, side: 'CE' | 'PE', s: Pick<BurstBuy, 'hits' | 'windowMin' | 'rearmMin' | 'lastEntry' | 'firstEntry'>): { trigger: boolean; hits: number; buyAt: number } {
     const xs = this.closes[side];
     xs.push(at);
     if (xs.length > 1 && xs[xs.length - 2]! > at) xs.sort((a, b) => a - b);
     while (xs.length && xs[0]! < at - BurstCounter.KEEP_MS) xs.shift();
     const hits = this.count(side, at, s.windowMin);
     const buyAt = Math.floor(at / 60_000) * 60_000 + 60_000;
-    const trigger = hits >= s.hits && at - this.last[side] > s.rearmMin * 60_000 && beforeLastEntry(buyAt, s.lastEntry);
+    const trigger = hits >= s.hits && at - this.last[side] > s.rearmMin * 60_000 && beforeLastEntry(buyAt, s.lastEntry) && afterFirstEntry(buyAt, s.firstEntry);
     if (hits >= s.hits && at - this.last[side] > s.rearmMin * 60_000) this.last[side] = at;   // as studied: re-armed from the burst, bought or not
     return { trigger, hits, buyAt };
   }

@@ -384,6 +384,8 @@ export type BurstBuySetting = {
    */
   sizeByTime?: { until: string | null; pct: number }[] | null;
   delta: number; legs: BurstLeg[]; lastEntry: string;
+  /** No buy before this time (IST, HH:MM; 16 Dec 2026); missing or null: from the session's start. */
+  firstEntry?: string | null;
 };
 export type BurstBuyRow = {
   id: number; account: number; mode: string; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number | null;
