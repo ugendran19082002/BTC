@@ -296,6 +296,9 @@ export type PlaceInput = {
    * the burst buy's live rows (`origin: 'burst'`, 15 Dec 2026), which have their own gate.
    */
   action?: 'sell' | 'buy';
+  /** A buy's entry moved up with the offer (+ `followSlip`, default 2%) while it rests, never over this (`TradePlan.entry.follow`). */
+  followCap?: number;
+  followSlip?: number;
 };
 
 export function orderPlan(input: PlaceInput, tradeId: string): TradePlan {
@@ -343,6 +346,8 @@ export function orderPlan(input: PlaceInput, tradeId: string): TradePlan {
                 maxCrossSpreadPct: input.maxCrossSpreadPct ?? null,
               }
             : null,
+          ...(input.action === 'buy' && input.followCap !== undefined && input.followCap > 0
+            ? { follow: { capPrice: input.followCap, slip: input.followSlip ?? 0.02 } } : {}),
         },
     // A first reading off the limit, so the screen and the precheck have a
     // level before anything fills; `exitAsk` re-reads it off the actual fill.

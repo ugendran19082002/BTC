@@ -73,6 +73,13 @@ export type EntryPlan = {
      */
     maxCrossSpreadPct?: number | null;
   } | null;
+  /**
+   * A buy's entry (the burst buy's live row; owner, 16 Dec 2026: "iniku ipidi aachu naaliku ipdi aaka kudatu ... sell retry
+   * maari ... safe protection"): while it rests, moved up with the offer -- to the offer now + `slip` -- in place (an edit,
+   * the order never leaving the book, as a sale's chase), never over `capPrice`. Only ever up; a book over the cap leaves
+   * it resting where it is until its timeout. Absent or null: it rests where it was put. A sale never reads it.
+   */
+  follow?: { capPrice: number; slip: number } | null;
 };
 
 /**
@@ -1809,6 +1816,27 @@ export class TradeEngine {
             // Filled or cancelled since the read a moment ago. That is the
             // order doing what it was sent to do, not a fault: read it again
             // now, so the fill is on the record this poll rather than next.
+            const gone = await this.exchange.getOrderByClientId(entryId, rec.plan.symbol).catch(() => null);
+            if (gone) rec = await this.absorb(rec, gone, 'entry');
+          } else if (moved) {
+            rec = await this.absorb(rec, moved, 'entry');
+          }
+        }
+      }
+    }
+
+    // A buy's resting entry moved up with the offer, never over its cap (`TradePlan.entry.follow`).
+    const follow = rec.plan.action === 'buy' ? rec.plan.entry.follow ?? null : null;
+    if (entry && (entry.status === 'open' || entry.status === 'partial') && follow && entry.limitPrice !== null) {
+      const quote = await this.exchange.getQuote(rec.plan.symbol).catch(() => null);
+      if (quote?.ask != null && quote.ask > 0) {
+        const tick = (await this.exchange.getProduct(rec.plan.symbol).catch(() => null))?.tickSize ?? 0.1;
+        const want = Math.min(priceFor('buy', quote.ask * (1 + follow.slip), tick), priceFor('buy', follow.capPrice, tick));
+        if (want > entry.limitPrice) {
+          const moved = await this.exchange
+            .editOrder(entry, { limitPrice: want })
+            .catch((e) => (e instanceof OrderGone ? e : (this.note('follow', entry, e), null)));
+          if (moved instanceof OrderGone) {
             const gone = await this.exchange.getOrderByClientId(entryId, rec.plan.symbol).catch(() => null);
             if (gone) rec = await this.absorb(rec, gone, 'entry');
           } else if (moved) {
