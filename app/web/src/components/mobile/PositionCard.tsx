@@ -74,17 +74,18 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
       {/* Entry, what leaving costs now, the mark -- and the book's other side after it (owner, 22 Nov 2026: "bid price next to
           the mark"): for a sale the bid, for a buy the ask. One line, where boxes made the card a screen tall. */}
       <dl className="m-0 mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 text-[12.5px] tabular-nums">
+        {/* What the trade holds at Delta, $ and ₹, first on the line (owner, 16 Dec 2026: "evlo margin eduthu iruku", "left side parallel of entry"). */}
+        {trade.live?.marginUsd != null && (
+          <div className="flex items-baseline gap-1">
+            <dt className="text-muted-foreground">Margin</dt>
+            <dd className="m-0 font-semibold text-foreground">{usd(trade.live.marginUsd)} <span className="font-normal text-muted-foreground">· {inr(usdToInr(trade.live.marginUsd))}</span></dd>
+          </div>
+        )}
         <Inline k="Entry" v={price(entry)} />
         <Inline k={r.long ? 'Bid' : 'Ask'} v={price(r.exitPx)} strong />
         <Inline k="Mark" v={price(trade.live?.markPrice)} />
         <Inline k={r.long ? 'Ask' : 'Bid'} v={price(r.long ? trade.live?.ask : trade.live?.bid)} />
       </dl>
-      {/* What the trade holds at Delta, in dollars and rupees (owner, 16 Dec 2026: "evlo margin eduthu iruku $ and amount"). */}
-      {trade.live?.marginUsd != null && (
-        <p className="m-0 mt-0.5 text-[12px] tabular-nums text-muted-foreground">
-          Margin <b className="font-semibold text-foreground">{usd(trade.live.marginUsd)}</b> · {inr(usdToInr(trade.live.marginUsd))}
-        </p>
-      )}
 
       <div className="mt-2.5 flex flex-col gap-2.5">
         {hasPerpRail && (
