@@ -34,6 +34,15 @@ import {
 export const BURST_SLIP = 0.02;
 /** A live row's buy is given this long to fill; what is left is cancelled (the engine's entry timeout). */
 export const BURST_FILL_MS = 30_000;
+/**
+ * A live row's buy not filled (the price ran past its limit; owner, 16 Dec 2026 12:01: rule 2's 44,800 PE at 505 + 2% went
+ * 520 → 541 in 30 s, "best pratice apply"): a bounded chase. Sent again at the offer then + `BURST_SLIP`, up to
+ * `BURST_CHASE_TRIES` times, only within `BURST_CHASE_MS` of its buy minute, and never over the first offer +
+ * `BURST_CHASE_MAX`. An offer over that line is waited out (it may come back) until the time is up; then skipped, as before.
+ */
+export const BURST_CHASE_TRIES = 2;
+export const BURST_CHASE_MS = 120_000;
+export const BURST_CHASE_MAX = 0.05;
 /** A live row whose close has not finished in this long is asked to close again. */
 const CLOSE_AGAIN_MS = 60_000;
 
@@ -103,6 +112,10 @@ const MIGRATIONS: Migration[] = [{
     ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS rule_no INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS vol DOUBLE PRECISION;
   `,
+}, {
+  // The bounded chase (16 Dec 2026): how many times a live row's unfilled buy was sent again.
+  id: 'burst-006-chases',
+  up: `ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS chases INTEGER NOT NULL DEFAULT 0;`,
 }];
 let ready: Promise<void> | null = null;
 export function burstSchema(): Promise<void> {
@@ -304,7 +317,8 @@ export class BurstWatch {
     try {
       await burstSchema();
       const open = await rows<Working>(
-        `SELECT id, broker_account_id, mode, status, symbol, lots, entry_at, entry, spot_in, end_at, checked_at, setting, leg, rule, peak, trade_id, exit_why, exit_at, closing_at
+        `SELECT id, broker_account_id, mode, status, symbol, lots, entry_at, entry, spot_in, end_at, checked_at, setting, leg, rule, peak, trade_id, exit_why, exit_at, closing_at,
+                side, strike, rule_no, legs, chases
            FROM burst_buys WHERE status IN ('open', 'closing')`);
       for (const o of open) closed += o.trade_id ? await this.lookLive(o) : await this.lookPaper(o);
     } finally {
@@ -353,7 +367,13 @@ export class BurstWatch {
     const t = desk ? await desk.trade(o.trade_id!).catch(() => null) : null;
     if (!desk || !t) return 0;
     if (t.entrySize === 0) {
-      if (t.done) await query("UPDATE burst_buys SET status = 'skipped', skip_why = $2 WHERE id = $1", [o.id, `not filled on Delta${t.note ? `: ${t.note}` : ''}`]);
+      if (!t.done) return 0;
+      const chase = await this.chase(o, desk);
+      if (chase === 'over') {
+        const tries = Number(o.chases ?? 0);
+        await query("UPDATE burst_buys SET status = 'skipped', skip_why = $2 WHERE id = $1",
+          [o.id, `not filled on Delta${t.note ? `: ${t.note}` : ''}${tries ? ` (sent again ${tries}×)` : ''}`]);
+      }
       return 0;
     }
     const entry = t.entryAvgPrice ?? o.entry, lots = t.entrySize;
@@ -387,6 +407,28 @@ export class BurstWatch {
     return 0;
   }
 
+  /**
+   * An unfilled live buy chased (`BURST_CHASE_*`): 'sent' -- a new order at the offer now + `BURST_SLIP` (not over the
+   * first offer + `BURST_CHASE_MAX`), the row now following it; 'wait' -- the offer over that line or not seen, looked at
+   * again next time; 'over' -- tries used, time up, or the desk refused: the row is skipped.
+   */
+  private async chase(o: Working, desk: BurstDesk): Promise<'sent' | 'wait' | 'over'> {
+    const now = this.d.now(), tries = Number(o.chases ?? 0);
+    if (tries >= BURST_CHASE_TRIES || now - Number(o.entry_at) > BURST_CHASE_MS || !o.side || o.strike === null) return 'over';
+    const q = (await this.d.book(now).catch(() => [] as BookRow[])).find((b) => b.symbol === o.symbol);
+    const cap = o.entry * (1 + BURST_CHASE_MAX);
+    if (!q || q.ask === null || q.ask === undefined || q.ask > cap) return 'wait';
+    const contract = o.symbol.split('-')[3]!;
+    const r = await desk.place({
+      symbol: o.symbol, side: o.side, strike: Number(o.strike), expiryTs: expiryOf(contract), lots: o.lots,
+      limitPrice: Math.min(q.ask * (1 + BURST_SLIP), cap),
+      name: `Burst buy${Number(o.rule_no) === 2 ? ' (rule 2)' : ''} ${o.side} row ${o.leg ?? 1}/${o.legs ?? 1} (again ${tries + 1})`,
+    }).catch((e: Error): { ok: false; why: string } => ({ ok: false, why: e.message }));
+    if (!r.ok) return 'over';
+    await query('UPDATE burst_buys SET trade_id = $2, chases = chases + 1 WHERE id = $1', [o.id, r.tradeId]);
+    return 'sent';
+  }
+
   stop(): void { for (const t of this.pending) clearTimeout(t); this.pending.clear(); }
 }
 
@@ -394,6 +436,7 @@ type Working = {
   id: string; broker_account_id: string; mode: string; status: 'open' | 'closing'; symbol: string; lots: number; entry_at: string; entry: number;
   spot_in: number | null; end_at: string; checked_at: string; setting: BurstBuy; leg: number | null; rule: BurstLeg | null; peak: number | null;
   trade_id: string | null; exit_why: string | null; exit_at: string | null; closing_at: string | null;
+  side?: 'CE' | 'PE' | null; strike?: number | null; rule_no?: number | null; legs?: number | null; chases?: number | null;
 };
 const EXIT_WORDS: Record<string, string> = { target: 'target reached', stop: 'stop reached', trail: 'trailed stop reached', time: 'time held', end: 'session end' };
 /** A daily contract's expiry (17:30 IST, 12:00 UTC on its day), from its `ddmmyy`. */

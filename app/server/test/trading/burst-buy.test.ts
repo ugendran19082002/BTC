@@ -502,7 +502,9 @@ test('[critical] live: each row its own buy on the desk at the offer + 2%, its f
   r = await legRows();
   assert.deepEqual([r[0]!.status, r[0]!.entry, r[0]!.exit_why], ['closing', 101, 'target'], 'at +100% of its own fill (202): the desk asked to close');
   assert.deepEqual(closed, ['T1']);
-  assert.deepEqual([r[2]!.status, r[2]!.skip_why], ['skipped', 'not filled on Delta: entry timed out']);
+  // Row 3 not filled: chased (16 Dec 2026) -- sent again at the offer now + 2% (the book's 100: 102), the row following the new order.
+  assert.deepEqual([r[2]!.status, r[2]!.trade_id], ['open', 'T3']);
+  assert.deepEqual(placed.slice(-1).map((p) => [p.lots, p.limitPrice, p.name]), [[3, 102, 'Burst buy CE row 3/3 (again 1)']]);
   // The close filled at 200: the row closed at that price.
   trades.set('T1', { position: 0, entrySize: 4, entryAvgPrice: 101, exitSize: 4, exitAvgPrice: 200, done: true, note: null });
   now = e + 35_000;
@@ -510,6 +512,65 @@ test('[critical] live: each row its own buy on the desk at the offer + 2%, its f
   const [x] = await rows<{ status: string; exit: number; exit_why: string; gross_inr: number }>('SELECT status, exit, exit_why, gross_inr FROM burst_buys WHERE leg = 1');
   assert.deepEqual([x!.status, x!.exit, x!.exit_why], ['closed', 200, 'target']);
   assert.equal(Math.round(x!.gross_inr), Math.round((200 - 101) * 4 * 0.001 * 85));
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
+test('[critical] the bounded chase (owner, 16 Dec 2026: "best pratice apply"): an unfilled live buy sent again at the offer + 2%, never over the first offer + 5%, at most twice, within 2 minutes; an offer over the line waited out; then skipped, said', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '12:02');
+  let now = e, ask = 100;
+  const placed: { limitPrice: number; name: string }[] = [];
+  const trades = new Map<string, { position: number; entrySize: number; entryAvgPrice: number | null; exitSize: number; exitAvgPrice: number | null; done: boolean; note: string | null }>();
+  let n = 0;
+  const desk: import('../../src/trading/burst-buy.js').BurstDesk = {
+    place: async (x) => { placed.push({ limitPrice: x.limitPrice, name: x.name }); const id = `C${++n}`; trades.set(id, { position: 0, entrySize: 0, entryAvgPrice: null, exitSize: 0, exitAvgPrice: null, done: false, note: null }); return { ok: true, tradeId: id }; },
+    close: async () => {}, trade: async (id) => trades.get(id) ?? null,
+  };
+  const unfilled = (id: string) => trades.set(id, { position: 0, entrySize: 0, entryAvgPrice: null, exitSize: 0, exitAvgPrice: null, done: true, note: 'entry cancelled unfilled — no position taken' });
+  const book = async () => BOOK.map((b) => (b.ask === 100 ? { ...b, ask } : b));
+  const w = W.startBurstWatch({
+    now: () => now, accounts: () => [{ id: 1, rule: { ...rule, mode: 'live' as const, legs: [{ lots: 5, targetPct: 50, stopPct: 40, holdMin: null, trail: null }] } }],
+    desk: () => desk, inCharge: () => true, flow: calm, book, quotes: async () => [],
+  });
+  await w.buy('CE', e - 7_000, 100, e);
+  assert.deepEqual(placed.map((p) => p.limitPrice), [102]);
+  // The first order lapsed with the offer at 107 (over 105): waited out, not skipped.
+  unfilled('C1'); ask = 107; now = e + 50_000;
+  await w.look();
+  let [r] = await rows<{ status: string; trade_id: string; chases: number; skip_why: string | null }>('SELECT status, trade_id, chases, skip_why FROM burst_buys');
+  assert.deepEqual([r!.status, r!.trade_id, r!.chases, placed.length], ['open', 'C1', 0, 1]);
+  // Back to 103: sent again at min(103 + 2%, 105) = 105.
+  ask = 103; now = e + 70_000;
+  await w.look();
+  [r] = await rows('SELECT status, trade_id, chases, skip_why FROM burst_buys');
+  assert.deepEqual([r!.status, r!.trade_id, r!.chases], ['open', 'C2', 1]);
+  assert.equal(placed[1]!.limitPrice, 105);
+  assert.equal(placed[1]!.name, 'Burst buy CE row 1/1 (again 1)');
+  // Lapsed again at 101: once more (102.02), the last try.
+  unfilled('C2'); ask = 101; now = e + 90_000;
+  await w.look();
+  assert.ok(Math.abs(placed[2]!.limitPrice - 103.02) < 1e-9);
+  // The last try lapsed: skipped, with the tries said.
+  unfilled('C3'); now = e + 100_000;
+  await w.look();
+  [r] = await rows('SELECT status, trade_id, chases, skip_why FROM burst_buys');
+  assert.deepEqual([r!.status, r!.chases, placed.length], ['skipped', 2, 3]);
+  assert.equal(r!.skip_why, 'not filled on Delta: entry cancelled unfilled — no position taken (sent again 2×)');
+  // Past 2 minutes from the buy minute: not chased at all.
+  await query('DELETE FROM burst_buys'); placed.length = 0; ask = 100; now = e;
+  await w.buy('CE', e + 600_000 - 7_000, 100, e + 600_000);
+  const first = placed.length;
+  const [p] = await rows<{ trade_id: string | null }>('SELECT trade_id FROM burst_buys');
+  assert.ok(p?.trade_id, 'bought');
+  {
+    unfilled(p!.trade_id!); now = e + 600_000 + 130_000;
+    await w.look();
+    assert.equal(placed.length, first, 'time up: nothing sent again');
+    const [q] = await rows<{ status: string }>('SELECT status FROM burst_buys');
+    assert.equal(q!.status, 'skipped');
+  }
   w.stop();
   await query('DELETE FROM burst_buys');
 });

@@ -6,6 +6,7 @@ import { Bar, Empty, Panel } from '@/components/mobile/parts';
 import { positionRisk } from '@/lib/position-risk';
 import { MARGIN_WARN } from '@/lib/phone-alerts';
 import { isRunning, isWaiting } from '@/lib/trade-events';
+import { isLongTrade } from '@/lib/long-exits';
 import { usePersisted } from '@/hooks/usePersisted';
 import { pct, signedInr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -88,6 +89,8 @@ type Item = {
 
 /** Which option side the list shows: both, calls or puts. */
 type SideShow = 'all' | 'CE' | 'PE';
+/** Which entries the list shows (owner, 16 Dec 2026: "buy entry sell entry filter add"): both, the sales, or the buys (burst buys). */
+type ActShow = 'all' | 'sell' | 'buy';
 /**
  * Which kind each position is -- one of four, so the tiles add up to All. An exact ₹0 after every charge (rare) is
  * not a loss, so it counts as winning.
@@ -142,6 +145,7 @@ export function PositionsScreen() {
   const [sort, setSort] = usePersisted<Sort>('m-positions-sort', 'risk');
   // CE / PE (owner, 22 Nov 2026: "shown and sort by, centre la CE PE tab ... small, user friendly"): the list and its tiles.
   const [side, setSide] = usePersisted<SideShow>('m-positions-side', 'all');
+  const [act, setAct] = usePersisted<ActShow>('m-positions-action', 'all');
 
   const items = useMemo((): Item[] => (s?.open ?? []).map((t) => {
     const r = positionRisk(t, { alarms: s?.alarms, perpMark });
@@ -155,7 +159,11 @@ export function PositionsScreen() {
   }), [s, perpMark]);
 
   const sideOn: SideShow = side === 'CE' || side === 'PE' ? side : 'all';
-  const sided = useMemo(() => (sideOn === 'all' ? items : items.filter((x) => x.t.optionSide === sideOn)), [items, sideOn]);
+  // Buy / Sell: offered only while a bought position is open; otherwise every entry is a sale and the choice reads as All.
+  const buys = items.filter((x) => isLongTrade(x.t)).length;
+  const actOn: ActShow = buys > 0 && (act === 'buy' || act === 'sell') ? act : 'all';
+  const sided = useMemo(() => items.filter((x) =>
+    (sideOn === 'all' || x.t.optionSide === sideOn) && (actOn === 'all' || isLongTrade(x.t) === (actOn === 'buy'))), [items, sideOn, actOn]);
   // The tiles offered: an optional one only with something in it. A remembered choice the screen no longer offers
   // (Alerts or No price with none left) reads as All.
   const tiles = SHOWS.filter((x) => !x.optional || sided.some(x.test));
@@ -229,9 +237,9 @@ export function PositionsScreen() {
           {/* One row: how many, CE / PE in the middle, the sort -- each kept to its size so a 360px phone holds all three. */}
           <div className="flex items-center justify-between gap-2">
             <span className="flex min-w-0 shrink flex-col leading-tight tabular-nums text-muted-foreground" aria-live="polite">
-              <span className="truncate text-[13.5px] font-semibold text-foreground">{showing === 'all' && sideOn === 'all' ? shown.length : `${shown.length} of ${items.length}`}</span>
+              <span className="truncate text-[13.5px] font-semibold text-foreground">{showing === 'all' && sideOn === 'all' && actOn === 'all' ? shown.length : `${shown.length} of ${items.length}`}</span>
               <span className="truncate text-[11px]">
-                {(showing !== 'all' || sideOn !== 'all') && shown.length > 0
+                {(showing !== 'all' || sideOn !== 'all' || actOn !== 'all') && shown.length > 0
                   ? <span className={shownTotal > 0 ? 'text-[var(--up)]' : shownTotal < 0 ? 'text-[var(--down)]' : ''}>{signedInr(usdToInr(shownTotal))}</span>
                   : 'shown'}
               </span>
@@ -253,6 +261,22 @@ export function PositionsScreen() {
             </div>
             <SortPicker value={sorting} onChange={setSort} />
           </div>
+          {buys > 0 && (
+            <div role="group" aria-label="Buy or sell" className="flex h-9 items-center self-start rounded-lg border border-border bg-transparent p-0.5">
+              {([['all', 'All entries', items.length], ['sell', 'Sell', items.length - buys], ['buy', 'Buy', buys]] as const).map(([k, label, n]) => {
+                const on = actOn === k;
+                return (
+                  <button
+                    key={k} type="button" aria-pressed={on} aria-label={`${label} ${n}`} onClick={() => setAct(k)}
+                    className={cn('h-full rounded-md border-0 px-2.5 font-[inherit] text-[12.5px] font-semibold tabular-nums',
+                      on ? (k === 'buy' ? 'bg-[var(--up)]/15 text-[var(--up)]' : k === 'sell' ? 'bg-[var(--down)]/15 text-[var(--down)]' : 'bg-muted text-foreground') : 'bg-transparent text-muted-foreground')}
+                  >
+                    {label} <span className="font-normal opacity-80">{n}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
 

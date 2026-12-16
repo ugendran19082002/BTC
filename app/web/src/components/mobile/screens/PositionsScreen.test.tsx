@@ -83,6 +83,25 @@ describe('PositionsScreen', () => {
     expect(cards()).toHaveLength(4);
   });
 
+  it('[critical] Buy / Sell (owner, 16 Dec 2026: "buy entry sell entry filter"): only with a bought position open; each with its count, the list follows, remembered', () => {
+    const { unmount } = show();
+    expect(screen.queryByRole('group', { name: 'Buy or sell' })).toBeNull();
+    unmount();
+    const buy = (id: string, net: number) => trade(id, net, { position: 3, fills: [{ orderId: id, role: 'entry', side: 'buy', size: 3, price: 400, ts: 9_000 }], plan: { lots: 3, action: 'buy', strategyName: 'Burst buy PE row 1/2', entry: { type: 'limit', limitPrice: 408, timeoutMs: 30000, marketFallback: false }, takeProfitPrice: null, stopPrice: null } as unknown as Trade['plan'] });
+    const all = [...OPEN, buy('b9', 1), buy('b10', 2)];
+    const r = show(all);
+    const g = within(screen.getByRole('group', { name: 'Buy or sell' }));
+    expect(g.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['All entries 8', 'Sell 6', 'Buy 2']);
+    fireEvent.click(g.getByRole('button', { name: /^Buy/ }));
+    expect(cards()).toHaveLength(2);
+    expect(screen.getByText('2 of 8')).toBeInTheDocument();
+    r.unmount();
+    show(all);
+    expect(cards()).toHaveLength(2);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Buy or sell' })).getByRole('button', { name: /^Sell/ }));
+    expect(cards()).toHaveLength(6);
+  });
+
   it('[critical] P&L high to low and low to high, remembered; the waiting order stays last', () => {
     const { unmount } = show();
     sortBy('pnl-desc');
