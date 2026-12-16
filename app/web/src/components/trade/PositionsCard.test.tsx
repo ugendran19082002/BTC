@@ -111,6 +111,19 @@ describe('a protected position', () => {
   });
 });
 
+describe('the margin a position holds', () => {
+  it('is shown in dollars and rupees', () => {
+    render(<PositionsCard trades={[trade({ live: { markPrice: 10, unrealisedPnl: 0, decayed: 0, liquidationPrice: 140, marginUsd: 42.5 } })]} />);
+    expect(screen.getByText('$42.50')).toBeInTheDocument();
+    expect(screen.getByText('₹3,613')).toBeInTheDocument();
+  });
+
+  it('is left out when an older server does not send it', () => {
+    render(<PositionsCard trades={[trade()]} />);
+    expect(screen.queryByText(/^Margin/)).not.toBeInTheDocument();
+  });
+});
+
 /*
  * 11 September: 425 sold at 12.00, 203 bought back at the 0.70 target, 222 left.
  * The card said "Sold 222 @ 12.00", which reads as a smaller trade, not a

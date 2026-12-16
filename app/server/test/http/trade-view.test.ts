@@ -156,3 +156,11 @@ test('[critical] an order waiting to fill says when it was sent, when it gives u
   // a position that is in is not waiting: nothing is said of a limit that no longer applies
   assert.equal('entryWait' in tradeView(await shortAt(20), [], 0.001, quote(CE, 9, 11), 80_000), false);
 });
+
+test('the card is told the margin a short holds: spot ÷ leverage per contract, and none without a spot (16 Dec 2026)', async () => {
+  const rec = await shortAt(20);
+  const v = tradeView(rec, [], 0.001, quote(CE, 9, 11, { mark: 10 }), 80_000);
+  const lev = Math.min(Math.max(rec.plan.leverage ?? 1, 1), 200);
+  assert.ok(Math.abs(v.live.marginUsd! - (80_000 / lev) * 0.001 * 100) < 1e-9, `margin ${v.live.marginUsd} at ${lev}x`);
+  assert.equal(tradeView(rec, [], 0.001, quote(CE, 9, 11, { mark: 10 }), null).live.marginUsd, null);
+});

@@ -18,7 +18,7 @@ import { EditExitsSheet } from '@/components/trade/EditExitsSheet';
 import { AddLotsSheet } from '@/components/trade/AddLotsSheet';
 import { ClosePositionSheet } from '@/components/trade/ClosePositionSheet';
 import {
-  ago, contractLabel, countdown, inr, pct, pnlTone, price, signedInr, signedUsd, size as fmtSize, usdToInr,
+  ago, contractLabel, countdown, inr, pct, pnlTone, price, signedInr, signedUsd, size as fmtSize, usd, usdToInr,
 } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { longLevels } from '@/lib/long-exits';
@@ -628,6 +628,11 @@ function PositionRow({ trade, onChanged }: { trade: Trade; onChanged?: () => voi
               trade.plan?.stopPrice != null && trade.onBook.stop == null ? `Stop ${price(trade.plan.stopPrice)}` : null,
             ].filter(Boolean).join(' and ')} asked for — not resting at Delta
             {trade.protectionProblem ? `: ${trade.protectionProblem}` : '; the desk places it again on its next check.'}
+          </span>
+        )}
+        {trade.live?.marginUsd != null && (
+          <span title={long ? 'The premium paid: a buy holds no other margin.' : 'What this sale holds at Delta: spot ÷ leverage per contract, at today\'s spot.'}>
+            Margin <span className="tabular-nums text-foreground">{usd(trade.live.marginUsd)}</span> · <span className="tabular-nums">{inr(usdToInr(trade.live.marginUsd))}</span>
           </span>
         )}
         {!long && trade.live?.liquidationPrice != null && (

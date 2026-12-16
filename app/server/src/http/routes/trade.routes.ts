@@ -4,7 +4,7 @@ import { ExitAskError, stopFor, targetFor, tradingService, journal, setDeskMode,
 import { lotsToContracts } from '../../trading/money.js';
 import { DEFAULT_LIMITS, precheck } from '../../trading/precheck.js';
 import {
-  clampLeverage, closePriceOf, fundsRequiredPerContract, liquidationPrice, maxLotsAt, premiumUsd, unrealisedPnlUsd,
+  clampLeverage, closePriceOf, fundsRequiredPerContract, initialMarginPerContract, liquidationPrice, maxLotsAt, premiumUsd, unrealisedPnlUsd,
 } from '../../trading/margin.js';
 import { backstopOf, crossesSpread, worstCaseLoss, type TradeRecord } from '../../trading/engine.js';
 import { fillChargesUsd, tradeCharges } from '../../trading/charges.js';
@@ -344,6 +344,18 @@ export const tradeView = (
           : null),
       /** What Delta says, kept for comparison. Not what the screen shows. */
       exchangePnl: live?.unrealisedPnl ?? null,
+      /*
+       * The money this position holds at Delta (owner, 16 Dec 2026: "card kula evlo margin eduthu iruku"). A sale
+       * holds spot ÷ leverage per contract (the ticket's own model, `initialMarginPerContract`, at today's spot); a
+       * buy holds only the premium paid. An estimate: Delta's own figure is not on the position row.
+       */
+      marginUsd: r.state.position === 0
+        ? null
+        : r.state.position > 0
+          ? (entry !== null ? entry * Math.abs(r.state.position) * contractValue : null)
+          : (spot !== null && spot > 0
+            ? initialMarginPerContract({ spot, premium: entry ?? 0, leverage: r.plan.leverage, contractValue }) * Math.abs(r.state.position)
+            : null),
       /**
        * What closing everything now would leave you with, after every charge in
        * and out -- bought back at the **ask**, since closing a short is a buy.

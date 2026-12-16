@@ -3,7 +3,7 @@ import { DeltaTag } from '@/components/trade/DeltaTag';
 import { AlertOctagon, ChevronDown, ChevronRight, Clock } from 'lucide-react';
 import type { Trade, TradeStatus } from '@/types/trade';
 import { Card } from '@/components/ui/card';
-import { clock, contractLabel, countdown, duration, price, signedInr, size, usdToInr } from '@/lib/format';
+import { clock, contractLabel, countdown, duration, inr, price, signedInr, size, usd, usdToInr } from '@/lib/format';
 import { positionRisk } from '@/lib/position-risk';
 import { cn } from '@/lib/utils';
 import { Rupees, SidePill } from '@/components/mobile/parts';
@@ -79,6 +79,12 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
         <Inline k="Mark" v={price(trade.live?.markPrice)} />
         <Inline k={r.long ? 'Ask' : 'Bid'} v={price(r.long ? trade.live?.ask : trade.live?.bid)} />
       </dl>
+      {/* What the trade holds at Delta, in dollars and rupees (owner, 16 Dec 2026: "evlo margin eduthu iruku $ and amount"). */}
+      {trade.live?.marginUsd != null && (
+        <p className="m-0 mt-0.5 text-[12px] tabular-nums text-muted-foreground">
+          Margin <b className="font-semibold text-foreground">{usd(trade.live.marginUsd)}</b> · {inr(usdToInr(trade.live.marginUsd))}
+        </p>
+      )}
 
       <div className="mt-2.5 flex flex-col gap-2.5">
         {hasPerpRail && (

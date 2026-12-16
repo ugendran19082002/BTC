@@ -149,6 +149,8 @@ export type Trade = {
     exchangePnl?: number | null;
     /** What closing everything now would leave, after every charge in and out. */
     netIfClosedUsd?: number | null;
+    /** The money this position holds at Delta: spot ÷ leverage per contract for a sale, the premium for a buy. Absent from an older server. */
+    marginUsd?: number | null;
   };
   /** Delta's fee + 18% GST, per fill, by the statement's own formula. */
   charges?: { entryUsd: number; exitUsd: number; paidUsd: number; toCloseUsd: number };
