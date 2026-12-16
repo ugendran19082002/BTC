@@ -16,6 +16,10 @@ import { istDate, startOfDayIst } from '../strategy/schedule.js';
  * squared off (`closeAll`: working entries pulled, every position bought back, one at a time) and takes **no new entry
  * for the rest of the IST day** (owner, same day: "once a session's limit is hit, that day's trading stops in full; the
  * next day it runs as usual"). Nothing else changes -- the other accounts, the next day, the day's own loss budget.
+ *
+ * The sales only (16 Dec 2026, owner: "session loss limit la not include buy trades"): the day's buys -- the burst buys,
+ * bought to open -- are not counted in the session's loss (`netUsd` / `netUsdAt` are the sales' own day), not closed by
+ * its square-off or early square-off, and not stopped by its entry block. They keep their own stop and target.
  */
 
 /**
@@ -219,7 +223,7 @@ export type RecomputeAnswer =
 
 /** What a new entry is told, the day a session's limit stopped the account. */
 const whyOf = (h: Pick<SessionHit, 'from' | 'to' | 'lossInr' | 'limitInr'>) =>
-  `The ${h.from}–${h.to} session lost ₹${Math.round(h.lossInr).toLocaleString('en-IN')}, at its ₹${Math.round(h.limitInr).toLocaleString('en-IN')} limit: the account was squared off and takes no new entry today.`;
+  `The ${h.from}–${h.to} session lost ₹${Math.round(h.lossInr).toLocaleString('en-IN')}, at its ₹${Math.round(h.limitInr).toLocaleString('en-IN')} limit: the account's sales were squared off and it takes no new entry today; burst buys are apart and go on.`;
 
 export type SessionGuardDeps = {
   now: () => number;

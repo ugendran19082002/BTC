@@ -1,4 +1,5 @@
 import { getSessionLossOf, type SessionLossView } from '@/api/desk';
+import { BuysApart } from '@/components/trade/SessionLossLimit';
 import { usePoll } from '@/hooks/usePoll';
 import { usePhone } from '@/components/mobile/phone-context';
 import { Bar, Panel } from '@/components/mobile/parts';
@@ -85,6 +86,7 @@ function Row({ id, name, now, compact = false }: { id: number; name: string | nu
         <span className={cn('truncate text-[11px] tabular-nums', s.breachSince ? 'font-semibold text-[var(--down)]' : 'text-muted-foreground')}>
           {s.breachSince ? 'At the limit' : `${left}${limit === null ? '' : ` of ${rupees(limit)}`}`}
         </span>
+        <BuysApart buys={v.buys} className="truncate text-[11px]" />
       </div>
     );
   }
@@ -101,6 +103,7 @@ function Row({ id, name, now, compact = false }: { id: number; name: string | nu
           : <span>{left}</span>}
         <span>limit {limit === null ? '…' : rupees(limit)}</span>
       </div>
+      <BuysApart buys={v.buys} />
     </div>
   );
 }

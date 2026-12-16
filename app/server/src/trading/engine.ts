@@ -1233,16 +1233,17 @@ export class TradeEngine {
   }
 
   /**
-   * The burst buy's gate: trading on, no entry block (the session loss limit and the like), a fresh book with an offer, a
-   * price to buy at, no short held on the contract (Delta nets: a buy would close it, not open), and the premium plus
+   * The burst buy's gate: trading on (the session loss limit's entry block is the sales' only, 16 Dec 2026), a fresh book
+   * with an offer, a price to buy at, no short held on the contract (Delta nets: a buy would close it, not open), and the premium plus
    * charges within the balance.
    */
   private burstBuyGate(plan: TradePlan, quote: Quote | null, size: number, held: number, balance: number | null, product: ProductSpec | null): PrecheckResult {
     const failures: Failure[] = [];
     const refuse = (code: Failure['code'], message: string) => { failures.push({ code, message }); };
     if (this.d.tradingEnabled === false) refuse('KILL_SWITCH', 'Trading is switched off.');
-    const block = this.d.entryBlock?.() ?? null;
-    if (block) refuse('SESSION_LOSS_LIMIT', block);
+    // Not the session loss limit's entry block (16 Dec 2026, owner: "session loss limit la not include buy trades"): the
+    // limit counts the sales only, so its stop and pause stop the sales only. A burst comes on the day the sales are hit
+    // hardest -- the day a limit is reached -- and the buy is bounded on its own (its lots, its stop).
     if (!this.feedHealthy()) refuse('FEED_DOWN', 'Price feed is not connected.');
     if (!quote || !(quote.ask && quote.ask > 0)) refuse('NO_QUOTE', 'No offer on the book to buy at.');
     else if (this.now() - quote.ts > STALE_QUOTE_RETRY_WITHIN_MS) refuse('STALE_QUOTE', 'The book is stale.');

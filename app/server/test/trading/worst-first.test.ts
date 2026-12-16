@@ -32,13 +32,17 @@ test('equals keep the order they came in; nothing is dropped or doubled', () => 
 });
 
 /** The desk with its trades and closes faked: what `closeAll` closes, in what order, and with what words. */
-async function desk(trades: { id: string; symbol: string; entry: number; position: number }[], quotes: Record<string, { bid: number; ask: number }>, o: { quotaPct?: number; closeMs?: number } = {}) {
+async function desk(trades: { id: string; symbol: string; entry: number; position: number; buy?: boolean }[], quotes: Record<string, { bid: number; ask: number }>, o: { quotaPct?: number; closeMs?: number } = {}) {
   const { TradingService } = await import('../../src/trading/service.js');
   const { MemoryTradeStore } = await import('../../src/trading/engine.js');
   const { SettingsCache } = await import('../../src/db/settings.js');
   const svc = new TradingService({ settings: await new SettingsCache().load(), store: new MemoryTradeStore() as never, notifier: null });
   const closed: { id: string; why: string }[] = [];
-  const recs = trades.map((t) => ({ state: { tradeId: t.id, symbol: t.symbol, position: t.position, entryAvgPrice: t.entry, contractValue: 0.001 } }));
+  const recs = trades.map((t) => ({
+    // A buy (the burst buys): bought to open, its plan and its entry fill say so (16 Dec 2026).
+    ...(t.buy ? { plan: { action: 'buy' } } : {}),
+    state: { tradeId: t.id, symbol: t.symbol, position: t.position, entryAvgPrice: t.entry, contractValue: 0.001, fills: t.buy ? [{ role: 'entry', side: 'buy', size: t.position, price: t.entry, ts: 0 }] : [] },
+  }));
   const inside = svc as unknown as { openTrades: () => Promise<unknown[]>; engine: { closeNow: (id: string, why: string) => Promise<{ position: number; fills: unknown[] }>; cancelEntry: (id: string) => Promise<void> } };
   inside.openTrades = async () => recs;
   const symbolOf = new Map(trades.map((t) => [t.id, t.symbol]));
@@ -111,7 +115,50 @@ test('[critical] Close all by hand keeps the trades\' own order, as before', asy
 test('[critical] the session guard asks for the worst first', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../../src/trading/service.ts', import.meta.url), 'utf8');
-  assert.match(src, /squareOff: \(only\) => this\.closeAll\(only, 'session limit square off', 'worst-first'\)/);
+  // ... and the sales only: the buys are not the session limit's (16 Dec 2026).
+  assert.match(src, /squareOff: \(only\) => this\.closeAll\(only, 'session limit square off', 'worst-first', undefined, true\)/);
+});
+
+/*
+ * The session loss limit is the sales' (16 Dec 2026, owner: "session loss limit la not include buy trades"): its
+ * square-off and early square-off close the sales and leave the burst buys open, with their own stop and target. Close
+ * all by hand still closes everything.
+ */
+const WITH_BUYS = [
+  ...BOOK,
+  { id: 'BUY1', symbol: 'P-BTC-44600-221126', entry: 400, position: 7, buy: true },
+  { id: 'BUY2', symbol: 'P-BTC-44200-221126', entry: 391, position: 3, buy: true },
+];
+const WITH_BUYS_QUOTES = () => ({ ...QUOTES(), 'P-BTC-44600-221126': { bid: 180, ask: 185 }, 'P-BTC-44200-221126': { bid: 190, ask: 195 } });
+
+test('[critical] the session square-off closes the sales and leaves the burst buys open', async () => {
+  const { closePool } = await import('../../src/db/pool.js');
+  try {
+    const { svc, closed } = await desk(WITH_BUYS, WITH_BUYS_QUOTES());
+    const out = await svc.closeAll(undefined, 'session limit square off', 'worst-first', undefined, true);
+    assert.deepEqual([...out.closed].sort(), ['A', 'B', 'C', 'D', 'E'], 'every sale closed');
+    assert.ok(!closed.some((c) => c.id.startsWith('BUY')), 'no buy closed, though each is losing more than any sale');
+    assert.equal(out.failed.length, 0);
+  } finally { await closePool(); }
+});
+
+test('[critical] the early square-off counts and closes the sales only', async () => {
+  const { closePool } = await import('../../src/db/pool.js');
+  try {
+    const { svc, closed } = await desk(WITH_BUYS, WITH_BUYS_QUOTES(), { quotaPct: 70 });
+    const out = await svc.trimWorst(40);
+    assert.equal(out.held, 5, 'its share is of the five sales, not of seven positions');
+    assert.deepEqual(closed.map((c) => c.id), ['B', 'C'], 'the worst 40% of the sales: two');
+  } finally { await closePool(); }
+});
+
+test('[critical] Close all by hand still closes the buys too', async () => {
+  const { closePool } = await import('../../src/db/pool.js');
+  try {
+    const { svc } = await desk(WITH_BUYS, WITH_BUYS_QUOTES());
+    const out = await svc.closeAll();
+    assert.deepEqual([...out.closed].sort(), ['A', 'B', 'BUY1', 'BUY2', 'C', 'D', 'E']);
+  } finally { await closePool(); }
 });
 
 

@@ -52,6 +52,14 @@ describe('SessionLossCard', () => {
     expect(await screen.findByText('At the limit: squaring off')).toBeInTheDocument();
   });
 
+  it('[critical] today\'s burst buys apart (16 Dec 2026): shown beside the session, not in its money', async () => {
+    getSessionLossOf.mockResolvedValue(view({ buys: { n: 4, netInr: 1098 } }));
+    show(1);
+    const row = await screen.findByLabelText('This session');
+    expect(row).toHaveTextContent('+₹283');
+    expect(screen.getByLabelText('Burst buys, not counted')).toHaveTextContent('burst buys apart: 4 today, +₹1,098 (not counted)');
+  });
+
   it('[critical] stopped for the day: said, with why', async () => {
     getSessionLossOf.mockResolvedValue(view({ blocked: 'Session 07:00–17:29 lost ₹1,250 of ₹1,212 at 09:14.' }));
     show(1);

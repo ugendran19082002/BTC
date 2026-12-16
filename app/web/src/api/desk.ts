@@ -236,6 +236,11 @@ export type SessionLossView = {
   hits: SessionHit[];
   /** What a limit in % is of: max open × the margin one position takes (Delta's own when measured, else the desk's model). */
   pctBase: { maxOpen: number; perPositionUsd: number | null; source: 'delta' | 'model' | null; totalUsd: number | null };
+  /**
+   * Today's buys (the burst buys) apart: how many, and their net in rupees (booked, open as if sold now, less charges);
+   * null with none today. The limit counts the sales only -- not these, nor does it close or stop them (16 Dec 2026).
+   */
+  buys?: { n: number; netInr: number } | null;
 };
 export const getSessionLoss = () => json<SessionLossView>(withAccount('/api/desk/session-loss'));
 /** One account's, by its id: the phone's Positions shows each account's on "All accounts" (6 Nov 2026). */

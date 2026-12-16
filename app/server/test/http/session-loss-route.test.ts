@@ -48,7 +48,8 @@ const main = () => brokerAccounts().default()!.id;
 test('[critical] untouched: off, no sessions, nothing stopped, nothing hit', async () => {
   const got = (await api('GET', '/api/desk/session-loss')).body;
   const { pctBase, ...rest } = got;
-  assert.deepEqual(rest, { setting: { on: false, sessions: [] }, now: null, blocked: null, hits: [] });
+  // `buys`: today's burst buys apart from the limit (16 Dec 2026) -- none bought, none shown.
+  assert.deepEqual(rest, { setting: { on: false, sessions: [] }, now: null, blocked: null, hits: [], buys: null });
   // What a % is of: no max open set on this account yet, so nothing to take a per cent of.
   assert.equal(pctBase.maxOpen, 0);
   assert.equal(pctBase.totalUsd, null);

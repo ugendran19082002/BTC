@@ -3,7 +3,7 @@ import type { MtmSample } from './pnl-history.js';
 import { migrate, moveToPublic, type Migration } from '../db/migrate.js';
 import { query, rows, tx } from '../db/pool.js';
 import { tradeCharges } from './charges.js';
-import { recompute, realisedBreakdownSinceOf } from './machine.js';
+import { isLong, recompute, realisedBreakdownSinceOf } from './machine.js';
 import type { TradeEvent, TradeState } from './types.js';
 import type { SessionHit } from './session-loss.js';
 
@@ -154,6 +154,15 @@ const MIGRATIONS: Migration[] = [
       );
       CREATE INDEX IF NOT EXISTS session_loss_hits_by_account ON session_loss_hits (broker_account_id, at DESC);
     `,
+  },
+  {
+    /*
+     * The day's net without its buys, beside the net (16 Dec 2026, owner: "session loss limit la not include buy trades"):
+     * the session loss limit counts the sales only, and a restart in a session reads its start off this line. Null on
+     * the samples before it: those read the net, which held no buys before the burst buys began (15 Dec 2026).
+     */
+    id: 'trading-010-mtm-sales-net',
+    up: 'ALTER TABLE mtm_samples ADD COLUMN IF NOT EXISTS sales_net DOUBLE PRECISION;',
   },
 ];
 
@@ -382,6 +391,23 @@ export class PgTradeStore implements TradeStore {
     return usd;
   }
 
+  /**
+   * The day's buys alone (bought to open -- the burst buys, `isLong`) from `fromMs` on: booked and Delta's charges, in
+   * USD, off the same held states as the day's sums. Taken off them, what is left is the sales' own day: what the
+   * session loss limit counts (16 Dec 2026).
+   */
+  async buysSince(fromMs: number, accountId: number | null, spot: number | null): Promise<{ realisedUsd: number; chargesUsd: number; n: number }> {
+    const states = await this.statesSince(fromMs, this.scope ?? accountId);
+    let realisedUsd = 0, chargesUsd = 0, n = 0;
+    for (const s of states) {
+      if (!isLong(s)) continue;
+      n++;
+      realisedUsd += realisedBreakdownSinceOf(s, fromMs).realisedUsd;
+      chargesUsd += tradeCharges(s, { spot, since: fromMs }).totalUsd;
+    }
+    return { realisedUsd, chargesUsd, n };
+  }
+
   private async realisedRead(fromMs: number, accountId: number | null): Promise<{ realisedUsd: number; profitUsd: number; lossUsd: number }> {
     const found = (await this.statesSince(fromMs, accountId)).map((state) => ({ state }));
     return found.reduce(
@@ -406,16 +432,21 @@ export class PgTradeStore implements TradeStore {
   /** One reading of the day. Ignored if a reading already sits at that millisecond. */
   async sampleMtm(m: MtmSample, accountId: number | null = null): Promise<void> {
     await query(
-      `INSERT INTO mtm_samples (at, day, realised, unrealised, charges, net, broker_account_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
-      [m.at, m.day, m.realisedUsd, m.unrealisedUsd, m.chargesUsd, m.netUsd, this.scope ?? accountId],
+      `INSERT INTO mtm_samples (at, day, realised, unrealised, charges, net, broker_account_id, sales_net)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT DO NOTHING`,
+      [m.at, m.day, m.realisedUsd, m.unrealisedUsd, m.chargesUsd, m.netUsd, this.scope ?? accountId, m.salesNetUsd ?? null],
     );
   }
 
-  /** The day's net as the line had it at or before `atMs` (the last reading then), in USD; null with none that day yet. */
-  async mtmNetAt(day: string, atMs: number, accountId: number | null = null): Promise<number | null> {
+  /**
+   * The day's net as the line had it at or before `atMs` (the last reading then), in USD; null with none that day yet.
+   * `salesOnly`: without the day's buys (`sales_net`, 16 Dec 2026) -- the session loss limit's own figure; a sample from
+   * before that column reads its net.
+   */
+  async mtmNetAt(day: string, atMs: number, accountId: number | null = null, salesOnly = false): Promise<number | null> {
     const found = await rows<{ net: number }>(
-      `SELECT net FROM mtm_samples WHERE day = $1 AND at <= $2 AND ($3::bigint IS NULL OR broker_account_id = $3)
+      `SELECT ${salesOnly ? 'COALESCE(sales_net, net)' : 'net'} AS net FROM mtm_samples
+        WHERE day = $1 AND at <= $2 AND ($3::bigint IS NULL OR broker_account_id = $3)
         ORDER BY at DESC LIMIT 1`,
       [day, atMs, accountId ?? this.scope],
     );

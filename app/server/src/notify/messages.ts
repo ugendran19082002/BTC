@@ -679,9 +679,9 @@ export function sessionLossAlert(h: { day: string; from: string; to: string; lim
     key: `session-loss:${ctx.account ?? ''}:${h.day}:${h.from}`,
     text: lines(
       headline(ctx, '🛑', `SESSION LOSS LIMIT · ${escape(h.from)}–${escape(h.to)}`), '',
-      `Lost ${rs(h.lossInr)} this session, at its ${rs(h.limitInr)} limit: the account was squared off.`,
+      `Lost ${rs(h.lossInr)} this session, at its ${rs(h.limitInr)} limit: the account's sales were squared off.`,
       `${h.closed} position${h.closed === 1 ? '' : 's'} bought back, ${h.cancelled} working entr${h.cancelled === 1 ? 'y' : 'ies'} pulled${h.failed ? ` · <b>${h.failed} could not be closed -- check them on Delta</b>` : ''}.`,
-      'No new entry on this account for the rest of today. Tomorrow it trades as usual.', '',
+      'No new sale on this account for the rest of today; burst buys are apart (not counted, left open). Tomorrow it trades as usual.', '',
       `🕒 ${istTime(h.at)} IST · ${ctx.mode === 'live' ? 'LIVE' : 'PAPER'}`,
     ),
   };

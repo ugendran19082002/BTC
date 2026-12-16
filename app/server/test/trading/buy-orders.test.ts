@@ -151,6 +151,16 @@ test('[critical] the burst buy\'s gate: refused with trading off, with a short h
   assert.deepEqual(failureCodes(await other.engine.previewOpen(burstPlan({ origin: 'strategy' }))), ['SELL_ONLY']);
 });
 
+test('[critical] a day stopped by the session loss limit stops the sales, not the burst buy (16 Dec 2026: "session loss limit la not include buy trades")', async () => {
+  const r = rig({ quotes: [quote(CE, 100, 101)] });
+  (r.engine as unknown as { d: { entryBlock?: () => string | null } }).d.entryBlock = () => 'The 07:00–08:00 session lost ₹1,200, at its ₹1,000 limit.';
+  const buy = await r.engine.previewOpen(burstPlan());
+  assert.ok(!failureCodes(buy).includes('SESSION_LOSS_LIMIT'), 'the buy is not the limit\'s');
+  assert.ok(buy.ok, 'and goes');
+  const sale = await r.engine.previewOpen(planFor(ceProduct(), { tradeId: 't-sale', lots: 1 }));
+  assert.ok(failureCodes(sale).includes('SESSION_LOSS_LIMIT'), 'a sale is still stopped');
+});
+
 test('[critical] a burst buy resting under a running offer is moved up in place (16 Dec 2026: "sell retry maari ... safe protection"): to the offer + 2%, never over its cap, never down; filled there', async () => {
   const r = rig({ quotes: [quote(CE, 100, 101)] });
   const plan = burstPlan({ tradeId: 't-follow', entry: { type: 'limit', limitPrice: 95, timeoutMs: 30_000, marketFallback: false, chase: null, follow: { capPrice: 110, slip: 0.02 } } });

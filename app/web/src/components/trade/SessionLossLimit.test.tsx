@@ -32,6 +32,24 @@ beforeEach(() => {
 });
 
 describe('Session loss limit', () => {
+  it('[critical] the sales only (16 Dec 2026): it says so, and today\'s burst buys are shown apart, not in the session\'s figure', async () => {
+    const now = { from: '07:00', to: '17:29', limit: 1000, unit: 'inr' as const, limitInr: 1000, lossInr: 400, hit: false, breachSince: null };
+    getSessionLoss.mockResolvedValue(view({ setting: { on: true, sessions: [{ from: '07:00', to: '17:29', limit: 1000, unit: 'inr' }] }, now, buys: { n: 3, netInr: -1116.4 } }));
+    render(<SessionLossLimit />);
+    const apart = await screen.findByLabelText('Burst buys, not counted');
+    expect(apart).toHaveTextContent('Sales only · burst buys apart: 3 today, −₹1,116 (not counted)');
+    expect(screen.getByLabelText('This session')).toHaveTextContent('lost ₹400 of ₹1,000');
+    expect(screen.getByText(/Burst buys are apart: not counted, not closed, not stopped/)).toBeInTheDocument();
+  });
+
+  it('no buys today: no line for them', async () => {
+    const now = { from: '07:00', to: '17:29', limit: 1000, unit: 'inr' as const, limitInr: 1000, lossInr: 400, hit: false, breachSince: null };
+    getSessionLoss.mockResolvedValue(view({ setting: { on: true, sessions: [{ from: '07:00', to: '17:29', limit: 1000, unit: 'inr' }] }, now, buys: null }));
+    render(<SessionLossLimit />);
+    await screen.findByLabelText('This session');
+    expect(screen.queryByLabelText('Burst buys, not counted')).toBeNull();
+  });
+
   it('[critical] off by default, with no session; nothing saved until asked', async () => {
     render(<SessionLossLimit />);
     const sw = await screen.findByRole('switch', { name: /^Session loss limit/ });

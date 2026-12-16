@@ -15,6 +15,7 @@ import { DEFAULT_LEVERAGE, exitPriceProblem, orderPlan, protectionFor, type Exit
 
 export { stopFor, stopPriceFor, targetFor, targetPriceFor } from './order-plan.js';
 import { isDone, isLong } from './machine.js';
+import { USDINR } from '../domain/score.js';
 import { announceOptionExit, optionExitOf } from './option-exit.js';
 import { closePriceOf, unrealisedPnlUsd } from './margin.js';
 import { fillChargesUsd } from './charges.js';
@@ -77,6 +78,12 @@ const PASS_PACE_MS = 20;
 export const passPaceMs = (trades: number): number => (trades > PASS_PACE_ABOVE ? PASS_PACE_MS : 0);
 /** How often the day's P&L is written down. A minute draws a day in 720 points. */
 const MTM_SAMPLE_MS = 60_000;
+/**
+ * A buy (bought to open: the burst buys): its plan says so, or its entry fill does. Not the session loss limit's
+ * (16 Dec 2026): not counted in its loss, not closed by its square-off, and not stopped by its entry block.
+ */
+export const isBuyRecord = (r: Pick<TradeRecord, 'plan' | 'state'>): boolean =>
+  r.plan?.action === 'buy' || (r.state.fills ?? []).find((f) => f.role === 'entry')?.side === 'buy';
 /** At most this often the stop watch reads the open trades again after one was protected or closed outside the loop. */
 export const WATCH_REREAD_MS = 3_000;
 /** How often the fill wake says how it stands, while anything was heard. */
@@ -682,10 +689,12 @@ export class TradingService {
     pctModelUsd: async () => (await this.sessionPctBase(false, true)).totalUsd,
     recomputed: (r) => this.sayRecompute(r),
     netUsd: () => this.netTodayOnBoard(),
-    netUsdAt: (at) => this.store.mtmNetAt(istDate(at), at, this.currentAccountId),
+    // The sales' own day (16 Dec 2026): the limit does not count the buys, here nor in `netTodayOnBoard`.
+    netUsdAt: (at) => this.store.mtmNetAt(istDate(at), at, this.currentAccountId, true),
     // Its own words (22 Nov 2026), so the history can say "Session limit" apart from a "Close all" by hand.
     // The trade losing most first (22 Nov 2026, `worst-first.ts`): the positions doing the damage go in the first seconds.
-    squareOff: (only) => this.closeAll(only, 'session limit square off', 'worst-first'),
+    // Sales only (16 Dec 2026): the buys are not counted by the limit, so not closed by it either.
+    squareOff: (only) => this.closeAll(only, 'session limit square off', 'worst-first', undefined, true),
     // The session's limit kept beside the setting, so a restart in the session reads it back (gap #2, 7 Nov 2026).
     fixedLimit: {
       get: async (key) => {
@@ -804,24 +813,53 @@ export class TradingService {
   }
 
   /** The session limit now, and its last square-offs: what the card shows. */
-  async sessionLossView(): Promise<{ setting: SessionLoss; now: SessionLossNow; blocked: string | null; hits: SessionHit[]; pctBase: Awaited<ReturnType<TradingService['sessionPctBase']>> }> {
+  async sessionLossView(): Promise<{ setting: SessionLoss; now: SessionLossNow; blocked: string | null; hits: SessionHit[]; pctBase: Awaited<ReturnType<TradingService['sessionPctBase']>>; buys: { n: number; netInr: number } | null }> {
     return {
       // The base as the line is worked out (21 Nov 2026: the model × the lots set), so the card's "≈ ₹" is the line to be.
       setting: this.sessionLossSetting, now: this.sessionGuard.status(), blocked: this.sessionGuard.entryBlock(), pctBase: await this.sessionPctBase(false, true),
       hits: await this.store.sessionLossHits(this.currentAccountId, 20),
+      buys: await this.buysTodayOnBoard().catch(() => null),
     };
   }
 
   /**
-   * "Net today" as the header has it -- booked, open, less charges (`todayFigures`) -- with the open trades priced on
-   * the live board in memory, not asked of Delta: read every few seconds while a session is on, it must cost nothing.
-   * A contract the board does not have is asked for as the screen asks.
+   * The day's buys (the burst buys) on their own, the session limit leaves out (16 Dec 2026): how many, and their net in
+   * rupees -- booked, open at the bid as if sold now, less charges. Null with none today. What the card shows beside the
+   * session's loss, so the figure it counts and the one it does not are both in sight.
+   */
+  private async buysTodayOnBoard(now = Date.now()): Promise<{ n: number; netInr: number } | null> {
+    const dayStart = startOfDayIst(now);
+    const b = await this.store.buysSince(dayStart, this.currentAccountId, this.currentSpot());
+    if (b.n === 0) return null;
+    let openUsd = 0;
+    for (const rec of await this.openTrades()) {
+      if (!isBuyRecord(rec) || rec.state.position === 0) continue;
+      const q = cachedQuote(rec.state.symbol) ?? await this.quoteForDisplay(rec.state.symbol, now);
+      const px = closePriceOf(rec.state.position, q, q?.mark ?? midOf(q?.bid ?? null, q?.ask ?? null));
+      openUsd += (unrealisedPnlUsd({
+        entryPrice: rec.state.entryAvgPrice, markPrice: px,
+        size: rec.state.position, contractValue: rec.state.contractValue, long: true,
+      }) ?? 0) - this.toCloseUsd(rec, px);
+    }
+    return { n: b.n, netInr: (b.realisedUsd - b.chargesUsd + openUsd) * USDINR };
+  }
+
+  /**
+   * The session loss limit's figure: "Net today" as the header has it -- booked, open, less charges (`todayFigures`) --
+   * without the day's buys (the burst buys, bought to open; 16 Dec 2026, owner: "session loss limit la not include buy
+   * trades"): the sales' own day. The open trades are priced on the live board in memory, not asked of Delta: read every
+   * few seconds while a session is on, it must cost nothing. A contract the board does not have is asked for as the
+   * screen asks.
    */
   private async netTodayOnBoard(now = Date.now()): Promise<number> {
     const dayStart = startOfDayIst(now);
-    const booked = await this.store.realisedBreakdownSince(dayStart, this.currentAccountId);
+    const spot = this.currentSpot();
+    const [booked, buys] = await Promise.all([
+      this.store.realisedBreakdownSince(dayStart, this.currentAccountId), this.store.buysSince(dayStart, this.currentAccountId, spot),
+    ]);
     let unrealisedUsd = 0, toCloseUsd = 0;
     for (const rec of await this.openTrades()) {
+      if (isBuyRecord(rec)) continue;
       const q = cachedQuote(rec.state.symbol) ?? await this.quoteForDisplay(rec.state.symbol, now);
       const px = closePriceOf(rec.state.position, q, q?.mark ?? midOf(q?.bid ?? null, q?.ask ?? null));
       unrealisedUsd += unrealisedPnlUsd({
@@ -830,8 +868,8 @@ export class TradingService {
       }) ?? 0;
       toCloseUsd += this.toCloseUsd(rec, px);
     }
-    const chargesUsd = await this.store.chargesSince(dayStart, this.currentAccountId, this.currentSpot()) + toCloseUsd;
-    return booked.realisedUsd + unrealisedUsd - chargesUsd;
+    const chargesUsd = await this.store.chargesSince(dayStart, this.currentAccountId, spot) - buys.chargesUsd + toCloseUsd;
+    return booked.realisedUsd - buys.realisedUsd + unrealisedUsd - chargesUsd;
   }
 
   /** What closing an open trade at `price` would pay Delta: its fee and GST on that fill (`fillChargesUsd`). */
@@ -1015,7 +1053,7 @@ export class TradingService {
    * by the sampler for the line -- so the number on the header and the last
    * point on the graph can never be two different numbers.
    */
-  async todayFigures(now = Date.now(), open?: readonly TradeRecord[]): Promise<Omit<MtmSample, 'at' | 'day'> & { lossUsd: number; profitUsd: number }> {
+  async todayFigures(now = Date.now(), open?: readonly TradeRecord[]): Promise<Omit<MtmSample, 'at' | 'day'> & { lossUsd: number; profitUsd: number; salesNetUsd: number }> {
     const dayStart = startOfDayIst(now);
     // The account the desk is on: "today" on the screen and in the day's line is that account's day.
     const breakdown = await this.store.realisedBreakdownSince(dayStart, this.currentAccountId);
@@ -1024,24 +1062,33 @@ export class TradingService {
     const profitUsd = breakdown.profitUsd;
     const positions = await this.positionsForDisplay(now);
     let unrealisedUsd = 0, toCloseUsd = 0;
+    // The buys' share of the open and of closing it (16 Dec 2026): taken off for the sales' own day (`salesNetUsd`).
+    let buysOpenUsd = 0;
     // The caller's own list when it has just read one (the status, the sampler): the same trades, not read twice.
     for (const rec of open ?? await this.openTrades()) {
       const live = positions.find((p) => p.symbol === rec.state.symbol) ?? null;
       const quote = await this.quoteForDisplay(rec.state.symbol, now);
       // If closed now (5 Nov 2026): bought back at the ask, a long sold at the bid; the mark only with that side unquoted.
       const px = closePriceOf(rec.state.position, quote, live?.markPrice ?? quote?.mark ?? midOf(quote?.bid ?? null, quote?.ask ?? null));
-      unrealisedUsd += unrealisedPnlUsd({
+      const pnl = unrealisedPnlUsd({
         // This trade's own contracts, never Delta's row for the symbol: two trades may hold one contract
         // (decision 0011), and each counted both -- "Net today" disagreed with the Open P&L above it (2 Oct 2026).
         entryPrice: rec.state.entryAvgPrice, markPrice: px,
         size: rec.state.position, contractValue: rec.state.contractValue, long: rec.state.position > 0,
       }) ?? 0;
-      toCloseUsd += this.toCloseUsd(rec, px);
+      const toClose = this.toCloseUsd(rec, px);
+      unrealisedUsd += pnl;
+      toCloseUsd += toClose;
+      if (isBuyRecord(rec)) buysOpenUsd += pnl - toClose;
     }
     // Off the day's states the journal holds between writes (`chargesSince`): no trade is read again to add its fees.
     // And the charges closing what is open would pay: the day is what closing everything now would leave (5 Nov 2026).
-    const chargesUsd = await this.store.chargesSince(dayStart, this.currentAccountId, this.currentSpot()) + toCloseUsd;
-    return { realisedUsd, lossUsd, profitUsd, unrealisedUsd, chargesUsd, netUsd: realisedUsd + unrealisedUsd - chargesUsd };
+    const spot = this.currentSpot();
+    const chargesUsd = await this.store.chargesSince(dayStart, this.currentAccountId, spot) + toCloseUsd;
+    const netUsd = realisedUsd + unrealisedUsd - chargesUsd;
+    const buys = await this.store.buysSince(dayStart, this.currentAccountId, spot);
+    const salesNetUsd = netUsd - (buys.realisedUsd - buys.chargesUsd + buysOpenUsd);
+    return { realisedUsd, lossUsd, profitUsd, unrealisedUsd, chargesUsd, netUsd, salesNetUsd };
   }
 
   /**
@@ -1226,7 +1273,7 @@ export class TradingService {
    * `most` (the early square-off, 22 Nov 2026): close at most this many positions, the worst first, and pull no working
    * entry -- only a session square-off's order takes it.
    */
-  async closeAll(only?: readonly string[], why: string | ((tradeId: string) => string) = 'square off', order: 'as-opened' | 'worst-first' = 'as-opened', most?: number): Promise<{
+  async closeAll(only?: readonly string[], why: string | ((tradeId: string) => string) = 'square off', order: 'as-opened' | 'worst-first' = 'as-opened', most?: number, salesOnly = false): Promise<{
     cancelled: string[];
     closed: string[];
     failed: { tradeId: string; reason: string }[];
@@ -1236,7 +1283,9 @@ export class TradingService {
     const out: { cancelled: string[]; closed: string[]; failed: { tradeId: string; reason: string }[]; report?: string } = { cancelled: [], closed: [], failed: [] };
     // `only`: the trades a session square-off could not close, tried again; none of the others.
     const keep = only ? new Set(only) : null;
-    const open = (await this.openTrades()).filter((r) => !keep || keep.has(r.state.tradeId));
+    // `salesOnly`: the session square-off's -- the buys (burst buys) are not the session limit's: they keep their own
+    // stop and target and stay open (16 Dec 2026, owner: "session loss limit la not include buy trades").
+    const open = (await this.openTrades()).filter((r) => (!keep || keep.has(r.state.tradeId)) && !(salesOnly && isBuyRecord(r)));
 
     // Working entries pulled -- not by the early square-off, which closes the worst positions and nothing else.
     for (const rec of most === undefined ? open.filter((r) => r.state.position === 0) : []) {
@@ -1359,10 +1408,11 @@ export class TradingService {
    * session square-off's way -- worst first, a few hands, never two on one contract -- and nothing else. At least one.
    */
   async trimWorst(share: number): Promise<{ held: number; closed: string[]; failed: { tradeId: string; reason: string }[]; report?: string }> {
-    const held = (await this.openTrades()).filter((r) => r.state.position !== 0).length;
+    // The sales held: the buys are not the session limit's (16 Dec 2026), not counted in its share nor closed by it.
+    const held = (await this.openTrades()).filter((r) => r.state.position !== 0 && !isBuyRecord(r)).length;
     if (held === 0) return { held, closed: [], failed: [] };
     const n = Math.max(1, Math.ceil((held * share) / 100));
-    const done = await this.closeAll(undefined, `session limit square off (early: the worst ${share}%)`, 'worst-first', n);
+    const done = await this.closeAll(undefined, `session limit square off (early: the worst ${share}%)`, 'worst-first', n, true);
     return { held, closed: done.closed, failed: done.failed, ...(done.report ? { report: done.report } : {}) };
   }
   isSquaringOff(): boolean { return this.squaringOff > 0; }

@@ -328,6 +328,11 @@ export type MtmSample = {
    * the bid), and `charges` holds the charges to close them -- from 5 Nov 2026; at the mark, without them, before.
    */
   netUsd: number;
+  /**
+   * `netUsd` without the day's buys (the burst buys, bought to open): the sales' own day, what the session loss limit
+   * counts (16 Dec 2026, owner: "session loss limit la not include buy trades"). Absent on samples written before it.
+   */
+  salesNetUsd?: number;
 };
 
 export type MtmStats = {

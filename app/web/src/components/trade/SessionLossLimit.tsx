@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getSessionLoss, previewSessionRecompute, recomputeSessionLimit, saveSessionLoss, type SessionLossSetting, type SessionRecompute, type SessionRule } from '@/api/desk';
+import { getSessionLoss, previewSessionRecompute, recomputeSessionLimit, saveSessionLoss, type SessionLossSetting, type SessionLossView, type SessionRecompute, type SessionRule } from '@/api/desk';
 import { usePoll } from '@/hooks/usePoll';
 import { Switch } from '@/components/ui/switch';
 import { NumberField } from '@/components/ui/number-field';
@@ -133,7 +133,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
       <Switch
         label="Session loss limit" checked={draft.on} onCheckedChange={(v) => setDraft((d) => d && ({ ...d, on: v }))}
         description={draft.on
-          ? 'If a session loses its limit (held 15 s), every position on this account is squared off and it takes no new entry for the rest of the day. Tomorrow it trades as usual.'
+          ? 'If the sales in a session lose its limit (held 15 s), every sale on this account is squared off and it sells nothing more for the rest of the day. Tomorrow it trades as usual. Burst buys are apart: not counted, not closed, not stopped. They keep their own stop and target.'
           : 'Off: no session limit on this account.'}
       />
 
@@ -160,6 +160,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
           <div className="h-1.5 overflow-hidden rounded-full bg-[var(--line)]">
             <div className={cn('h-full', used >= 0.8 ? 'bg-[var(--down)]' : 'bg-[var(--accent)]')} style={{ width: `${used * 100}%` }} />
           </div>
+          <BuysApart buys={data.buys} />
           {now.unit === 'pct' && !offer && (
             <button
               type="button" disabled={recomputing} onClick={() => void askRecompute()}
@@ -369,5 +370,21 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/**
+ * Today's burst buys, apart from the session's figure (16 Dec 2026, owner: "session loss limit la not include buy
+ * trades"): the limit counts the sales only, so what the buys made or lost is shown beside it, not in it.
+ */
+export function BuysApart({ buys, className }: { buys: SessionLossView['buys']; className?: string }) {
+  if (!buys) return null;
+  const v = Math.round(buys.netInr);
+  return (
+    <span aria-label="Burst buys, not counted" className={cn('text-[11.5px] tabular-nums text-muted-foreground', className)}>
+      Sales only · burst buys apart: {buys.n} today,{' '}
+      <span className={v > 0 ? 'text-[var(--up)]' : v < 0 ? 'text-[var(--down)]' : ''}>{v >= 0 ? '+' : '−'}₹{Math.abs(v).toLocaleString('en-IN')}</span>
+      {' '}(not counted)
+    </span>
   );
 }
