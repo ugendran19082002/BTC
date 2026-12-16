@@ -378,6 +378,11 @@ export type BurstBuySetting = {
   lateTrail?: { at: string; pct: number } | null;
   /** The first burst a side only (16 Dec 2026): a side's second trigger of this rule in a session is not bought. Missing or false: off. */
   firstOnly?: boolean;
+  /**
+   * Lots by time of day (16 Dec 2026): the rows' lots at the band's % for a buy before its `until` (IST); the last band
+   * (`until` null) to the session's end. Missing or null: the rows' lots always.
+   */
+  sizeByTime?: { until: string | null; pct: number }[] | null;
   delta: number; legs: BurstLeg[]; lastEntry: string;
 };
 export type BurstBuyRow = {

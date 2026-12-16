@@ -115,6 +115,14 @@ export type BurstBuy = {
    * made +₹9.5k). Missing or false: off.
    */
   firstOnly?: boolean;
+  /**
+   * Lots by time of day (owner, 16 Dec 2026: "150 before 11:00, 100 to 14:00, 50 after ... update ui backend db"): each
+   * row's lots × the band's % at the buy -- the first band whose `until` (IST, on the session's last day) is still ahead;
+   * the last band (`until` null) to the session's end. Rounded to whole lots; a row at 0 is not bought. The replay, 13 Oct
+   * – 16 Dec, 150 / 100 / 50 at 11:00 / 14:00: +₹129.3k against +₹97.9k at 100 always, loss −₹5.3k against −₹6.6k (before
+   * 11:00 8 of 8 buys won, +₹8.8k a buy; after 14:00 5 of 7, +₹1.0k) -- on 8 morning buys. Missing or null: the rows' lots.
+   */
+  sizeByTime?: BurstSizeBand[] | null;
   delta: number;
   /** The exit rows, 1 to `BURST_LEGS_MAX`; the buy is their lots together. */
   legs: BurstLeg[];
@@ -122,6 +130,9 @@ export type BurstBuy = {
   lastEntry: string;
 };
 export type BurstLateTrail = { at: string; pct: number };
+/** A band of `BurstBuy.sizeByTime`: the rows' lots at `pct`% for a buy before `until` (null: to the session's end). */
+export type BurstSizeBand = { until: string | null; pct: number };
+export const BURST_SIZE_BANDS_MAX = 4;
 export const BURST_BUY_KEY = 'signal_burst_buy';
 /**
  * The second burst rule (owner, 15 Dec 2026, the "Mid" setting next to "Wide"): the same kind of setting, kept on its own
@@ -199,6 +210,21 @@ export function burstBuyProblems(raw: unknown): string[] {
     if (!num(lt.pct, 5, 95)) bad.push('The late trail is 5% to 95% under the best bid.');
   }
   if (v.firstOnly !== undefined && typeof v.firstOnly !== 'boolean') bad.push('First burst a side only is on or off.');
+  if (v.sizeByTime !== undefined && v.sizeByTime !== null) {
+    const b = v.sizeByTime as unknown;
+    if (!Array.isArray(b) || b.length < 1 || b.length > BURST_SIZE_BANDS_MAX) bad.push(`Lots by time: 1 to ${BURST_SIZE_BANDS_MAX} bands.`);
+    else {
+      let last = -1;
+      b.forEach((x: Partial<BurstSizeBand> | null, i) => {
+        const end = i === b.length - 1;
+        if (!x || !int(x.pct, 0, 300)) bad.push(`Lots by time, band ${i + 1}: 0% to 300% of the rows' lots, whole.`);
+        if (end ? x?.until !== null : typeof x?.until !== 'string' || !HM.test(x.until) || hmMin(x.until) >= BURST_SESSION_END_MIN || hmMin(x.until) <= last) {
+          bad.push(end ? 'Lots by time: the last band runs to the session\'s end (no time).' : `Lots by time, band ${i + 1}: a time before 17:29, after the band before it.`);
+        }
+        if (!end && typeof x?.until === 'string' && HM.test(x.until)) last = hmMin(x.until);
+      });
+    }
+  }
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
   else {
@@ -214,7 +240,8 @@ export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   const v = withLegs(raw) as BurstBuy;
   return {
     on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, ...(v.alsoRule1 === true ? { alsoRule1: true } : {}),
-    ...(v.lateTrail ? { lateTrail: { at: v.lateTrail.at, pct: v.lateTrail.pct } } : {}), ...(v.firstOnly === true ? { firstOnly: true } : {}), delta: v.delta,
+    ...(v.lateTrail ? { lateTrail: { at: v.lateTrail.at, pct: v.lateTrail.pct } } : {}), ...(v.firstOnly === true ? { firstOnly: true } : {}),
+    ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}), delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
       trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
@@ -409,3 +436,13 @@ export function lateAt(lt: BurstLateTrail | null | undefined, endAt: number, ent
   if (!lt || at < lateFromOf(lt.at, endAt, entryAt)) return null;
   return { peak: Math.max(peakBefore ?? bid, bid), pct: lt.pct };
 }
+
+/** The % of its rows' lots a buy at `buyAt` takes (`BurstBuy.sizeByTime`): its band's, or 100 with none. */
+export function sizePctAt(s: Pick<BurstBuy, 'sizeByTime'>, buyAt: number, endAt: number): number {
+  const bands = s.sizeByTime;
+  if (!bands?.length) return 100;
+  for (const b of bands) if (b.until === null || buyAt < endAt - (BURST_SESSION_END_MIN - hmMin(b.until)) * 60_000) return b.pct;
+  return bands[bands.length - 1]!.pct;
+}
+/** A row's lots at a band's %: whole lots, a half up; 0 is not bought. */
+export const sizedLots = (lots: number, pct: number): number => Math.floor(lots * pct / 100 + 0.5);

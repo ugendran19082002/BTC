@@ -12,7 +12,7 @@ vi.mock('@/api/desk', async (orig) => ({
   getBurstBuy: (...a: unknown[]) => getBurstBuy(...a),
   saveBurstBuy: (...a: unknown[]) => saveBurstBuy(...a),
 }));
-const { BurstBuyCard, BurstBuyStatus, burstBuyWords, fromDraft, legWords } = await import('@/components/trade/BurstBuyCard');
+const { BurstBuyCard, BurstBuyStatus, burstBuyWords, fromDraft, legWords, sizeWords } = await import('@/components/trade/BurstBuyCard');
 
 const LEG = { lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null };
 const OFF = { on: false, mode: 'paper' as const, hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, volMax: null, delta: 0.6, legs: [LEG], lastEntry: '17:20' };
@@ -287,6 +287,28 @@ describe('Burst buy', () => {
     expect(fromDraft({ ...d, late: { on: true, at: '16:30', pct: '99' } }).why).toBe('The late trail is 5% to 95% under the best bid.');
     expect(fromDraft({ ...d, late: { on: false, at: '16:30', pct: '99' } }).setting).not.toHaveProperty('lateTrail');
     expect(burstBuyWords({ ...off, lateTrail: { at: '16:30', pct: 30 }, firstOnly: true })).toMatch(/From 16:30, a row still held is sold 30% under its best bid since then\. Only the first burst a side in a session is bought\.$/);
+  });
+
+  it('[critical] lots by time of day (16 Dec 2026): off by default; on, the replay\'s 150 / 100 / 50 bands filled, each saying its lots; saved; bad bands refused', async () => {
+    getBurstBuy.mockImplementation(async () => view({ ...OFF, on: true, legs: [{ lots: 7, targetPct: null, stopPct: 50, holdMin: null, trail: null }, { lots: 3, targetPct: 300, stopPct: 50, holdMin: null, trail: null }] }));
+    render(<BurstBuyCard />);
+    const sw = await screen.findByRole('switch', { name: /Lots by time of day/ });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByLabelText('Burst buy lots band 1')).toBeNull();
+    fireEvent.click(sw);
+    expect(screen.getByLabelText('Burst buy lots band 1 before')).toHaveValue('11:00');
+    expect(screen.getByLabelText('Burst buy lots band 1')).toHaveTextContent('15 lots');
+    expect(screen.getByLabelText('Burst buy lots band 2')).toHaveTextContent('10 lots');
+    expect(screen.getByLabelText('Burst buy lots band 3')).toHaveTextContent('after 14:00');
+    expect(screen.getByLabelText('Burst buy lots band 3')).toHaveTextContent('5 lots');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
+    expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ sizeByTime: [{ until: '11:00', pct: 150 }, { until: '14:00', pct: 100 }, { until: null, pct: 50 }] });
+    const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '3', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '7', targetPct: '', stopPct: '50', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] };
+    expect(fromDraft(d).setting).not.toHaveProperty('sizeByTime');
+    expect(fromDraft({ ...d, size: { on: true, bands: [{ until: '14:00', pct: '100' }, { until: '11:00', pct: '150' }, { until: '', pct: '50' }] } }).why).toBe('Lots by time, band 2: a time before 17:29, after the band before it.');
+    expect(fromDraft({ ...d, size: { on: true, bands: [{ until: '', pct: '400' }] } }).why).toBe("Lots by time, band 1: 0% to 300% of the rows' lots, whole.");
+    expect(sizeWords([{ until: '11:00', pct: 150 }, { until: '14:00', pct: 100 }, { until: null, pct: 50 }])).toBe('150% before 11:00, 100% before 14:00, 50% after');
   });
 
   it('fromDraft and the row in words', () => {

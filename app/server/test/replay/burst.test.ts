@@ -83,6 +83,18 @@ test('[critical] the late trail and first burst a side only in the replay, as on
   assert.ok(both.every((x) => x.status === 'bought'), 'off: both bought');
 });
 
+test('[critical] lots by time of day in the replay, as on the desk', async () => {
+  const sym = `C-BTC-91500-${CONTRACT}`;
+  const sized = [{ id: 1, rule: { ...rule1, sizeByTime: [{ until: '11:00', pct: 150 }, { until: '14:00', pct: 100 }, { until: null, pct: 50 }] } }];
+  const path: [string, number][] = [['10:05', 120], ['10:30', 210], ['15:05', 120], ['15:30', 210], ['17:29', 150]];
+  const am = (await R.replayBurstDay(burst('CE', '10:00', 100), sized, deps({ [sym]: path }))).filter((x) => x.ruleNo === 1);
+  assert.deepEqual(am.map((x) => x.lots), [5, 5], '3 lots a row at 150%: 5 each (a half up)');
+  const pm = (await R.replayBurstDay(burst('CE', '15:00', 100), sized, deps({ [sym]: path }))).filter((x) => x.ruleNo === 1);
+  assert.deepEqual(pm.map((x) => x.lots), [2, 2], 'at 50%: 2 each');
+  const flat = (await R.replayBurstDay(burst('CE', '10:00', 100), [{ id: 1, rule: rule1 }], deps({ [sym]: path }))).filter((x) => x.ruleNo === 1);
+  assert.deepEqual(flat.map((x) => x.lots), [3, 3], 'off: the rows\' lots');
+});
+
 test('[critical] only stops and BTC move exits count; fewer than the hits, or spread too wide, buy nothing', async () => {
   assert.deepEqual(await R.replayBurstDay(burst('CE', '10:00', 150, 'tgt'), accounts, deps({})), [], 'target exits are not hits');
   assert.deepEqual(await R.replayBurstDay(burst('CE', '10:00', 99), accounts, deps({})), []);

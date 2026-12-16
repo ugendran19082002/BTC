@@ -5,7 +5,7 @@ import { USDINR } from '../domain/score.js';
 import { fillChargesUsd } from './charges.js';
 import { kindOfTrade } from '../replay/real.js';
 import {
-  BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, lateAt, lateFromOf, pickBurstStrike, sessionContract, sessionEndOf,
+  BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, lateAt, lateFromOf, pickBurstStrike, sessionContract, sessionEndOf, sizePctAt, sizedLots,
   type BookRow, type BurstBuy, type BurstLeg,
   legOnAccount, blowFromOf, blowUpPct, BURST_MOVE_MIN, moveTowardPct, spotOf, BURST_VOL_BASE_MIN, volumeSurge,
   type BurstRuleNo,
@@ -316,16 +316,20 @@ export class BurstWatch {
       const desk = s.mode === 'live' ? this.d.desk?.(a.id) ?? null : null;
       if (s.mode === 'live' && !desk) { await insert({ ...base, status: 'skipped', skipWhy: 'live, but this account\'s desk is not running here: nothing sent' }); return; }
       const row = { ...base, symbol: k.symbol, strike, delta: k.delta, entryAt: buyAt, entry: k.ask!, spotIn: k.spot, endAt: sessionEndOf(contract), checkedAt: buyAt };
+      // Lots by time of day (`BurstBuy.sizeByTime`): each row's lots at its band's %.
+      const pct = sizePctAt(s, buyAt, sessionEndOf(contract));
       for (const [i, l] of s.legs.entries()) {
         if (!legOnAccount(l, a.id)) continue;   // the row is for other accounts
         const leg = { n: i + 1, of: s.legs.length, rule: l };
-        if (!desk) { await insert({ ...row, status: 'open', lots: l.lots, leg }); continue; }
+        const lots = sizedLots(l.lots, pct);
+        if (lots <= 0) { await insert({ ...row, status: 'skipped', lots: 0, leg, skipWhy: `lots by time: ${pct}% of ${l.lots} lots at this time is none` }); continue; }
+        if (!desk) { await insert({ ...row, status: 'open', lots, leg }); continue; }
         const r = await desk.place({
-          symbol: k.symbol, side, strike, expiryTs: expiryOf(contract), lots: l.lots, limitPrice: k.ask! * (1 + BURST_SLIP), capPrice: k.ask! * (1 + BURST_CHASE_MAX),
+          symbol: k.symbol, side, strike, expiryTs: expiryOf(contract), lots, limitPrice: k.ask! * (1 + BURST_SLIP), capPrice: k.ask! * (1 + BURST_CHASE_MAX),
           name: `Burst buy${ruleNo === 2 ? ' (rule 2)' : ''} ${side} row ${i + 1}/${s.legs.length}`,
         }).catch((e: Error): { ok: false; why: string } => ({ ok: false, why: e.message }));
-        if (r.ok) await insert({ ...row, status: 'open', lots: l.lots, leg, tradeId: r.tradeId });
-        else await insert({ ...row, status: 'skipped', lots: l.lots, leg, skipWhy: `Delta refused the buy: ${r.why}` });
+        if (r.ok) await insert({ ...row, status: 'open', lots, leg, tradeId: r.tradeId });
+        else await insert({ ...row, status: 'skipped', lots, leg, skipWhy: `Delta refused the buy: ${r.why}` });
       }
     };
     const done = await Promise.allSettled(this.d.accounts().map((a) => forAccount(a)));

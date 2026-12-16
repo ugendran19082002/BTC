@@ -24,7 +24,12 @@ type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 
   /** The late trail: on, from (HH:MM), % under the best since then. Optional: a draft from before it reads as off. */
   late?: { on: boolean; at: string; pct: string };
   firstOnly?: boolean;
+  /** Lots by time of day: on, and its bands (the last one's `until` blank: to the session's end). */
+  size?: { on: boolean; bands: { until: string; pct: string }[] };
 };
+/** Lots by time as the replay found it (16 Dec 2026): 150% before 11:00, 100% to 14:00, 50% after. */
+const SIZE_BANDS = [{ until: '11:00', pct: '150' }, { until: '14:00', pct: '100' }, { until: '', pct: '50' }];
+const SIZE_BANDS_MAX = 4;
 const str = (n: number | null) => (n === null ? '' : String(n));
 const toLeg = (l: BurstLeg): LegDraft => ({
   lots: String(l.lots), targetPct: str(l.targetPct), stopPct: str(l.stopPct), holdMin: str(l.holdMin),
@@ -34,6 +39,7 @@ const toDraft = (s: BurstBuySetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null), volMax: str(s.volMax ?? null),
   delta: String(s.delta), lastEntry: s.lastEntry, alsoRule1: s.alsoRule1 === true, legs: s.legs.map(toLeg),
   late: { on: !!s.lateTrail, at: s.lateTrail?.at ?? LATE_AT, pct: String(s.lateTrail?.pct ?? LATE_PCT) }, firstOnly: s.firstOnly === true,
+  size: s.sizeByTime?.length ? { on: true, bands: s.sizeByTime.map((b) => ({ until: b.until ?? '', pct: String(b.pct) })) } : { on: false, bands: SIZE_BANDS },
 });
 /** The late trail as the replay found it best (16 Dec 2026): from 16:30, 30% under the best bid since. */
 const LATE_AT = '16:30';
@@ -60,6 +66,16 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   if (d.late?.on) {
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.late.at) || d.late.at >= '17:29') return { setting: null, why: 'The late trail starts at a time before 17:29, HH:MM.' };
     if (!within(d.late.pct, 5, 95)) return { setting: null, why: 'The late trail is 5% to 95% under the best bid.' };
+  }
+  if (d.size?.on) {
+    const b = d.size.bands;
+    if (b.length < 1 || b.length > SIZE_BANDS_MAX) return { setting: null, why: `Lots by time: 1 to ${SIZE_BANDS_MAX} bands.` };
+    for (const [i, x] of b.entries()) {
+      if (!whole(x.pct, 0, 300)) return { setting: null, why: `Lots by time, band ${i + 1}: 0% to 300% of the rows' lots, whole.` };
+      if (i < b.length - 1 && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.until) || x.until >= '17:29' || (i > 0 && x.until <= b[i - 1]!.until))) {
+        return { setting: null, why: `Lots by time, band ${i + 1}: a time before 17:29, after the band before it.` };
+      }
+    }
   }
   if (d.legs.length < 1 || d.legs.length > ROWS_MAX) return { setting: null, why: `1 to ${ROWS_MAX} exit rows.` };
   const legs: BurstLeg[] = [];
@@ -93,6 +109,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin), flowMax: blank(d.flowMax) ? null : n(d.flowMax),
       blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), ...(d.alsoRule1 ? { alsoRule1: true } : {}),
       ...(d.late?.on ? { lateTrail: { at: d.late.at, pct: n(d.late.pct) } } : {}), ...(d.firstOnly ? { firstOnly: true } : {}),
+      ...(d.size?.on ? { sizeByTime: d.size.bands.map((b, i, all) => ({ until: i === all.length - 1 ? null : b.until, pct: n(b.pct) })) } : {}),
       delta: n(d.delta), legs, lastEntry: d.lastEntry,
     },
     why: null,
@@ -120,8 +137,12 @@ export const burstBuyWords = (s: BurstBuySetting) => {
     `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, at the offer${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
     `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; no buy from ${s.lastEntry}.${s.alsoRule1 ? ' Also on bursts rule 1 has bought, on top of its buy.' : ''}` +
     `${s.lateTrail ? ` From ${s.lateTrail.at}, a row still held is sold ${s.lateTrail.pct}% under its best bid since then.` : ''}` +
-    `${s.firstOnly ? ' Only the first burst a side in a session is bought.' : ''}`;
+    `${s.firstOnly ? ' Only the first burst a side in a session is bought.' : ''}` +
+    `${s.sizeByTime?.length ? ` Lots by time: ${sizeWords(s.sizeByTime)}.` : ''}`;
 };
+/** Lots by time in words: "150% before 11:00, 100% before 14:00, 50% after". */
+export const sizeWords = (b: { until: string | null; pct: number }[]) =>
+  b.map((x, i) => (x.until === null ? `${x.pct}% ${i ? 'after' : 'always'}` : `${x.pct}% before ${x.until}`)).join(', ');
 
 const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', trail: 'Trailed stop', late: 'Late trail', time: 'Time held', end: 'Session end', desk: 'Closed on the desk' };
 const DAYS = [[1, 'Today'], [7, '7 days'], [30, '30 days']] as const;
@@ -441,6 +462,7 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
               <Field who={who} label="% under the best" name="Late trail %" step={5} value={draft.late.pct} onChange={(v) => set({ late: { ...draft.late!, pct: v } })} />
             </div>
           )}
+          <SizeBands who={who} size={draft.size ?? { on: false, bands: SIZE_BANDS }} lots={draft.legs.reduce((t, l) => t + (Number(l.lots) || 0), 0)} onChange={(size) => set({ size })} />
           <Switch
             label="First burst a side only" checked={draft.firstOnly === true} onCheckedChange={(v) => set({ firstOnly: v })}
             description={draft.firstOnly
@@ -480,5 +502,48 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
         </>
       )}
     </section>
+  );
+}
+
+/**
+ * Lots by time of day (16 Dec 2026): a switch, and its bands -- until a time, the rows' lots at a % -- the last one to the
+ * session's end; up to four. Each band says what the rows' lots come to.
+ */
+function SizeBands({ who, size, lots, onChange }: { who: string; size: NonNullable<Draft['size']>; lots: number; onChange: (s: NonNullable<Draft['size']>) => void }) {
+  const band = (i: number, b: Partial<{ until: string; pct: string }>) => onChange({ ...size, bands: size.bands.map((x, j) => (j === i ? { ...x, ...b } : x)) });
+  return (
+    <div className="grid gap-1.5">
+      <Switch
+        label="Lots by time of day" checked={size.on} onCheckedChange={(on) => onChange({ ...size, on })}
+        description={size.on
+          ? 'On: each row\'s lots × its time band\'s % at the buy (a morning burst has more time to run before expiry).'
+          : 'Off: the rows\' lots at any time. (Replay 13 Oct – 16 Dec, 150% before 11:00, 100% to 14:00, 50% after: +₹31.4k, ₹1.3k less loss; 8 morning buys.)'}
+      />
+      {size.on && size.bands.map((b, i) => {
+        const last = i === size.bands.length - 1;
+        const pct = Number(b.pct);
+        return (
+          <div key={i} aria-label={`${who} lots band ${i + 1}`} className="grid grid-cols-[1fr_1fr_auto] items-end gap-1.5 sm:w-2/3">
+            {last
+              ? <span className="pb-2 text-[12px] text-muted-foreground">{i ? `after ${size.bands[i - 1]!.until || '…'}` : 'all day'}</span>
+              : <Field who={who} label="Before" name={`Lots band ${i + 1} before`} type="time" value={b.until} onChange={(v) => band(i, { until: v })} />}
+            <Field who={who} label="% of the lots" name={`Lots band ${i + 1} %`} step={10} value={b.pct} onChange={(v) => band(i, { pct: v })} />
+            <span className="flex items-center gap-1 pb-2 text-[12px] tabular-nums text-muted-foreground">
+              {Number.isFinite(pct) ? `${Math.floor(lots * pct / 100 + 0.5)} lots` : '…'}
+              {size.bands.length > 1 && (
+                <button type="button" aria-label={`Remove lots band ${i + 1}`} onClick={() => onChange({ ...size, bands: size.bands.filter((_, j) => j !== i) })}
+                  className="rounded border-0 bg-transparent px-1 font-[inherit] text-[12px] text-muted-foreground">✕</button>
+              )}
+            </span>
+          </div>
+        );
+      })}
+      {size.on && size.bands.length < SIZE_BANDS_MAX && (
+        <button type="button" onClick={() => onChange({ ...size, bands: [...size.bands.slice(0, -1), { until: '', pct: '100' }, size.bands[size.bands.length - 1]!] })}
+          className="h-8 w-fit rounded-md border border-solid border-border bg-transparent px-2 font-[inherit] text-[12px] text-foreground">
+          + Band
+        </button>
+      )}
+    </div>
   );
 }

@@ -512,6 +512,34 @@ test('[critical] the late trail on the desk: switched on after the buy, it reach
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] lots by time of day (16 Dec 2026: "150 before 11:00, 100 to 14:00, 50 after"): each row\'s lots at the band\'s %; off by default; checked', async () => {
+  const end = B.sessionEndOf('151226'), at = (hm: string) => IST('2026-12-15', hm);
+  const bands = [{ until: '11:00', pct: 150 }, { until: '14:00', pct: 100 }, { until: null, pct: 50 }];
+  assert.equal(B.sizePctAt({ sizeByTime: bands }, at('09:38'), end), 150);
+  assert.equal(B.sizePctAt({ sizeByTime: bands }, at('11:00'), end), 100, 'at 11:00: the next band');
+  assert.equal(B.sizePctAt({ sizeByTime: bands }, at('16:08'), end), 50);
+  assert.equal(B.sizePctAt({ sizeByTime: bands }, IST('2026-12-14', '20:00'), end), 150, 'the evening before is early in the session');
+  assert.equal(B.sizePctAt({}, at('09:38'), end), 100, 'off: the rows\' lots');
+  assert.deepEqual([B.sizedLots(7, 150), B.sizedLots(3, 150), B.sizedLots(5, 150), B.sizedLots(7, 50), B.sizedLots(3, 50), B.sizedLots(1, 40)], [11, 5, 8, 4, 2, 0]);
+  assert.deepEqual(B.keptBurstBuy({ ...rule, sizeByTime: bands }).sizeByTime, bands);
+  assert.equal('sizeByTime' in B.keptBurstBuy(rule), false, 'off by default');
+  assert.deepEqual(B.burstBuyProblems({ ...rule, sizeByTime: bands }), []);
+  assert.match(B.burstBuyProblems({ ...rule, sizeByTime: [{ until: '14:00', pct: 100 }, { until: '11:00', pct: 150 }, { until: null, pct: 50 }] }).join(' '), /band 2: a time before 17:29, after the band before it/);
+  assert.match(B.burstBuyProblems({ ...rule, sizeByTime: [{ until: '11:00', pct: 150 }] }).join(' '), /last band runs to the session's end/);
+  assert.match(B.burstBuyProblems({ ...rule, sizeByTime: [{ until: null, pct: 400 }] }).join(' '), /0% to 300%/);
+  // On the desk: the rows' lots scaled at the buy; a row at 0 lots written as skipped, said.
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const two = { ...rule, hits: 100, flowMax: 7, sizeByTime: [bands[0]!, bands[1]!, { until: null, pct: 40 }], legs: [{ lots: 7, targetPct: null, stopPct: 50, holdMin: null, trail: null }, { lots: 1, targetPct: 300, stopPct: 50, holdMin: null, trail: null }] };
+  const w = W.startBurstWatch({ now: () => at('16:08'), inCharge: () => true, book: async () => BOOK, quotes: async () => [], flow: calm, accounts: () => [{ id: 1, rule: two }] });
+  await w.buy('CE', at('10:02'), 100, at('10:03'));
+  await w.buy('CE', at('16:07'), 100, at('16:08'));
+  const got = await rows<{ entry_at: string; lots: number; status: string; skip_why: string | null }>('SELECT entry_at, lots, status, skip_why FROM burst_buys ORDER BY trigger_at, leg');
+  assert.deepEqual(got.map((x) => [x.lots, x.status]), [[11, 'open'], [2, 'open'], [3, 'open'], [0, 'skipped']], '10:03: 150% (7 → 11, 1 → 2); 16:08: 40% (7 → 3, 1 → 0)');
+  assert.equal(got[3]!.skip_why, 'lots by time: 40% of 1 lots at this time is none');
+  await query('DELETE FROM burst_buys');
+});
+
 test('[critical] the second rule (owner: Wide + Mid): its own hits and setting; a side rule 1 bought within its re-arm is not bought twice; where rule 1 did not buy, rule 2 buys; each record says its rule', async () => {
   await W.burstSchema();
   await query('DELETE FROM burst_buys');

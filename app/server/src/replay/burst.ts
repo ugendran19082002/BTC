@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { rows } from '../db/pool.js';
 import { burstMoney } from '../trading/burst-buy.js';
 import {
-  BURST_MOVE_MIN, BURST_VOL_BASE_MIN, BurstCounter, blowFromOf, blowUpPct, burstExitAt, flowRising, keptBurstBuy, lateAt, legOnAccount,
+  BURST_MOVE_MIN, BURST_VOL_BASE_MIN, BurstCounter, blowFromOf, blowUpPct, burstExitAt, flowRising, keptBurstBuy, lateAt, legOnAccount, sizePctAt, sizedLots,
   moveTowardPct, pickBurstStrike, sessionContract, sessionEndOf, spotOf, volumeSurge,
   type BookRow, type BurstBuy, type BurstLeg, type BurstRuleNo, type FlowMinute,
 } from '../strategy/burst-buy.js';
@@ -129,11 +129,14 @@ export async function replayBurstDay(hits: readonly BurstHit[], accounts: readon
       if (!k) { skip(`no ${side} strike near delta ${s.delta} with an offer on the book`); continue; }
       const strike = Number(k.symbol.split('-')[2]);
       const entry = k.ask!, endAt = sessionEndOf(contract);
+      const pct = sizePctAt(s, buyAt, endAt);   // lots by time of day, as on the desk
       for (const { l, i } of legs) {
+        const lots = sizedLots(l.lots, pct);
+        if (lots <= 0) { out.push({ ...base, status: 'skipped', skipWhy: `lots by time: ${pct}% of ${l.lots} lots at this time is none`, leg: i + 1, lots: 0 }); continue; }
         const x = await exitOf(d, k.symbol, l, entry, buyAt, endAt, memo, s.lateTrail ?? null);
-        const m = x ? burstMoney(entry, x.bid, l.lots, k.spot, x.spot) : null;
+        const m = x ? burstMoney(entry, x.bid, lots, k.spot, x.spot) : null;
         out.push({
-          ...base, status: x ? 'bought' : 'open', skipWhy: null, symbol: k.symbol, strike, delta: k.delta, leg: i + 1, lots: l.lots,
+          ...base, status: x ? 'bought' : 'open', skipWhy: null, symbol: k.symbol, strike, delta: k.delta, leg: i + 1, lots,
           entry, exitAt: x?.at ?? null, exit: x?.bid ?? null, exitWhy: x?.why ?? null, netInr: m?.net ?? 0, chargesInr: m?.charges ?? 0,
         });
       }
