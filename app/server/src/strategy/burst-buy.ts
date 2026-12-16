@@ -100,12 +100,28 @@ export type BurstBuy = {
    * twice). Missing or false: off (rule 2 skips rule 1's bursts). Rule 1 does not read it.
    */
   alsoRule1?: boolean;
+  /**
+   * The late trail (owner, 16 Dec 2026: "EXPIRY varikum hold pana danger ... build both switches, off by default"): from
+   * `at` (IST, on the session's last day), every row still held is sold once its bid falls `pct`% under its best bid since
+   * `at` (since bought, if bought later) -- a winner held to expiry is not given back on a late turn. The replay, 13 Oct –
+   * 16 Dec at 100 lots, 16:30 / 30%: −₹267 net, loss −₹1.3k smaller, 7 → 5 of 9 rule 1 buys held to 17:29. Read off the
+   * rule's setting now, so switching it on reaches rows already bought. Missing or null: off.
+   */
+  lateTrail?: BurstLateTrail | null;
+  /**
+   * The first burst a side only (owner, 16 Dec 2026, from the 12:37 second burst): a side's second trigger of this rule in
+   * the session -- bought or skipped, the first one counts -- is not bought. The replay, rule 2, 13 Oct – 16 Dec: −₹280 net,
+   * loss −₹3.2k → −₹1.2k (two such bursts: 4 Nov 10:19 +₹2.3k, 16 Dec 12:37 −₹2.0k); on rule 1 it lost ₹7.5k (4 Nov 10:19
+   * made +₹9.5k). Missing or false: off.
+   */
+  firstOnly?: boolean;
   delta: number;
   /** The exit rows, 1 to `BURST_LEGS_MAX`; the buy is their lots together. */
   legs: BurstLeg[];
   /** No buy from this time on (IST, HH:MM). */
   lastEntry: string;
 };
+export type BurstLateTrail = { at: string; pct: number };
 export const BURST_BUY_KEY = 'signal_burst_buy';
 /**
  * The second burst rule (owner, 15 Dec 2026, the "Mid" setting next to "Wide"): the same kind of setting, kept on its own
@@ -126,6 +142,7 @@ export const BURST_VOL_BASE_MIN = 240;
 export const BURST_SESSION_END_MIN = 17 * 60 + 29;
 
 const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const hmMin = (hm: string): number => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
 const num = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
 const int = (n: unknown, lo: number, hi: number): n is number => num(n, lo, hi) && Number.isInteger(n);
 
@@ -176,6 +193,12 @@ export function burstBuyProblems(raw: unknown): string[] {
   if (v.moveMax !== null && v.moveMax !== undefined && !num(v.moveMax, 0, 50)) bad.push('The 4-hour move line is 0% to 50%, or off.');
   if (v.volMax !== null && v.volMax !== undefined && !num(v.volMax, 0.5, 100)) bad.push('The volume line is 0.5 to 100 times, or off.');
   if (v.alsoRule1 !== undefined && typeof v.alsoRule1 !== 'boolean') bad.push("Also on rule 1's bursts is on or off.");
+  if (v.lateTrail !== undefined && v.lateTrail !== null) {
+    const lt = v.lateTrail as Partial<BurstLateTrail>;
+    if (typeof lt.at !== 'string' || !HM.test(lt.at) || hmMin(lt.at) >= BURST_SESSION_END_MIN) bad.push('The late trail starts at a time before 17:29, HH:MM (IST).');
+    if (!num(lt.pct, 5, 95)) bad.push('The late trail is 5% to 95% under the best bid.');
+  }
+  if (v.firstOnly !== undefined && typeof v.firstOnly !== 'boolean') bad.push('First burst a side only is on or off.');
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
   else {
@@ -190,7 +213,8 @@ export function burstBuyProblems(raw: unknown): string[] {
 export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   const v = withLegs(raw) as BurstBuy;
   return {
-    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, ...(v.alsoRule1 === true ? { alsoRule1: true } : {}), delta: v.delta,
+    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, ...(v.alsoRule1 === true ? { alsoRule1: true } : {}),
+    ...(v.lateTrail ? { lateTrail: { at: v.lateTrail.at, pct: v.lateTrail.pct } } : {}), ...(v.firstOnly === true ? { firstOnly: true } : {}), delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
       trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
@@ -358,11 +382,30 @@ export function burstStopAt(s: Pick<BurstLeg, 'stopPct' | 'trail'>, entry: numbe
  * blank one is not checked. `peak`: its best bid so far, this one counted (for the trail); a stop moved up by the trail
  * and then reached is 'trail'.
  */
-export function burstExitAt(s: BurstLeg, entry: number, entryAt: number, endAt: number, at: number, bid: number, peak = Math.max(entry, bid)): 'time' | 'target' | 'stop' | 'trail' | 'end' | null {
+export function burstExitAt(s: BurstLeg, entry: number, entryAt: number, endAt: number, at: number, bid: number, peak = Math.max(entry, bid),
+  late: { peak: number; pct: number } | null = null): 'time' | 'target' | 'stop' | 'trail' | 'late' | 'end' | null {
   if (s.holdMin !== null && at >= entryAt + s.holdMin * 60_000) return 'time';
   if (s.targetPct !== null && bid >= entry * (1 + s.targetPct / 100)) return 'target';
   const stop = burstStopAt(s, entry, Math.max(peak, bid));
   if (stop !== null && bid <= stop) return stop > entry * (1 - (s.stopPct ?? 0) / 100) + 1e-9 ? 'trail' : 'stop';
+  // The late trail (`BurstBuy.lateTrail`): `late.peak` is the best bid since its start, this one counted; null before it.
+  if (late && bid <= Math.max(late.peak, bid) * (1 - late.pct / 100) + 1e-9) return 'late';
   if (at >= endAt) return 'end';
   return null;
+}
+
+/**
+ * When a row's late trail starts (`BurstBuy.lateTrail`): `at` on the session's last day (the day `endAt` is on), or the
+ * row's buy if that is later.
+ */
+export function lateFromOf(at: string, endAt: number, entryAt: number): number {
+  return Math.max(entryAt, endAt - (BURST_SESSION_END_MIN - hmMin(at)) * 60_000);
+}
+/**
+ * A row's late trail as it stands at a quote: null before its start or with none; else the best bid since its start, this
+ * one counted, and its %. `peakBefore`: the best bid since its start up to the last look (null: none yet).
+ */
+export function lateAt(lt: BurstLateTrail | null | undefined, endAt: number, entryAt: number, at: number, bid: number, peakBefore: number | null): { peak: number; pct: number } | null {
+  if (!lt || at < lateFromOf(lt.at, endAt, entryAt)) return null;
+  return { peak: Math.max(peakBefore ?? bid, bid), pct: lt.pct };
 }

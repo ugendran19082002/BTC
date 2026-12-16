@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { rows } from '../db/pool.js';
 import { burstMoney } from '../trading/burst-buy.js';
 import {
-  BURST_MOVE_MIN, BURST_VOL_BASE_MIN, BurstCounter, blowFromOf, blowUpPct, burstExitAt, flowRising, keptBurstBuy, legOnAccount,
+  BURST_MOVE_MIN, BURST_VOL_BASE_MIN, BurstCounter, blowFromOf, blowUpPct, burstExitAt, flowRising, keptBurstBuy, lateAt, legOnAccount,
   moveTowardPct, pickBurstStrike, sessionContract, sessionEndOf, spotOf, volumeSurge,
   type BookRow, type BurstBuy, type BurstLeg, type BurstRuleNo, type FlowMinute,
 } from '../strategy/burst-buy.js';
@@ -46,15 +46,18 @@ type Exit = { at: number; bid: number; spot: number | null; why: string } | null
 
 /** One row's exit through the contract's bids from its buy: the first `burstExitAt`, or the last bid after the session's end. */
 async function exitOf(d: BurstReplayDeps, symbol: string, leg: BurstLeg, entry: number, entryAt: number, endAt: number,
-  memo: Map<string, Promise<{ at: number; bid: number | null; spot: number | null }[]>>): Promise<Exit> {
+  memo: Map<string, Promise<{ at: number; bid: number | null; spot: number | null }[]>>, lateTrail: BurstBuy['lateTrail'] = null): Promise<Exit> {
   let qs = memo.get(symbol);
   if (!qs) { qs = d.quotes(symbol, entryAt, endAt + 60_000); memo.set(symbol, qs); }
   const xs = await qs;
-  let peak = entry;
+  let peak = entry, latePeak: number | null = null;
   for (const q of xs) {
     if (q.bid === null) continue;
     peak = Math.max(peak, q.bid);
-    const why = burstExitAt(leg, entry, entryAt, endAt, q.at, q.bid, peak);
+    // The late trail (`BurstBuy.lateTrail`), as the live watcher walks it.
+    const late = lateAt(lateTrail, endAt, entryAt, q.at, q.bid, latePeak);
+    if (late) latePeak = late.peak;
+    const why = burstExitAt(leg, entry, entryAt, endAt, q.at, q.bid, peak, late);
     if (why) return { at: q.at, bid: q.bid, spot: q.spot, why };
   }
   if (d.now() >= endAt + 60_000) {
@@ -111,6 +114,10 @@ export async function replayBurstDay(hits: readonly BurstHit[], accounts: readon
         const first = out.filter((r) => r.account === a.id && r.ruleNo === 1 && r.side === side && r.status !== 'skipped' && r.triggerAt >= since).pop();
         if (first) { skip(`rule 1 bought ${side} on this account (trigger ${istClock(first.triggerAt)}): not bought twice`); continue; }
       }
+      if (s.firstOnly) {
+        const earlier = out.find((r) => r.account === a.id && r.ruleNo === ruleNo && r.side === side && r.triggerAt < t.at);
+        if (earlier) { skip(`first burst a side only: rule ${ruleNo} already had a ${side} burst this session (trigger ${istClock(earlier.triggerAt)})`); continue; }
+      }
       if (s.flowMax !== null && !(flow < s.flowMax)) { skip(`flow rising ${flow.toFixed(2)}, not under ${s.flowMax}`); continue; }
       const blowMax = s.blowMax ?? null;
       if (blowMax !== null && blown !== null && blown.pct > blowMax) { skip(`blown up: ${blown.symbol} (delta 0.14 at 07:00) up ${blown.pct.toFixed(0)}% since 07:00, over ${blowMax}%`); continue; }
@@ -123,7 +130,7 @@ export async function replayBurstDay(hits: readonly BurstHit[], accounts: readon
       const strike = Number(k.symbol.split('-')[2]);
       const entry = k.ask!, endAt = sessionEndOf(contract);
       for (const { l, i } of legs) {
-        const x = await exitOf(d, k.symbol, l, entry, buyAt, endAt, memo);
+        const x = await exitOf(d, k.symbol, l, entry, buyAt, endAt, memo, s.lateTrail ?? null);
         const m = x ? burstMoney(entry, x.bid, l.lots, k.spot, x.spot) : null;
         out.push({
           ...base, status: x ? 'bought' : 'open', skipWhy: null, symbol: k.symbol, strike, delta: k.delta, leg: i + 1, lots: l.lots,

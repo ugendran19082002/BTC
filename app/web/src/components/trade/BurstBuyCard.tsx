@@ -20,7 +20,11 @@ type Names = readonly { id: number; name: string }[];
 type TrailUnit = BurstTrail['unit'];
 /** `accounts`: the row's accounts; null: every account. */
 type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: TrailUnit; accounts: number[] | null };
-type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; alsoRule1?: boolean; legs: LegDraft[] };
+type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; alsoRule1?: boolean; legs: LegDraft[];
+  /** The late trail: on, from (HH:MM), % under the best since then. Optional: a draft from before it reads as off. */
+  late?: { on: boolean; at: string; pct: string };
+  firstOnly?: boolean;
+};
 const str = (n: number | null) => (n === null ? '' : String(n));
 const toLeg = (l: BurstLeg): LegDraft => ({
   lots: String(l.lots), targetPct: str(l.targetPct), stopPct: str(l.stopPct), holdMin: str(l.holdMin),
@@ -29,7 +33,11 @@ const toLeg = (l: BurstLeg): LegDraft => ({
 const toDraft = (s: BurstBuySetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null), volMax: str(s.volMax ?? null),
   delta: String(s.delta), lastEntry: s.lastEntry, alsoRule1: s.alsoRule1 === true, legs: s.legs.map(toLeg),
+  late: { on: !!s.lateTrail, at: s.lateTrail?.at ?? LATE_AT, pct: String(s.lateTrail?.pct ?? LATE_PCT) }, firstOnly: s.firstOnly === true,
 });
+/** The late trail as the replay found it best (16 Dec 2026): from 16:30, 30% under the best bid since. */
+const LATE_AT = '16:30';
+const LATE_PCT = 30;
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
 export const NEW_ROW: LegDraft = { lots: '4', targetPct: '100', stopPct: '50', holdMin: '', move: '', by: '', unit: 'pt', accounts: null };
 const ROWS_MAX = 6;
@@ -49,6 +57,10 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   if (!blank(d.volMax) && !within(d.volMax, 0.5, 100)) return { setting: null, why: 'The volume line is 0.5 to 100 times, or blank (not checked).' };
   if (!within(d.delta, 0.1, 0.95)) return { setting: null, why: 'The delta is 0.10 to 0.95.' };
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.lastEntry)) return { setting: null, why: 'The last buy is a time, HH:MM.' };
+  if (d.late?.on) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.late.at) || d.late.at >= '17:29') return { setting: null, why: 'The late trail starts at a time before 17:29, HH:MM.' };
+    if (!within(d.late.pct, 5, 95)) return { setting: null, why: 'The late trail is 5% to 95% under the best bid.' };
+  }
   if (d.legs.length < 1 || d.legs.length > ROWS_MAX) return { setting: null, why: `1 to ${ROWS_MAX} exit rows.` };
   const legs: BurstLeg[] = [];
   for (const [i, l] of d.legs.entries()) {
@@ -79,7 +91,9 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   return {
     setting: {
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin), flowMax: blank(d.flowMax) ? null : n(d.flowMax),
-      blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), ...(d.alsoRule1 ? { alsoRule1: true } : {}), delta: n(d.delta), legs, lastEntry: d.lastEntry,
+      blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), ...(d.alsoRule1 ? { alsoRule1: true } : {}),
+      ...(d.late?.on ? { lateTrail: { at: d.late.at, pct: n(d.late.pct) } } : {}), ...(d.firstOnly ? { firstOnly: true } : {}),
+      delta: n(d.delta), legs, lastEntry: d.lastEntry,
     },
     why: null,
   };
@@ -104,10 +118,12 @@ export const burstBuyWords = (s: BurstBuySetting) => {
   const own = s.legs.some((l) => l.accounts?.length);
   return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}${s.moveMax == null ? '' : ` and BTC has not already moved over ${s.moveMax}% toward the side in the last 4 hours`}${s.volMax == null ? '' : ` and the last 15 minutes' volume is not over ${s.volMax}× its 4-hour normal`}, ` +
     `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, at the offer${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
-    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; no buy from ${s.lastEntry}.${s.alsoRule1 ? ' Also on bursts rule 1 has bought, on top of its buy.' : ''}`;
+    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; no buy from ${s.lastEntry}.${s.alsoRule1 ? ' Also on bursts rule 1 has bought, on top of its buy.' : ''}` +
+    `${s.lateTrail ? ` From ${s.lateTrail.at}, a row still held is sold ${s.lateTrail.pct}% under its best bid since then.` : ''}` +
+    `${s.firstOnly ? ' Only the first burst a side in a session is bought.' : ''}`;
 };
 
-const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', trail: 'Trailed stop', time: 'Time held', end: 'Session end', desk: 'Closed on the desk' };
+const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', trail: 'Trailed stop', late: 'Late trail', time: 'Time held', end: 'Session end', desk: 'Closed on the desk' };
 const DAYS = [[1, 'Today'], [7, '7 days'], [30, '30 days']] as const;
 const input = 'm-0 h-9 w-full min-w-0 rounded-md border border-solid border-border bg-[var(--bg)] px-1.5 font-[inherit] text-[13px] tabular-nums text-foreground';
 
@@ -412,6 +428,27 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
             <Field who={who} label="Last buy" type="time" value={draft.lastEntry} onChange={(v) => set({ lastEntry: v })} />
           </div>
           <Rows legs={draft.legs} accounts={accounts} onChange={(legs) => set({ legs })} />
+          <Switch
+            label="Late trail (before expiry)" checked={draft.late?.on === true}
+            onCheckedChange={(v) => set({ late: { at: draft.late?.at ?? LATE_AT, pct: draft.late?.pct ?? String(LATE_PCT), on: v } })}
+            description={draft.late?.on
+              ? `On: from ${draft.late.at}, every row still held is sold once its bid falls ${draft.late.pct || '…'}% under its best bid since then. Reaches rows already bought.`
+              : 'Off: rows with no target are held to 17:29. (Replay 13 Oct – 16 Dec, 16:30 / 30%: −₹267 net, ₹1.3k less loss.)'}
+          />
+          {draft.late?.on && (
+            <div className="grid grid-cols-2 gap-1.5 sm:w-1/2">
+              <Field who={who} label="Late trail from" name="Late trail from" type="time" value={draft.late.at} onChange={(v) => set({ late: { ...draft.late!, at: v } })} />
+              <Field who={who} label="% under the best" name="Late trail %" step={5} value={draft.late.pct} onChange={(v) => set({ late: { ...draft.late!, pct: v } })} />
+            </div>
+          )}
+          <Switch
+            label="First burst a side only" checked={draft.firstOnly === true} onCheckedChange={(v) => set({ firstOnly: v })}
+            description={draft.firstOnly
+              ? `On: a side's second ${rule === 2 ? 'rule 2' : 'rule 1'} burst in the same session is skipped (like 16 Dec 12:37).`
+              : rule === 2
+                ? 'Off: every burst bought. (Replay, rule 2: on = −₹280 net, ₹2.0k less loss; only 2 such bursts so far.)'
+                : 'Off: every burst bought. (Replay, rule 1: on = −₹7.5k: 4 Nov\'s second burst made +₹9.5k.)'}
+          />
         </>
       )}
       {read.why && <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{read.why}</p>}

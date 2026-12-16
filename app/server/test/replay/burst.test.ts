@@ -67,6 +67,22 @@ test('[critical] rule 2 "also buy on rule 1\'s bursts" in the replay: bought on 
   assert.equal(rows.filter((r) => r.ruleNo === 1 && r.status === 'bought').length, 2, 'rule 1 still bought');
 });
 
+test('[critical] the late trail and first burst a side only in the replay, as on the desk', async () => {
+  const sym = `C-BTC-91500-${CONTRACT}`;
+  const path: [string, number][] = [['10:05', 120], ['10:30', 210], ['16:00', 300], ['16:35', 200], ['16:50', 140], ['17:29', 100]];
+  const late = [{ id: 1, rule: { ...rule1, lateTrail: { at: '16:30', pct: 30 } } }];
+  const r = (await R.replayBurstDay(burst('CE', '10:00', 100), late, deps({ [sym]: path }))).filter((x) => x.ruleNo === 1);
+  assert.deepEqual(r.map((x) => [x.leg, x.exitWhy, x.exit]), [[1, 'late', 140], [2, 'target', 210]], 'row 1: 30% under 200 (its best since 16:30), not under 300 from before it');
+  const off = (await R.replayBurstDay(burst('CE', '10:00', 100), [{ id: 1, rule: rule1 }], deps({ [sym]: path }))).filter((x) => x.ruleNo === 1);
+  assert.deepEqual(off.map((x) => [x.leg, x.exitWhy]), [[1, 'end'], [2, 'target']], 'off: held to 17:29');
+  const twice = [...burst('CE', '10:00', 100), ...burst('CE', '10:40', 100)];
+  const first = (await R.replayBurstDay(twice, [{ id: 1, rule: { ...rule1, firstOnly: true } }], deps({ [sym]: path }))).filter((x) => x.ruleNo === 1);
+  assert.deepEqual([...new Set(first.map((x) => x.status))], ['bought', 'skipped']);
+  assert.match(first.find((x) => x.status === 'skipped')!.skipWhy!, /^first burst a side only: rule 1 already had a CE burst this session \(trigger 10:01\)$/);
+  const both = (await R.replayBurstDay(twice, [{ id: 1, rule: rule1 }], deps({ [sym]: path }))).filter((x) => x.ruleNo === 1);
+  assert.ok(both.every((x) => x.status === 'bought'), 'off: both bought');
+});
+
 test('[critical] only stops and BTC move exits count; fewer than the hits, or spread too wide, buy nothing', async () => {
   assert.deepEqual(await R.replayBurstDay(burst('CE', '10:00', 150, 'tgt'), accounts, deps({})), [], 'target exits are not hits');
   assert.deepEqual(await R.replayBurstDay(burst('CE', '10:00', 99), accounts, deps({})), []);

@@ -139,6 +139,46 @@ test('[critical] % from peak (16 Dec 2026): the row\'s own stop until the best b
   assert.deepEqual(B.keptBurstBuy({ ...rule, legs: [peak] }).legs[0].trail, { move: 100, by: 40, unit: 'peak' }, 'kept as chosen');
 });
 
+test('[critical] the late trail (16 Dec 2026: "EXPIRY varikum hold pana danger"): from its time, a row still held is sold `pct`% under its best bid since then; it works beside the target, the step trail and % from peak; off by default', () => {
+  const day = '2026-12-15', end = B.sessionEndOf('151226'), t = IST(day, '10:03');
+  const lt = { at: '16:30', pct: 30 };
+  assert.equal(B.lateFromOf('16:30', end, t), IST(day, '16:30'), 'on the session\'s last day');
+  assert.equal(B.lateFromOf('16:30', end, IST(day, '16:45')), IST(day, '16:45'), 'bought after it: from the buy');
+  assert.equal(B.lateAt(lt, end, t, IST(day, '16:29'), 500, null), null, 'not before its time');
+  assert.deepEqual(B.lateAt(lt, end, t, IST(day, '16:31'), 500, 600), { peak: 600, pct: 30 });
+  assert.equal(B.lateAt(null, end, t, IST(day, '16:31'), 500, 600), null, 'off: nothing');
+  const held = { lots: 7, targetPct: null, stopPct: 50, holdMin: null, trail: null };
+  // Held: best 600 since 16:30, sold at 30% under it (420); 421 held.
+  assert.equal(B.burstExitAt(held, 400, t, end, IST(day, '16:50'), 421, 900, { peak: 600, pct: 30 }), null);
+  assert.equal(B.burstExitAt(held, 400, t, end, IST(day, '16:50'), 420, 900, { peak: 600, pct: 30 }), 'late');
+  // The target first, as ever: a row at its target is sold at the target, the late trail does not take it.
+  const tgt = { ...held, targetPct: 50 };
+  assert.equal(B.burstExitAt(tgt, 400, t, end, IST(day, '16:50'), 600, 600, { peak: 900, pct: 30 }), 'target');
+  // The row's own stop (and its trails) before the late trail: the step trail, % from peak.
+  const step = { ...held, trail: { move: 20, by: 10, unit: 'pct' as const } };
+  // Step trail: 7 whole +20% moves to 1,000 put the stop at 200 + 7 × 40 = 480; the late line is 700.
+  assert.equal(B.burstExitAt(step, 400, t, end, IST(day, '16:50'), 470, 1_000, { peak: 1_000, pct: 30 }), 'trail', 'under both: the row\'s own trailed stop is read first');
+  assert.equal(B.burstExitAt(step, 400, t, end, IST(day, '16:50'), 520, 1_000, { peak: 1_000, pct: 30 }), 'late', 'over the step stop, under the late line: the late trail');
+  const peak = { ...held, trail: { move: 100, by: 40, unit: 'peak' as const } };
+  assert.equal(B.burstExitAt(peak, 400, t, end, IST(day, '16:50'), 470, 1_000, { peak: 1_000, pct: 30 }), 'trail', '% from peak at 600 reached first');
+  assert.equal(B.burstExitAt(peak, 400, t, end, IST(day, '16:50'), 650, 1_000, { peak: 900, pct: 30 }), null, 'over both lines: held');
+  assert.equal(B.burstExitAt(peak, 400, t, end, IST(day, '16:50'), 620, 1_000, { peak: 900, pct: 30 }), 'late', 'the late line (630) over the peak trail\'s (600): the late trail');
+  // Kept and checked; off unless set.
+  assert.deepEqual(B.keptBurstBuy({ ...rule, lateTrail: lt }).lateTrail, lt);
+  assert.equal('lateTrail' in B.keptBurstBuy(rule), false, 'off by default: nothing kept');
+  assert.equal('lateTrail' in B.keptBurstBuy({ ...rule, lateTrail: null }), false);
+  assert.match(B.burstBuyProblems({ ...rule, lateTrail: { at: '17:30', pct: 30 } }).join(' '), /before 17:29/);
+  assert.match(B.burstBuyProblems({ ...rule, lateTrail: { at: '16:30', pct: 99 } }).join(' '), /5% to 95%/);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, lateTrail: lt }), []);
+});
+
+test('[critical] first burst a side only (16 Dec 2026, the 12:37 second burst): kept only when on, checked', () => {
+  assert.equal(B.keptBurstBuy({ ...rule, firstOnly: true }).firstOnly, true);
+  assert.equal('firstOnly' in B.keptBurstBuy({ ...rule, firstOnly: false }), false, 'off: nothing kept');
+  assert.equal('firstOnly' in B.keptBurstBuy(rule), false, 'off by default');
+  assert.deepEqual(B.burstBuyProblems({ ...rule, firstOnly: 'yes' }), ['First burst a side only is on or off.']);
+});
+
 test('[critical] the watcher: a burst writes a paper buy per account with the rule on (flow not calm: skipped, with why), followed to its exit; nothing when off', async () => {
   const t0 = IST('2026-12-15', '10:00');
   let now = t0;
@@ -412,6 +452,64 @@ test('[critical] rule 2 "also buy on rule 1\'s bursts" (owner, 16 Dec 2026): on,
   assert.equal(B.keptBurstBuy(r2).alsoRule1, true);
   assert.equal('alsoRule1' in B.keptBurstBuy({ ...r2, alsoRule1: false }), false, 'off: nothing kept');
   assert.equal('alsoRule1' in B.keptBurstBuy(rule), false);
+});
+
+test('[critical] first burst a side only, on the desk: the side\'s second trigger of the rule this session skipped, said; the other side and the next session bought; off, bought again', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e1 = IST('2026-12-15', '12:02'), e2 = IST('2026-12-15', '12:38');
+  const one = { ...rule, hits: 100, flowMax: 7, firstOnly: true, legs: [{ lots: 5, targetPct: 50, stopPct: 40, holdMin: null, trail: null }] };
+  let acc = [{ id: 1, rule: one }];
+  const w = W.startBurstWatch({ now: () => e2, inCharge: () => true, book: async () => BOOK, quotes: async () => [], flow: calm, accounts: () => acc });
+  await w.buy('CE', e1 - 30_000, 100, e1);
+  await w.buy('CE', e2 - 30_000, 100, e2);
+  const got = await rows<{ status: string; skip_why: string | null }>('SELECT status, skip_why FROM burst_buys ORDER BY trigger_at');
+  assert.deepEqual(got.map((x) => x.status), ['open', 'skipped']);
+  assert.equal(got[1]!.skip_why, 'first burst a side only: rule 1 already had a CE burst this session (trigger 12:01)');
+  // The next session: not held back by today's (its own contract is not on this test's book, so it says that instead).
+  const next = IST('2026-12-16', '09:00');
+  await w.buy('CE', next - 30_000, 100, next);
+  assert.doesNotMatch((await rows<{ skip_why: string | null }>('SELECT skip_why FROM burst_buys ORDER BY trigger_at DESC LIMIT 1'))[0]!.skip_why ?? '', /first burst/);
+  // The other side: bought.
+  await w.buy('PE', e2 - 30_000, 100, e2);
+  assert.doesNotMatch((await rows<{ skip_why: string | null }>("SELECT skip_why FROM burst_buys WHERE side = 'PE'"))[0]!.skip_why ?? '', /first burst/);
+  // Off: the second burst is bought.
+  await query('DELETE FROM burst_buys');
+  acc = [{ id: 1, rule: { ...one, firstOnly: false } }];
+  await w.buy('CE', e1 - 30_000, 100, e1);
+  await w.buy('CE', e2 - 30_000, 100, e2);
+  assert.deepEqual((await rows<{ status: string }>('SELECT status FROM burst_buys ORDER BY trigger_at')).map((x) => x.status), ['open', 'open']);
+  await query('DELETE FROM burst_buys');
+});
+
+test('[critical] the late trail on the desk: switched on after the buy, it reaches the row; its best since 16:30 kept between looks; sold there, said "late"', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  let now = e;
+  const held = { ...rule, hits: 100, flowMax: 7, legs: [{ lots: 7, targetPct: null, stopPct: 50, holdMin: null, trail: null }] };
+  let acc = [{ id: 1, rule: held }];
+  const quotes: { at: number; bid: number; spot: number }[] = [];
+  const w = W.startBurstWatch({ now: () => now, inCharge: () => true, book: async () => BOOK, flow: calm, accounts: () => acc,
+    quotes: async (_s, after, upTo) => quotes.filter((q) => q.at > after && q.at <= upTo) });
+  w.stop();
+  await w.buy('CE', e - 30_000, 100, e);
+  // Before 16:30 a fall from 300 to 200 sells nothing (the trail is not on yet, and not started).
+  quotes.push({ at: IST('2026-12-15', '15:00'), bid: 300, spot: 1 }, { at: IST('2026-12-15', '16:00'), bid: 200, spot: 1 }, { at: IST('2026-12-15', '16:35'), bid: 260, spot: 1 });
+  now = IST('2026-12-15', '16:36');
+  assert.equal(await w.look(), 0);
+  // Switched on now: its best since 16:30 is read back (260), and kept.
+  acc = [{ id: 1, rule: { ...held, lateTrail: { at: '16:30', pct: 30 } } }];
+  quotes.push({ at: IST('2026-12-15', '16:40'), bid: 250, spot: 1 });
+  now = IST('2026-12-15', '16:41');
+  assert.equal(await w.look(), 0, '250: over 30% under 260');
+  assert.equal((await rows<{ late_peak: number }>('SELECT late_peak FROM burst_buys'))[0]!.late_peak, 260);
+  quotes.push({ at: IST('2026-12-15', '16:45'), bid: 182, spot: 1 });
+  now = IST('2026-12-15', '16:46');
+  assert.equal(await w.look(), 1);
+  const [x] = await rows<{ status: string; exit: number; exit_why: string }>('SELECT status, exit, exit_why FROM burst_buys');
+  assert.deepEqual([x!.status, x!.exit, x!.exit_why], ['closed', 182, 'late'], '182 = 30% under 260: sold, said "late"');
+  await query('DELETE FROM burst_buys');
 });
 
 test('[critical] the second rule (owner: Wide + Mid): its own hits and setting; a side rule 1 bought within its re-arm is not bought twice; where rule 1 did not buy, rule 2 buys; each record says its rule', async () => {

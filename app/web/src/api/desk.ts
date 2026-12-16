@@ -371,6 +371,13 @@ export type BurstBuySetting = {
   volMax?: number | null;
   /** Rule 2 only: also buy on bursts rule 1 has bought (on top of rule 1's buy); missing or false: rule 2 skips them. */
   alsoRule1?: boolean;
+  /**
+   * The late trail (16 Dec 2026): from `at` (IST), every row still held is sold once its bid falls `pct`% under its best
+   * bid since then -- a winner held into expiry is not given back on a late turn. Missing or null: off.
+   */
+  lateTrail?: { at: string; pct: number } | null;
+  /** The first burst a side only (16 Dec 2026): a side's second trigger of this rule in a session is not bought. Missing or false: off. */
+  firstOnly?: boolean;
   delta: number; legs: BurstLeg[]; lastEntry: string;
 };
 export type BurstBuyRow = {

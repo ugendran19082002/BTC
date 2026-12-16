@@ -12,7 +12,7 @@ vi.mock('@/api/desk', async (orig) => ({
   getBurstBuy: (...a: unknown[]) => getBurstBuy(...a),
   saveBurstBuy: (...a: unknown[]) => saveBurstBuy(...a),
 }));
-const { BurstBuyCard, BurstBuyStatus, fromDraft, legWords } = await import('@/components/trade/BurstBuyCard');
+const { BurstBuyCard, BurstBuyStatus, burstBuyWords, fromDraft, legWords } = await import('@/components/trade/BurstBuyCard');
 
 const LEG = { lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null };
 const OFF = { on: false, mode: 'paper' as const, hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, volMax: null, delta: 0.6, legs: [LEG], lastEntry: '17:20' };
@@ -261,6 +261,32 @@ describe('Burst buy', () => {
     const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '5', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.7', lastEntry: '17:20', legs: [{ lots: '5', targetPct: '50', stopPct: '40', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] };
     expect(fromDraft(d).setting).not.toHaveProperty('alsoRule1');
     expect(fromDraft({ ...d, alsoRule1: true }).setting).toMatchObject({ alsoRule1: true });
+  });
+
+  it('[critical] the late trail and first burst a side only (16 Dec 2026): off by default on each rule\'s card; on, saved and said; a bad late trail refused', async () => {
+    getBurstBuy.mockImplementation(async () => view({ ...OFF, on: true }));
+    render(<BurstBuyCard rule={2} />);
+    const late = await screen.findByRole('switch', { name: /Late trail \(before expiry\)/ });
+    const first = screen.getByRole('switch', { name: /First burst a side only/ });
+    expect(late).toHaveAttribute('aria-checked', 'false');
+    expect(first).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByLabelText('Burst buy rule 2 late trail from')).toBeNull();
+    fireEvent.click(late);
+    expect(screen.getByLabelText('Burst buy rule 2 late trail from')).toHaveValue('16:30');
+    expect(screen.getByLabelText('Burst buy rule 2 late trail %')).toHaveValue(30);
+    fireEvent.click(first);
+    expect(screen.getByText(/On: a side's second rule 2 burst in the same session is skipped/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
+    expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ lateTrail: { at: '16:30', pct: 30 }, firstOnly: true });
+    const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '5', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.7', lastEntry: '17:20', legs: [{ lots: '5', targetPct: '50', stopPct: '40', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] };
+    const off = fromDraft(d).setting!;
+    expect(off).not.toHaveProperty('lateTrail');
+    expect(off).not.toHaveProperty('firstOnly');
+    expect(fromDraft({ ...d, late: { on: true, at: '17:40', pct: '30' } }).why).toBe('The late trail starts at a time before 17:29, HH:MM.');
+    expect(fromDraft({ ...d, late: { on: true, at: '16:30', pct: '99' } }).why).toBe('The late trail is 5% to 95% under the best bid.');
+    expect(fromDraft({ ...d, late: { on: false, at: '16:30', pct: '99' } }).setting).not.toHaveProperty('lateTrail');
+    expect(burstBuyWords({ ...off, lateTrail: { at: '16:30', pct: 30 }, firstOnly: true })).toMatch(/From 16:30, a row still held is sold 30% under its best bid since then\. Only the first burst a side in a session is bought\.$/);
   });
 
   it('fromDraft and the row in words', () => {

@@ -5,7 +5,7 @@ import { USDINR } from '../domain/score.js';
 import { fillChargesUsd } from './charges.js';
 import { kindOfTrade } from '../replay/real.js';
 import {
-  BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, pickBurstStrike, sessionContract, sessionEndOf,
+  BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, lateAt, lateFromOf, pickBurstStrike, sessionContract, sessionEndOf,
   type BookRow, type BurstBuy, type BurstLeg,
   legOnAccount, blowFromOf, blowUpPct, BURST_MOVE_MIN, moveTowardPct, spotOf, BURST_VOL_BASE_MIN, volumeSurge,
   type BurstRuleNo,
@@ -120,6 +120,10 @@ const MIGRATIONS: Migration[] = [{
   // The bounded chase (16 Dec 2026): how many times a live row's unfilled buy was sent again.
   id: 'burst-006-chases',
   up: `ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS chases INTEGER NOT NULL DEFAULT 0;`,
+}, {
+  // The late trail (16 Dec 2026, `BurstBuy.lateTrail`): a row's best bid since the trail's start.
+  id: 'burst-007-late-peak',
+  up: `ALTER TABLE burst_buys ADD COLUMN IF NOT EXISTS late_peak DOUBLE PRECISION;`,
 }];
 let ready: Promise<void> | null = null;
 export function burstSchema(): Promise<void> {
@@ -279,6 +283,17 @@ export class BurstWatch {
           return;
         }
       }
+      // The first burst a side only (`BurstBuy.firstOnly`): this rule's earlier trigger on the side this session, bought or not.
+      if (s.firstOnly) {
+        const earlier = await one<{ trigger_at: string }>(
+          `SELECT trigger_at FROM burst_buys WHERE broker_account_id = $1 AND rule_no = $2 AND side = $3 AND trigger_at >= $4 AND trigger_at < $5
+            ORDER BY trigger_at LIMIT 1`, [a.id, ruleNo, side, sessionEndOf(contract) - 86_400_000, triggerAt]);
+        if (earlier) {
+          const hm = new Date(Number(earlier.trigger_at) + 19_800_000).toISOString().slice(11, 16);
+          await insert({ ...base, status: 'skipped', skipWhy: `first burst a side only: rule ${ruleNo} already had a ${side} burst this session (trigger ${hm})` });
+          return;
+        }
+      }
       if (s.flowMax !== null && !(flow < s.flowMax)) { await insert({ ...base, status: 'skipped', skipWhy: `flow rising ${flow.toFixed(2)}, not under ${s.flowMax}` }); return; }
       const blowMax = s.blowMax ?? null;
       if (blowMax !== null && blown !== null && blown.pct > blowMax) {
@@ -327,7 +342,7 @@ export class BurstWatch {
       await burstSchema();
       const open = await rows<Working>(
         `SELECT id, broker_account_id, mode, status, symbol, lots, entry_at, entry, spot_in, end_at, checked_at, setting, leg, rule, peak, trade_id, exit_why, exit_at, closing_at,
-                side, strike, rule_no, legs, chases
+                side, strike, rule_no, legs, chases, late_peak
            FROM burst_buys WHERE status IN ('open', 'closing')`);
       for (const o of open) closed += o.trade_id ? await this.lookLive(o) : await this.lookPaper(o);
     } finally {
@@ -337,28 +352,53 @@ export class BurstWatch {
   }
 
   /** Its exit reached in the book's bids since its last look, or null; its best bid kept either way. */
-  private async reached(o: Working, entry: number): Promise<{ hit: { at: number; bid: number; spot: number | null; why: string } | null; peak: number; checkedAt: number | null }> {
+  private async reached(o: Working, entry: number): Promise<{ hit: { at: number; bid: number; spot: number | null; why: string } | null; peak: number; checkedAt: number | null; latePeak: number | null }> {
     const entryAt = Number(o.entry_at), endAt = Number(o.end_at), now = this.d.now();
     // Its own exit; a record from before the rows: its setting's one row.
     const exit: BurstLeg = o.rule ?? keptBurstBuy(o.setting).legs[0]!;
     const qs = await this.d.quotes(o.symbol, Number(o.checked_at), now);
     let peak = Math.max(o.peak ?? entry, entry);
+    // The late trail: the rule's setting now (switched on, it reaches rows already bought), its best bid since its start.
+    const lt = this.lateTrailOf(o);
+    let latePeak = lt ? o.late_peak ?? null : null;
+    if (lt && latePeak === null) {
+      // Switched on after its start, or its start passed between looks: its best bid since the start, read once.
+      const from = lateFromOf(lt.at, endAt, entryAt);
+      if (Number(o.checked_at) >= from) {
+        for (const q of await this.d.quotes(o.symbol, from - 1, Number(o.checked_at))) if (q.bid !== null) latePeak = Math.max(latePeak ?? q.bid, q.bid);
+      }
+    }
     for (const q of qs) {
       if (q.bid === null) continue;
       peak = Math.max(peak, q.bid);
-      const why = burstExitAt(exit, entry, entryAt, endAt, q.at, q.bid, peak);
-      if (why) return { hit: { at: q.at, bid: q.bid, spot: q.spot, why }, peak, checkedAt: q.at };
+      const late = lateAt(lt, endAt, entryAt, q.at, q.bid, latePeak);
+      if (late) latePeak = late.peak;
+      const why = burstExitAt(exit, entry, entryAt, endAt, q.at, q.bid, peak, late);
+      if (why) return { hit: { at: q.at, bid: q.bid, spot: q.spot, why }, peak, checkedAt: q.at, latePeak };
     }
     // Past the session's end with no quote after it (the contract has expired): sold at its last bid.
     if (now >= endAt + 60_000) {
       const last = [...qs].reverse().find((q) => q.bid !== null) ?? (await this.d.quotes(o.symbol, entryAt - 1, endAt + 60_000)).filter((q) => q.bid !== null).pop();
-      if (last) return { hit: { at: last.at, bid: last.bid!, spot: last.spot, why: 'end' }, peak, checkedAt: last.at };
+      if (last) return { hit: { at: last.at, bid: last.bid!, spot: last.spot, why: 'end' }, peak, checkedAt: last.at, latePeak };
     }
-    return { hit: null, peak, checkedAt: qs.length ? qs[qs.length - 1]!.at : null };
+    return { hit: null, peak, checkedAt: qs.length ? qs[qs.length - 1]!.at : null, latePeak };
+  }
+
+  /** The row's rule's late trail now (`BurstBuy.lateTrail`): the desk's one setting of that rule, else the row's own. */
+  private lateTrailOf(o: Working) {
+    const a = this.d.accounts().find((x) => x.id === Number(o.broker_account_id));
+    const now = a ? (Number(o.rule_no ?? 1) === 2 ? a.rule2 : a.rule) : null;
+    return (now ? keptBurstBuy(now) : keptBurstBuy(o.setting)).lateTrail ?? null;
+  }
+
+  /** The late trail's best bid kept for the next look, when it moved. */
+  private async keepLatePeak(o: Working, latePeak: number | null): Promise<void> {
+    if (latePeak !== null && latePeak !== (o.late_peak ?? null)) await query('UPDATE burst_buys SET late_peak = $2 WHERE id = $1', [o.id, latePeak]);
   }
 
   private async lookPaper(o: Working): Promise<number> {
     const r = await this.reached(o, o.entry);
+    await this.keepLatePeak(o, r.latePeak);
     if (r.hit) {
       const m = money(o.entry, r.hit.bid, o.lots, o.spot_in, r.hit.spot);
       await query(
@@ -406,6 +446,7 @@ export class BurstWatch {
     }
     if (t.position <= 0) return 0;   // not bought yet
     const r = await this.reached({ ...o, entry, lots }, entry);
+    await this.keepLatePeak(o, r.latePeak);
     if (r.hit) {
       await query(
         `UPDATE burst_buys SET status = 'closing', exit_why = $2, exit_at = $3, spot_out = $4, checked_at = $3, peak = $5, closing_at = $6 WHERE id = $1 AND status = 'open'`,
@@ -453,8 +494,9 @@ type Working = {
   spot_in: number | null; end_at: string; checked_at: string; setting: BurstBuy; leg: number | null; rule: BurstLeg | null; peak: number | null;
   trade_id: string | null; exit_why: string | null; exit_at: string | null; closing_at: string | null;
   side?: 'CE' | 'PE' | null; strike?: number | null; rule_no?: number | null; legs?: number | null; chases?: number | null;
+  late_peak?: number | null;
 };
-const EXIT_WORDS: Record<string, string> = { target: 'target reached', stop: 'stop reached', trail: 'trailed stop reached', time: 'time held', end: 'session end' };
+const EXIT_WORDS: Record<string, string> = { target: 'target reached', stop: 'stop reached', trail: 'trailed stop reached', late: 'late trail reached', time: 'time held', end: 'session end' };
 /** A daily contract's expiry (17:30 IST, 12:00 UTC on its day), from its `ddmmyy`. */
 export const expiryOf = (contract: string): number => Date.parse(`20${contract.slice(4, 6)}-${contract.slice(2, 4)}-${contract.slice(0, 2)}T12:00:00Z`);
 
