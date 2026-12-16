@@ -526,7 +526,7 @@ export function registerTradeRoutes(app: FastifyInstance) {
        * deployment question, the second is a preference, and a screen that
        * conflates them offers a switch that does nothing.
        */
-      alerts: { configured: svc.notifier !== null, on: svc.alertsOn },
+      alerts: { configured: svc.notifier !== null, on: svc.alertsOn, reportsOnly: svc.reportsOnly },
       /** Booked today, in USD. The daily-loss gate reads this; now so can you. */
       realisedTodayUsd: today.realisedUsd,
       /** Losses booked today, in USD. */
@@ -868,11 +868,14 @@ export function registerTradeRoutes(app: FastifyInstance) {
    * Nothing about the trading engine changes either way.
    */
   // Switch the Telegram fill alerts on or off.
+  // `reportsOnly` (16 Dec 2026, optional): with alerts on, only the day's report goes to Telegram.
   app.post('/api/trade/alerts', async (req, reply) => {
-    const b = (req.body ?? {}) as { on?: unknown };
+    const b = (req.body ?? {}) as { on?: unknown; reportsOnly?: unknown };
     if (typeof b.on !== 'boolean') { reply.code(400); return { error: 'on must be true or false' }; }
+    if (b.reportsOnly !== undefined && typeof b.reportsOnly !== 'boolean') { reply.code(400); return { error: 'reportsOnly must be true or false' }; }
     await svc.setAlertsOn(b.on);
-    return { ok: true, alerts: { configured: svc.notifier !== null, on: svc.alertsOn } };
+    if (typeof b.reportsOnly === 'boolean') await svc.setReportsOnly(b.reportsOnly);
+    return { ok: true, alerts: { configured: svc.notifier !== null, on: svc.alertsOn, reportsOnly: svc.reportsOnly } };
   });
 
   /*

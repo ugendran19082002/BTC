@@ -41,7 +41,7 @@ import { noteError } from '../observability/errors.js';
 import { deskLog } from '../observability/desk-log.js';
 import { alertFor, bookWentFlat, daySummaryFor, deskAlarmAlert, noStopBatchAlert, moveExitAlert, sessionLossAlert, sessionPauseAlert, sessionRecomputeAlert, sessionTrimAlert, sessionWarnAlert, slippageAlert } from '../notify/messages.js';
 import { NoStopBatch } from '../notify/no-stop-batch.js';
-import { TelegramNotifier } from '../notify/telegram.js';
+import { TelegramNotifier, isReportAlert } from '../notify/telegram.js';
 import { BEST_TRADE_MIN_PREMIUM_USD } from '../domain/best-trade.js';
 import { isRateLimited, type ExchangePort } from './exchange/port.js';
 import { UNDERLYING_WATCH_MS, UnderlyingWatch, watchedOf } from './underlying-watch.js';
@@ -78,6 +78,8 @@ const PASS_PACE_MS = 20;
 export const passPaceMs = (trades: number): number => (trades > PASS_PACE_ABOVE ? PASS_PACE_MS : 0);
 /** How often the day's P&L is written down. A minute draws a day in 720 points. */
 const MTM_SAMPLE_MS = 60_000;
+/** The setting for Telegram reports only (`TradingService.reportsOnly`). */
+export const TELEGRAM_REPORTS_ONLY_KEY = 'telegram_reports_only';
 /**
  * A buy (bought to open: the burst buys): its plan says so, or its entry fill does. Not the session loss limit's
  * (16 Dec 2026): not counted in its loss, not closed by its square-off, and not stopped by its entry block.
@@ -212,6 +214,18 @@ export class TradingService {
     return this.settings.set('alerts_enabled', on ? '1' : '0');
   }
 
+  /**
+   * Telegram for the reports only (16 Dec 2026, owner: "telegram message send pana vena report matum anupu trade alter
+   * vera alert send pana vena"): with alerts on, only the day's report (and security news) goes out (`isReportAlert`).
+   */
+  get reportsOnly(): boolean {
+    return this.settings.get(TELEGRAM_REPORTS_ONLY_KEY) === '1';
+  }
+
+  setReportsOnly(on: boolean): Promise<void> {
+    return this.settings.set(TELEGRAM_REPORTS_ONLY_KEY, on ? '1' : '0');
+  }
+
   constructor({ store, settings, limits = {}, creds = null, accountId = null, notifier }: TradingServiceDeps) {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const self = this;
@@ -220,6 +234,8 @@ export class TradingService {
     this.notifier = notifier !== undefined ? notifier : config.telegram
       ? new TelegramNotifier({
           ...config.telegram,
+          // Reports only: the rest dropped before it is queued (the setting read at each alert).
+          allow: (a) => !self.reportsOnly || isReportAlert(a),
           onError: (message, context) => noteError({ source: 'server', level: 'warn', message, where: 'telegram', context }),
           // Every message, as it went: the Telegram log (notify/telegram-log.ts).
           onResult: (r) => { void logTelegram(r); },

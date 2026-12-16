@@ -59,6 +59,11 @@ export function partsOf(text: string, max = MAX_MESSAGE_CHARS): string[] {
 export type TelegramOptions = {
   token: string;
   chatId: string;
+  /**
+   * Whether an alert may go out now (16 Dec 2026, owner: "telegram message send pana vena report matum anupu"): one that
+   * may not is dropped at once, never queued. Missing: every alert goes.
+   */
+  allow?: (alert: Alert) => boolean;
   /** Injected by tests. */
   fetch?: typeof fetch;
   /** Injected by tests, so a retry does not have to actually wait. */
@@ -113,9 +118,12 @@ export class TelegramNotifier {
 
   /** How many repeats have been held back since the desk started. */
   get repeatsHeld(): number { return this.held; }
+  /** How many alerts `allow` kept back (reports only) since the desk started. */
+  filtered = 0;
 
   /** Queue an alert. A later alert with the same key replaces it until it is sent. */
   notify(alert: Alert): void {
+    if (this.o.allow && !this.o.allow(alert)) { this.filtered++; return; }
     const now = this.now();
     const held = this.pending.get(alert.key);
     if (held) clearTimeout(held.timer);
@@ -285,3 +293,10 @@ export const plain = (html: string) => html
   .replace(/&gt;/g, '>')
   .replace(/&quot;/g, '"')
   .replace(/&amp;/g, '&');
+
+/**
+ * The messages "reports only" still sends (16 Dec 2026): the day's report (`daySummaryFor`, key `day:…`) and the login's
+ * security news (a lockout -- kept, as no one else would be told). Every trade, exit, session, health and position alert
+ * is kept back.
+ */
+export const isReportAlert = (a: Pick<Alert, 'key'>): boolean => a.key.startsWith('day:') || a.key.startsWith('security');

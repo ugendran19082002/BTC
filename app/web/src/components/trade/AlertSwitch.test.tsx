@@ -23,6 +23,22 @@ beforeEach(() => {
 });
 
 describe('the alert switch', () => {
+  it('[critical] reports only (16 Dec 2026, "report matum anupu"): off by default; on, only the day report goes; said on the bell; hidden with alerts off', async () => {
+    const { unmount } = render(<AlertSwitch status={status({ configured: true, on: true })} />);
+    const ro = screen.getByRole('button', { name: /Telegram sends every alert/ });
+    expect(ro).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(ro);
+    await waitFor(() => expect(setAlerts).toHaveBeenCalledWith(true, true));
+    unmount();
+    const r2 = render(<AlertSwitch status={status({ configured: true, on: true, reportsOnly: true })} />);
+    expect(screen.getByText('Phone: reports only')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /day report only. Send every alert again/ }));
+    await waitFor(() => expect(setAlerts).toHaveBeenCalledWith(true, false));
+    r2.unmount();
+    render(<AlertSwitch status={status({ configured: true, on: false, reportsOnly: true })} />);
+    expect(screen.queryByText('Reports only')).toBeNull();
+  });
+
   it('[critical] turns alerts off, and asks the desk to refresh', async () => {
     const onChanged = vi.fn();
     render(<AlertSwitch status={status({ configured: true, on: true })} onChanged={onChanged} />);
@@ -70,18 +86,18 @@ describe('the alert switch', () => {
     let release: (v: unknown) => void = () => {};
     setAlerts.mockReturnValue(new Promise((r) => { release = r; }));
     render(<AlertSwitch status={status({ configured: true, on: true })} />);
-    fireEvent.click(screen.getByRole('button'));
-    expect(screen.getByRole('button')).toBeDisabled();
-    fireEvent.click(screen.getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: /Fill alerts/ }));
+    expect(screen.getByRole('button', { name: /Fill alerts/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Fill alerts/ }));
     expect(setAlerts).toHaveBeenCalledTimes(1);
     release({ ok: true });
-    await waitFor(() => expect(screen.getByRole('button')).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: /Fill alerts/ })).toBeEnabled());
   });
 
   it('a refusal says so rather than pretending it worked', async () => {
     setAlerts.mockRejectedValue(new Error('nope'));
     render(<AlertSwitch status={status({ configured: true, on: true })} />);
-    fireEvent.click(screen.getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: /Fill alerts/ }));
     expect(await screen.findByText('Try again')).toBeInTheDocument();
   });
 });

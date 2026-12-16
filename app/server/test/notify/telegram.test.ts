@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_MESSAGE_CHARS, partsOf, TelegramNotifier, type TelegramOptions } from '../../src/notify/telegram.js';
+import { MAX_MESSAGE_CHARS, isReportAlert, partsOf, TelegramNotifier, type TelegramOptions } from '../../src/notify/telegram.js';
 
 const TOKEN = '123456:TEST-token-never-to-be-seen';
 
@@ -250,4 +250,20 @@ test('[critical] a part Telegram refuses fails the message and is written down o
   assert.equal(calls.length, 2, 'the first part went, the second was refused');
   assert.equal(errors.length, 1);
   assert.deepEqual(told.map((t) => [t.status, t.text === text]), [['failed', true]], 'one row, with the whole message');
+});
+
+test('[critical] reports only (16 Dec 2026, "report matum anupu"): the day report and security news go; trade, exit, move-exit, session, health and position alerts are dropped, not queued', async () => {
+  let reportsOnly = true;
+  const { n, calls } = make([], { allow: (a) => !reportsOnly || isReportAlert(a) });
+  for (const key of ['t1:entry', 't1:exit', 't1:problem:alarm', 'move-exit:1:900', 'session-loss:1:2026-12-16:07:00', 'health:flow', 'positions:High', 'no-stop-batch::1']) n.notify({ key, text: key });
+  n.notify({ key: 'day:2026-12-16', text: 'day report' });
+  n.notify({ key: 'security', text: 'lockout' });
+  await n.drain();
+  assert.deepEqual(calls.map((c) => c.body.text), ['day report', 'lockout']);
+  assert.equal(n.filtered, 8);
+  // Off again: every alert goes, as before.
+  reportsOnly = false;
+  n.notify({ key: 't2:exit', text: 'exit' });
+  await n.drain();
+  assert.equal(calls.at(-1)!.body.text, 'exit');
 });

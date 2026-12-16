@@ -232,7 +232,8 @@ export type TradeStatus = {
    * all — a deployment question — and `on` is whether messages are wanted right
    * now. Absent on a server that predates the switch, which reads as on.
    */
-  alerts?: { configured: boolean; on: boolean };
+  /** `reportsOnly` (16 Dec 2026): with alerts on, only the day's report goes to Telegram. */
+  alerts?: { configured: boolean; on: boolean; reportsOnly?: boolean };
   /**
    * How much more this account can sell, and buy, right now: the order gates' own numbers, worked out before an
    * order. Absent on a server from before it.
