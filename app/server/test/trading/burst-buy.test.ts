@@ -516,7 +516,7 @@ test('[critical] live: each row its own buy on the desk at the offer + 2%, its f
   await query('DELETE FROM burst_buys');
 });
 
-test('[critical] the bounded chase (owner, 16 Dec 2026: "best pratice apply"): an unfilled live buy sent again at the offer + 2%, never over the first offer + 10%, at most twice, within 2 minutes; an offer over the line waited out; then skipped, said; every row capped at the first offer + 10% for the engine's follow', async () => {
+test('[critical] the bounded chase (owner, 16 Dec 2026: "best pratice apply"): an unfilled live buy sent again at the offer + 2%, never over the first offer + 10%, at most twice, within 2 minutes; an offer over the line waited out; then skipped, said; every row capped at the first offer + 10% for the engine\'s follow', async () => {
   await W.burstSchema();
   await query('DELETE FROM burst_buys');
   const e = IST('2026-12-15', '12:02');

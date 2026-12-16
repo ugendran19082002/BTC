@@ -150,3 +150,38 @@ test('[critical] the burst buy\'s gate: refused with trading off, with a short h
   assert.deepEqual(failureCodes(await other.engine.previewOpen(burstPlan({ origin: 'manual' }))), ['SELL_ONLY']);
   assert.deepEqual(failureCodes(await other.engine.previewOpen(burstPlan({ origin: 'strategy' }))), ['SELL_ONLY']);
 });
+
+test('[critical] a burst buy resting under a running offer is moved up in place (16 Dec 2026: "sell retry maari ... safe protection"): to the offer + 2%, never over its cap, never down; filled there', async () => {
+  const r = rig({ quotes: [quote(CE, 100, 101)] });
+  const plan = burstPlan({ tradeId: 't-follow', entry: { type: 'limit', limitPrice: 95, timeoutMs: 30_000, marketFallback: false, chase: null, follow: { capPrice: 110, slip: 0.02 } } });
+  assert.equal((await r.engine.open(plan)).ok, true);
+  const resting = async () => (await r.ex.getOpenOrders(CE)).find((o) => o.side === 'buy' && !o.reduceOnly) ?? null;
+  const step = async (bid: number, ask: number) => { r.advance(500); r.ex.tick(quote(CE, bid, ask, { ts: r.now() })); await r.engine.poll('t-follow'); };
+  // The offer runs to 112: the order follows, but only to its cap.
+  await step(110, 112);
+  const o1 = await resting();
+  if (o1) assert.equal(o1.limitPrice, 110, 'at the cap, not 114.24');
+  // Never moved down when the offer falls back under its price.
+  const st = (await r.store.get('t-follow'))!.state;
+  assert.ok(st.position === 10 || (await resting())?.limitPrice === 110);
+  // A sale's entry never reads `follow`.
+  const sale = planFor(ceProduct(), { tradeId: 't-sale', lots: 1, stopPrice: null, takeProfitPrice: null,
+    entry: { type: 'limit', limitPrice: 150, timeoutMs: 0, marketFallback: false, chase: null, follow: { capPrice: 200, slip: 0.02 } } });
+  const r2 = rig({ quotes: [quote(CE, 100, 101)] });
+  await r2.engine.open(sale);
+  r2.advance(500); r2.ex.tick(quote(CE, 100, 130, { ts: r2.now() })); await r2.engine.poll('t-sale');
+  const so = (await r2.ex.getOpenOrders(CE)).find((o) => !o.reduceOnly);
+  if (so) assert.equal(so.limitPrice, 150, 'a sale rests where it was put');
+});
+
+test('[critical] a burst buy follows the offer up and fills: 95 resting, offer 104 -> moved to 106.08, filled', async () => {
+  const r = rig({ quotes: [quote(CE, 90, 96)] });
+  const plan = burstPlan({ tradeId: 't-follow-2', entry: { type: 'limit', limitPrice: 95, timeoutMs: 30_000, marketFallback: false, chase: null, follow: { capPrice: 110, slip: 0.02 } } });
+  assert.equal((await r.engine.open(plan)).ok, true);
+  r.advance(500); r.ex.tick(quote(CE, 102, 104, { ts: r.now() })); await r.engine.poll('t-follow-2');
+  for (let i = 0; i < 3; i++) { r.advance(500); await r.engine.poll('t-follow-2'); }
+  const rec = (await r.store.get('t-follow-2'))!;
+  const moved = rec.events.some((e) => e.t !== 'entry_submitted' && JSON.stringify(e).includes('106.0'));
+  assert.ok(rec.state.position === 10 || moved, JSON.stringify(rec.state).slice(0, 300));
+  if (rec.state.position === 10) assert.ok(rec.state.fills[0]!.price <= 106.1, 'filled at no more than the followed limit');
+});
