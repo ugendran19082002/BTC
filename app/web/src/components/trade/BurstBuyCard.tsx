@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { getBurstBuy, saveBurstBuy, type BurstBuyRow, type BurstBuySetting, type BurstBuyView, type BurstLeg } from '@/api/desk';
+import { getBurstBuy, saveBurstBuy, type BurstBuyRow, type BurstBuySetting, type BurstBuyView, type BurstLeg, type BurstTrail } from '@/api/desk';
 import { usePoll } from '@/hooks/usePoll';
 import { Switch } from '@/components/ui/switch';
 import { clock, signedInr, strike as strikeWords } from '@/lib/format';
@@ -17,8 +17,9 @@ import { cn } from '@/lib/utils';
  * Every account the desk runs follows it, each buying the rows' lots; the buys of all of them are listed, by account.
  */
 type Names = readonly { id: number; name: string }[];
+type TrailUnit = BurstTrail['unit'];
 /** `accounts`: the row's accounts; null: every account. */
-type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: 'pt' | 'pct'; accounts: number[] | null };
+type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: TrailUnit; accounts: number[] | null };
 type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; legs: LegDraft[] };
 const str = (n: number | null) => (n === null ? '' : String(n));
 const toLeg = (l: BurstLeg): LegDraft => ({
@@ -58,8 +59,13 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
     if (!blank(l.holdMin) && !whole(l.holdMin, 1, 1_440)) return { setting: null, why: `${row}held 1 to 1,440 whole minutes, or blank (to the end).` };
     const trailOn = !blank(l.move) || !blank(l.by);
     if (trailOn) {
+      if (l.unit === 'peak') {
+        // % from peak (16 Dec 2026): starts `move`% over the price bought, then `by`% under the best bid.
+        if (!within(l.move, 1, 1_000) || !within(l.by, 1, 95)) return { setting: null, why: `${row}% from peak starts 1% to 1,000% over the price bought and stays 1% to 95% under the best bid, or both blank.` };
+      } else {
       const [lo, hi] = l.unit === 'pct' ? [1, 1_000] : [0.1, 100_000];
       if (!within(l.move, lo, hi) || !within(l.by, lo, hi)) return { setting: null, why: `${row}the trail's move and step are ${l.unit === 'pct' ? '1% to 1,000%' : '0.1 to 100,000 points'}, or both blank.` };
+      }
       if (blank(l.stopPct)) return { setting: null, why: `${row}a trail moves the stop: give the stop too.` };
     }
     legs.push({
@@ -79,12 +85,15 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   };
 }
 
-const unitWord = (u: 'pt' | 'pct', v: number) => (u === 'pct' ? `${v}%` : `${v} pt`);
+const unitWord = (u: TrailUnit, v: number) => (u === 'pt' ? `${v} pt` : `${v}%`);
+/** A row's trail in words: a step trail, or % from peak. */
+const trailWords = (t: BurstTrail) =>
+  t.unit === 'peak' ? ` trailing ${t.by}% under the best from +${t.move}%` : ` trailing ${unitWord(t.unit, t.by)} per ${unitWord(t.unit, t.move)}`;
 /** One row's exit in words; with the accounts' names, its accounts when it has its own. */
 export const legWords = (l: BurstLeg, accounts: Names = []) => {
   const parts = [
     l.targetPct !== null ? `+${l.targetPct}%` : 'no target',
-    l.stopPct !== null ? `−${l.stopPct}%${l.trail ? ` trailing ${unitWord(l.trail.unit, l.trail.by)} per ${unitWord(l.trail.unit, l.trail.move)}` : ''}` : 'no stop',
+    l.stopPct !== null ? `−${l.stopPct}%${l.trail ? trailWords(l.trail) : ''}` : 'no stop',
     l.holdMin !== null ? `${l.holdMin} min` : 'to the end',
   ];
   const on = l.accounts?.length ? ` · on ${l.accounts.map((id) => accounts.find((a) => a.id === id)?.name ?? `#${id}`).join(', ')}` : '';
@@ -170,13 +179,14 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
                 <td className={cell}>{box(i, 'stopPct', 'stop %', 'none', 5)}</td>
                 <td className={cell}>{box(i, 'holdMin', 'hold min', 'to end')}</td>
                 <td className={cell}>
-                  <select aria-label={`Row ${i + 1} trail in`} value={l.unit} onChange={(e) => set(i, { unit: e.target.value as 'pt' | 'pct' })} className={cn(input, 'h-8 w-auto')}>
+                  <select aria-label={`Row ${i + 1} trail in`} value={l.unit} onChange={(e) => set(i, { unit: e.target.value as TrailUnit })} className={cn(input, 'h-8 w-auto')}>
                     <option value="pt">pt</option>
                     <option value="pct">%</option>
+                    <option value="peak">% from peak</option>
                   </select>
                 </td>
-                <td className={cell}>{box(i, 'move', 'trail move', 'off', l.unit === 'pct' ? 5 : 1)}</td>
-                <td className={cell}>{box(i, 'by', 'trail by', 'off', l.unit === 'pct' ? 5 : 1)}</td>
+                <td className={cell}>{box(i, 'move', 'trail move', 'off', l.unit === 'pt' ? 1 : 5)}</td>
+                <td className={cell}>{box(i, 'by', 'trail by', 'off', l.unit === 'pt' ? 1 : 5)}</td>
                 <td className={cell}><AccountPick row={i + 1} value={l.accounts} accounts={accounts} onChange={(v) => set(i, { accounts: v })} /></td>
                 <td className={cell}>
                   <button

@@ -248,4 +248,20 @@ describe('Burst buy', () => {
     expect(fromDraft({ ...d, legs: [{ ...d.legs[0]!, lots: '300' }, { ...d.legs[0]!, lots: '300' }] }).why).toBe("The rows' lots together are at most 500 (now 600).");
     expect(legWords({ lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 20, by: 10, unit: 'pt' } })).toBe('4 lots: no target, −50% trailing 10 pt per 20 pt, to the end');
   });
+
+  it('[critical] % from peak (owner, 16 Dec 2026): a third trail choice, checked 1-1,000% / 1-95%, saved as "peak" and said in words', async () => {
+    const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '5', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.6', lastEntry: '17:20', legs: [{ lots: '25', targetPct: '', stopPct: '50', holdMin: '', move: '100', by: '40', unit: 'peak' as const, accounts: null }] };
+    expect(fromDraft(d).setting!.legs[0]!.trail).toEqual({ move: 100, by: 40, unit: 'peak' });
+    expect(fromDraft({ ...d, legs: [{ ...d.legs[0]!, by: '100' }] }).why).toMatch(/1% to 95% under the best bid/);
+    expect(legWords({ lots: 25, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 100, by: 40, unit: 'peak' } })).toBe('25 lots: no target, −50% trailing 40% under the best from +100%, to the end');
+    render(<BurstBuyCard />);
+    await turnOn();
+    const pick = screen.getByLabelText('Row 1 trail in');
+    expect([...(pick as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['pt', '%', '% from peak']);
+    fireEvent.change(pick, { target: { value: 'peak' } });
+    fireEvent.change(screen.getByLabelText('Row 1 trail move'), { target: { value: '100' } });
+    fireEvent.change(screen.getByLabelText('Row 1 trail by'), { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith(expect.objectContaining({ legs: [expect.objectContaining({ trail: { move: 100, by: 40, unit: 'peak' } })] }), 1));
+  });
 });

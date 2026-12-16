@@ -27,6 +27,10 @@
  * every `move` the bid has gone over the price bought (at its best), the stop goes up by `by` -- both in points or both in
  * % of the price bought. A trail needs a stop to move.
  *
+ * Or "% from peak" (`unit: 'peak'`, owner 16 Dec 2026: "add dropdown + this logic"): once the best bid has reached `move`%
+ * over the price bought, the stop is `by`% under that best bid, and only ever moves up; until then, the row's own stop.
+ * Move 100 / by 40: from a doubled price, the stop is 60% of the best bid -- at worst about +20% once it has doubled.
+ *
  * Paper or live (owner, 15 Dec 2026: "paper trade vena, live trade panunum"): on paper each row is priced and followed, no
  * order sent; live, each row is its own order on Delta, bought at the offer (the engine's one opening in its sell-only
  * gate: `origin: 'burst'`), and sold by the desk's close when its exit is reached on the 10-second book.
@@ -35,8 +39,11 @@
  * account the desk runs buys the rows' lots. Off until switched on.
  * A setting kept before the rows (one `lots`, `targetPct`, `stopPct`, `holdMin`) reads as one row.
  */
-/** A row's trailing stop: for every `move` over the price bought, the stop up by `by`; points, or % of the price bought. */
-export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' };
+/**
+ * A row's trailing stop: for every `move` over the price bought, the stop up by `by`, in points or % of the price bought;
+ * or, `peak`, from `move`% over the price bought the stop `by`% under the best bid.
+ */
+export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' | 'peak' };
 export type BurstLeg = {
   lots: number;
   /** +% over the price bought; null: no target. */
@@ -132,8 +139,10 @@ function legProblems(l: unknown, n: number): string[] {
   const t = (v as { trail?: unknown }).trail;
   if (t !== null && t !== undefined) {
     const x = t as Partial<BurstTrail>;
-    if (x.unit !== 'pt' && x.unit !== 'pct') bad.push(`Row ${n}: the trail is in points or %.`);
-    else if (!num(x.move, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000) || !num(x.by, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000)) {
+    if (x.unit !== 'pt' && x.unit !== 'pct' && x.unit !== 'peak') bad.push(`Row ${n}: the trail is in points, % or % from peak.`);
+    else if (x.unit === 'peak') {
+      if (!num(x.move, 1, 1_000) || !num(x.by, 1, 95)) bad.push(`Row ${n}: % from peak starts 1% to 1,000% over the price bought, and stays 1% to 95% under the best bid.`);
+    } else if (!num(x.move, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000) || !num(x.by, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000)) {
       bad.push(x.unit === 'pct' ? `Row ${n}: the trail's move and step are 1% to 1,000%.` : `Row ${n}: the trail's move and step are 0.1 to 100,000 points.`);
     }
     if (v.stopPct === null) bad.push(`Row ${n}: a trail moves the stop: give the stop too.`);
@@ -330,6 +339,8 @@ export function burstStopAt(s: Pick<BurstLeg, 'stopPct' | 'trail'>, entry: numbe
   const base = entry * (1 - s.stopPct / 100);
   const t = s.trail;
   if (!t) return base;
+  // % from peak: from `move`% over the price bought, `by`% under the best bid -- never under the row's own stop.
+  if (t.unit === 'peak') return peak >= entry * (1 + t.move / 100) - 1e-9 ? Math.max(base, peak * (1 - t.by / 100)) : base;
   const abs = (v: number) => (t.unit === 'pct' ? entry * v / 100 : v);
   const steps = Math.floor((peak - entry) / abs(t.move) + 1e-9);
   return steps > 0 ? base + steps * abs(t.by) : base;
