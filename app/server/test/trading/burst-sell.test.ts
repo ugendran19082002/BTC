@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 /**
  * The burst sell (owner, 17 Dec 2026: "burst buy maari burst Sell menu vachu build panu, add Leverage 20×"): at the burst
- * buy's bursts the OTHER side's deep option is sold -- on paper only. No order path exists here to call by mistake.
+ * buy's bursts the OTHER side's deep option is sold. Here on paper; live: burst-sell-live.test.ts.
  */
 
 const B = await import('../../src/strategy/burst-buy.js');
@@ -16,11 +16,13 @@ const IST = (day: string, hm: string) => Date.parse(`${day}T${hm}:00+05:30`);
 const on = { ...S.BURST_SELL_DEFAULT, on: true };
 const near = (a: number, b: number, why?: string) => assert.ok(Math.abs(a - b) < 1e-6, `${why ?? ''} ${a} is not ${b}`);
 
-test('[critical] the setting: off until set, paper only (live refused, said), every number checked; a bad one reads as off', () => {
+test('[critical] the setting: off until set, paper until live is chosen, every number checked; a bad one reads as off', () => {
   assert.equal(S.BURST_SELL_DEFAULT.on, false);
   assert.equal(S.BURST_SELL_DEFAULT.leverage, 20);
   assert.deepEqual(S.burstSellProblems(on), []);
-  assert.deepEqual(S.burstSellProblems({ ...on, mode: 'live' }), ['Burst sell is paper only for now: live selling is not built.']);
+  assert.equal(S.BURST_SELL_DEFAULT.mode, 'paper');
+  assert.deepEqual(S.burstSellProblems({ ...on, mode: 'live' }), []);
+  assert.deepEqual(S.burstSellProblems({ ...on, mode: 'real' }), ['The mode is paper or live.']);
   assert.deepEqual(S.burstSellProblems(null), ['Give the switch and the numbers.']);
   for (const [bad, why] of [
     [{ bursts: 3 }, /rule 1's, rule 2's or both/], [{ delta: 1 }, /delta is 0\.50 to 0\.99/], [{ leverage: 250 }, /leverage/], [{ leverage: 20.5 }, /leverage/], [{ lots: 0 }, /lots/],
@@ -30,7 +32,8 @@ test('[critical] the setting: off until set, paper only (live refused, said), ev
   ] as const) assert.match(S.burstSellProblems({ ...on, ...bad }).join(' '), why, JSON.stringify(bad));
   assert.deepEqual(S.burstSellProblems({ ...on, costAfterPct: null, trail: null, targetPct: 40, sizeByTime: null, firstEntry: null }), []);
   assert.deepEqual(S.parseBurstSell(JSON.stringify(on)), on);
-  assert.deepEqual(S.parseBurstSell(JSON.stringify({ ...on, mode: 'live' })), S.BURST_SELL_DEFAULT, 'a live one kept by hand is off, never live');
+  assert.deepEqual(S.parseBurstSell(JSON.stringify({ ...on, mode: 'live' })), { ...on, mode: 'live' });
+  assert.deepEqual(S.parseBurstSell(JSON.stringify({ ...on, mode: 'real' })), S.BURST_SELL_DEFAULT, 'a mode that will not read is off, never live');
   assert.deepEqual(S.parseBurstSell('{'), S.BURST_SELL_DEFAULT);
   assert.deepEqual(S.parseBurstSell(null), S.BURST_SELL_DEFAULT);
   assert.deepEqual(S.keptBurstSell({ ...on, accounts: [3, 1], extra: 1 } as never), { ...on, accounts: [1, 3] });

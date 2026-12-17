@@ -36,7 +36,7 @@ import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaPro
 import { BURST_BUY_KEY, BURST_BUY_2_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
 import { BURST_FILL_MS, BURST_SLIP, burstWatch, type BurstDesk } from './burst-buy.js';
 import { BURST_SELL_KEY, burstSellProblems, keptBurstSell, parseBurstSell, type BurstSell } from '../strategy/burst-sell.js';
-import { burstSellWatch } from './burst-sell.js';
+import { burstSellWatch, type BurstSellDesk } from './burst-sell.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
@@ -349,7 +349,7 @@ export class TradingService {
         // A strategy's sale gone flat: a hit for the burst buy when its stop or a BTC move exit closed it (15 Dec 2026, trading/burst-buy.ts).
         if (before.position < 0 && after.position === 0 && plan.origin === 'strategy' && (plan.optionSide === 'CE' || plan.optionSide === 'PE')) {
           try { burstWatch()?.noteClose(event.at ?? Date.now(), plan.optionSide, after.exitWinner ?? null, after.exitReason ?? null); } catch { /* never worth a trade */ }
-          // The burst sell counts the same closes, on its own (17 Dec 2026, trading/burst-sell.ts: paper).
+          // The burst sell counts the same closes, on its own (17 Dec 2026, trading/burst-sell.ts).
           try { burstSellWatch()?.noteClose(event.at ?? Date.now(), plan.optionSide, after.exitWinner ?? null, after.exitReason ?? null); } catch { /* never worth a trade */ }
         }
         // A signal strategy's trade out on its option's stop or target: the runner may sell again (1 Nov 2026, `REENTRY_KEY`).
@@ -645,6 +645,41 @@ export class TradingService {
   }
 
   /**
+   * This account's desk as the burst sell's live sales use it (trading/burst-sell.ts, 17 Dec 2026): sold at a limit at its
+   * own leverage (`origin: 'burst-sell'`), the desk's ordinary gates over it -- the margin, the session loss limit, the
+   * short cap -- and its stop at Delta from the fill, following it, held inside the close-out (`stopMaxPoints`); the stop
+   * moved down as the rule has it; closed by the desk's close; and read back.
+   */
+  get burstSellDesk(): BurstSellDesk {
+    return {
+      place: async (x) => {
+        const r = await this.place({
+          symbol: x.symbol, optionSide: x.side, strike: x.strike, expiryTs: x.expiryTs, lots: x.lots, action: 'sell', origin: 'burst-sell', strategyName: x.name,
+          leverage: x.leverage, limitPrice: x.limitPrice, timeoutMs: BURST_FILL_MS, marketFallback: false,
+          stopLossPct: x.stopPct / 100, ...(x.stopMaxPoints !== null ? { stopMaxPoints: x.stopMaxPoints } : {}),
+          ...(x.targetPct !== null ? { takeProfitPct: x.targetPct / 100 } : {}),
+        });
+        if (r.ok) return { ok: true, tradeId: r.state.tradeId };
+        const failures = r.precheck.ok ? [] : r.precheck.failures;
+        return { ok: false, why: failures.map((f) => f.message).join(' ') || r.state.note || 'refused' };
+      },
+      close: (tradeId, why) => this.close(tradeId, undefined, why),
+      // To a price, under the one sold too (at cost, then trailed): the engine's own move, not the ticket's (`updateExits`
+      // refuses a stop at or under the entry, which on an order typed by hand is a mistake).
+      moveStop: (tradeId, price) => this.engine.updateProtection(tradeId, { stopPrice: price }),
+      trade: async (tradeId) => {
+        const rec = await this.store.get(tradeId);
+        if (!rec) return null;
+        const t = rec.state;
+        return {
+          position: t.position, entrySize: t.entrySize, entryAvgPrice: t.entryAvgPrice, exitSize: t.exitSize, exitAvgPrice: t.exitAvgPrice, done: isDone(t), note: t.note,
+          stopPrice: rec.plan.stopPrice, closing: t.phase === 'exit_pending' || !!t.closing, winner: t.exitWinner ?? null,
+        };
+      },
+    };
+  }
+
+  /**
    * The burst buy as kept (strategy/burst-buy.ts, 15 Dec 2026): one setting for the whole desk (owner, 15 Dec 2026:
    * "acocunt wise vaikatha"), every account following it with the rows' lots. Until it is saved that way, this account's
    * own as kept before; off until it is set.
@@ -665,7 +700,7 @@ export class TradingService {
     return { ok: true, burstBuy: rule === 2 ? this.burstBuy2Setting : this.burstBuySetting };
   }
 
-  /** The burst sell as kept (strategy/burst-sell.ts, 17 Dec 2026): one setting for the whole desk, paper only; off until set. */
+  /** The burst sell as kept (strategy/burst-sell.ts, 17 Dec 2026): one setting for the whole desk, paper or live; off until set. */
   get burstSellSetting(): BurstSell {
     return parseBurstSell(this.settings.get(BURST_SELL_KEY));
   }

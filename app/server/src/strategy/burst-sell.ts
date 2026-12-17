@@ -9,8 +9,9 @@ import { sizeBandProblems, type BookRow, type BurstRuleNo, type BurstSizeBand } 
  *
  * As studied on the current-settings replay, 13 Oct – 16 Dec 2026 (1-minute board, 100 lots, lots by time, one sale a
  * burst), the setting below: 11 sales, 9 won, +₹66.6k net, loss −₹4.9k, worst −₹3.9k. It rests on 11 bursts over 9 days,
- * 4 Nov alone more than half of it, picked from hundreds of settings on those same days -- hence paper only: each sale is
- * priced and followed on the 10-second book and written down, and no order is sent. Live selling is not built.
+ * 4 Nov alone more than half of it, picked from hundreds of settings on those same days. Off until set. `mode`: paper prices
+ * and follows each sale on the 10-second book and sends nothing; live (owner, 17 Dec 2026: "sell burst live now podu") is a
+ * real sale on Delta on each account, at the leverage, its stop resting at Delta (trading/burst-sell.ts).
  *
  *  - The bursts: those of the burst buy's rules (`bursts`: rule 1's, rule 2's or both), on their hits, window and checks as
  *    set there, whether or not those rules are switched on to buy. The first to pass is sold; that side again only after
@@ -25,8 +26,8 @@ import { sizeBandProblems, type BookRow, type BurstRuleNo, type BurstSizeBand } 
 export type BurstSellTrail = { afterPct: number; overLowPct: number };
 export type BurstSell = {
   on: boolean;
-  /** Paper only: live selling is not built (a live setting is refused). */
-  mode: 'paper';
+  /** `paper`: priced on the book, nothing sent. `live`: a real order on Delta on each account. */
+  mode: 'paper' | 'live';
   /** Whose bursts: the burst buy's rule 1, rule 2, or both (the first to pass). */
   bursts: BurstRuleNo | 'both';
   rearmMin: number;
@@ -68,8 +69,7 @@ export function burstSellProblems(raw: unknown): string[] {
   const v = raw as Partial<Omit<BurstSell, 'mode'>> & { mode?: unknown };
   const bad: string[] = [];
   if (typeof v.on !== 'boolean') bad.push('The switch is on or off.');
-  if (v.mode === 'live') bad.push('Burst sell is paper only for now: live selling is not built.');
-  else if (v.mode !== 'paper') bad.push('The mode is paper.');
+  if (v.mode !== 'paper' && v.mode !== 'live') bad.push('The mode is paper or live.');
   if (v.bursts !== 1 && v.bursts !== 2 && v.bursts !== 'both') bad.push("The bursts are rule 1's, rule 2's or both.");
   if (!int(v.rearmMin, 0, 600)) bad.push('Again on the same side after 0 to 600 whole minutes.');
   if (!num(v.delta, 0.5, 0.99)) bad.push('The delta is 0.50 to 0.99.');
@@ -96,7 +96,7 @@ export function burstSellProblems(raw: unknown): string[] {
 }
 /** Only the setting's own fields, as kept. */
 export const keptBurstSell = (v: BurstSell): BurstSell => ({
-  on: v.on, mode: 'paper', bursts: v.bursts, rearmMin: v.rearmMin, delta: v.delta, leverage: v.leverage, lots: v.lots,
+  on: v.on, mode: v.mode, bursts: v.bursts, rearmMin: v.rearmMin, delta: v.delta, leverage: v.leverage, lots: v.lots,
   ...(Array.isArray(v.accounts) ? { accounts: [...v.accounts].sort((x, y) => x - y) } : {}),
   stopPct: v.stopPct, costAfterPct: v.costAfterPct, trail: v.trail ? { afterPct: v.trail.afterPct, overLowPct: v.trail.overLowPct } : null, targetPct: v.targetPct,
   ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}),

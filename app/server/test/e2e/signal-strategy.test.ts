@@ -2815,10 +2815,13 @@ test('[critical] the burst sell (17 Dec 2026): off until set, paper only, checke
   assert.ok(Array.isArray(first.body.accounts) && first.body.accounts.every((a: { id: number; freeUsd: number | null }) => typeof a.id === 'number' && 'freeUsd' in a));
   assert.equal(first.body.usdInr, 85);
   try {
-    const live = await api('POST', '/api/desk/burst-sell', { ...BURST_SELL_DEFAULT, on: true, mode: 'live' });
-    assert.equal(live.status, 400);
-    assert.match(live.body.error, /paper only/);
+    const bad = await api('POST', '/api/desk/burst-sell', { ...BURST_SELL_DEFAULT, on: true, mode: 'real' });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /paper or live/);
     assert.equal((await api('GET', '/api/desk/burst-sell')).body.setting.on, false);
+    // Live is chosen, and kept, as the burst buy's is (17 Dec 2026: "sell burst live now podu"). Off here: nothing is sent.
+    const live = await api('POST', '/api/desk/burst-sell', { ...BURST_SELL_DEFAULT, mode: 'live' });
+    assert.deepEqual([live.status, live.body.setting.mode, live.body.setting.on], [200, 'live', false]);
     const on = await api('POST', '/api/desk/burst-sell', { ...BURST_SELL_DEFAULT, on: true, leverage: 25 });
     assert.equal(on.status, 200);
     assert.deepEqual(on.body.setting, { ...BURST_SELL_DEFAULT, on: true, leverage: 25 });

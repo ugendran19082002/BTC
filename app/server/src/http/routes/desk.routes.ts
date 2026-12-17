@@ -814,11 +814,11 @@ export function registerDeskRoutes(app: FastifyInstance) {
   });
 
   /*
-   * The burst sell (17 Dec 2026, strategy/burst-sell.ts, trading/burst-sell.ts): one setting for the whole desk, paper only
-   * (a live setting is refused, 400, with why); off until set. `GET` the setting, the hits now on each side for each of the
+   * The burst sell (17 Dec 2026, strategy/burst-sell.ts, trading/burst-sell.ts): one setting for the whole desk, on
+   * paper or live (a real sale on each account's desk); off until set. `GET` the setting, the hits now on each side for each of the
    * burst buy's rules it follows, BTC's spot (for the margin and the close-out at the leverage), each running account with the
    * free balance its desk last read (no call to Delta here), and the sales of the last `days` session days (1 to 31, default
-   * 1: today's), newest first, with their totals.
+   * 1: today's), newest first; the totals are those of the setting's mode alone, so paper money is never added to real.
    */
   app.get('/api/desk/burst-sell', async (req) => {
     const svc = tradingService();
@@ -831,7 +831,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
     return {
       setting, reading: { at, spot, watching: w !== null, rules: w?.reading(at) ?? [] },
       accounts: tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, freeUsd: d.lastBalanceUsd })),
-      usdInr: USDINR, days, sales, totals: burstSellTotals(sales),
+      usdInr: USDINR, days, sales, totals: burstSellTotals(sales.filter((x) => x.mode === setting.mode)),
     };
   });
   app.post('/api/desk/burst-sell', async (req, reply) => {
