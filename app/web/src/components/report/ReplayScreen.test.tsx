@@ -308,7 +308,7 @@ describe('the Replay menu', () => {
     const legend = await screen.findByTestId('calendar-legend');
     expect(within(legend).getByText(/Replayed, up to date/)).toBeTruthy();
     expect(document.querySelectorAll('.after\\:bg-\\[var\\(--up\\)\\]').length).toBe(1);
-    expect(document.querySelectorAll('.after\\:bg-orange-400').length).toBe(1);
+    expect(document.querySelectorAll('.after\\:bg-\\[var\\(--warn\\)\\]').length).toBe(1);
   });
 
   it('[critical] burst buys (15 Dec 2026): off until switched on; on, worked out, added to the replay and listed with why skipped', async () => {
@@ -335,7 +335,7 @@ describe('the Replay menu', () => {
     const { unmount } = render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
     await screen.findAllByText('+₹160');
     expect(getReplayBurst).not.toHaveBeenCalled();
-    expect(screen.queryByRole('columnheader', { name: 'Burst' })).toBeNull();
+    expect(screen.queryByRole('columnheader', { name: 'Burst buys' })).toBeNull();
     fireEvent.click(screen.getByRole('switch', { name: 'Burst buys' }));
     const strip = await screen.findByLabelText('Burst buys in the replay');
     expect(getReplayBurst).toHaveBeenCalledWith(expect.objectContaining({ from: expect.any(String) }), 1, 'now');
@@ -343,7 +343,7 @@ describe('the Replay menu', () => {
     expect(strip.textContent).toMatch(/Replay \+ burst \+₹210 \(real \+₹100\)/);
     expect(strip.textContent).toMatch(/Rule 2: ₹0 · no buy/);
     // The day's row: the burst beside the replay, and the difference with it added (160 + 50 against 100).
-    expect(screen.getByRole('columnheader', { name: 'Burst' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Burst buys' })).toBeTruthy();
     const day = within(screen.getByRole('table', { name: 'Day by day' })).getByText('+₹50.00').closest('tr')!;
     expect(day.textContent).toMatch(/\+₹110/);
     // Every record of the range, the skipped one with its why; hidden on request.
