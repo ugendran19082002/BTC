@@ -111,9 +111,9 @@ describe('Burst sell', () => {
     render(<BurstSellCard accounts={NAMES} />);
     const [, a, b, c] = within(await screen.findByRole('table', { name: 'Burst sales' })).getAllByRole('row');
     expect(a).toHaveTextContent(/10:02\s*High\s*PE R1\s*104\s*CE 42,000 Δ0\.98\s*15\s*₹2,806 20×\s*1300\.0 10:03\s*—\s*905\.0 10:13\s*Trailed stop\s*\+₹443/);
-    expect(b).toHaveTextContent(/Medium.*900\.0\s*offer 700\.0\s*Open\s*−₹50/);
+    expect(b).toHaveTextContent(/Medium.*900\.0\s*offer 700\.0\s*Open\s*−₹50\.00/);
     expect(c).toHaveTextContent('Skipped: flow rising 8.00, not under 7');
-    expect(screen.getByLabelText('Burst sell totals')).toHaveTextContent(/Net today \(paper\)\s*\+₹443\s*1 closed \(1 won\)\s*Open now\s*1\s*−₹50 at the offer\s*Bursts sold\s*1\s*2 sales · 1 skipped\s*Margin held\s*₹2,806/);
+    expect(screen.getByLabelText('Burst sell totals')).toHaveTextContent(/Net today \(paper\)\s*\+₹443\s*1 closed \(1 won\)\s*Open now\s*1\s*−₹50\.00 at the offer\s*Bursts sold\s*1\s*2 sales · 1 skipped\s*Margin held\s*₹2,806/);
     expect(screen.getByLabelText('Burst sell hits, rule 1')).toHaveTextContent(/Rule 1 · Stops hit in the last 3 min.*CE 80\/100.*PE 3\/100\s*last burst 10:03/);
     expect(screen.getByRole('meter', { name: 'Rule 2 CE hits' })).toHaveAttribute('aria-valuenow', '80');
     fireEvent.click(screen.getByRole('button', { name: '7 days' }));
