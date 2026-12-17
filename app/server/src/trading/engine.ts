@@ -722,6 +722,18 @@ export const quotaSafeFromEnv = (v: string | undefined): boolean => /^(on|1|true
 export const closeGuardFromEnv = (v: string | undefined): boolean => !/^(off|0|false|no)$/i.test(v?.trim() ?? '');
 /** How long a trade's closes are held after Delta refused one for having no position to reduce (`EngineDeps.closeGuard`). */
 export const CLOSE_HOLD_MS = 60_000;
+/** After a daily contract's expiry (17:30 IST), how long before the desk takes it as settled by Delta (`expiredAt`). */
+export const EXPIRED_AFTER_MS = 60_000;
+/**
+ * When a trade's contract expired (ms): its plan's expiry, else the symbol's `ddmmyy` at 12:00 UTC (17:30 IST). Null when
+ * neither reads.
+ */
+export function contractExpiryOf(plan: { symbol: string; expect?: { expiryTs?: number } | null }): number | null {
+  const ts = plan.expect?.expiryTs;
+  if (typeof ts === 'number' && ts > 0) return ts < 1e12 ? ts * 1000 : ts;
+  const m = /-(\d{2})(\d{2})(\d{2})$/.exec(plan.symbol);
+  return m ? Date.parse(`20${m[3]}-${m[2]}-${m[1]}T12:00:00Z`) : null;
+}
 /**
  * The stop at Delta (29 Nov 2026). At 13:52 the P-59000's offer went from 68 to 339 inside forty seconds, past stops at
  * 90-164 on four accounts; the desk saw 339 first, took Delta's backstop off so as not to buy twice, and bought back at
@@ -3180,6 +3192,20 @@ export class TradeEngine {
     let rec = await this.d.store.get(tradeId);
     if (!rec) return null;
     if (this.d.closeGuard) {
+      /*
+       * A contract past its expiry (17 Dec 2026, account 1's two P-43400-161226 records: one long 1 from the 14:48 double
+       * buy-back, one short 1 sold at 16:15, netted flat at Delta and settled at 17:30 -- then 2,760 closes each, every 20
+       * s for 15 hours, every one refused `invalid_contract`; a reconcile could not end it, the two adding up to Delta's
+       * nothing). Delta settles every position at expiry: nothing is sent, the record is written flat as settled.
+       */
+      const expiry = contractExpiryOf(rec.plan);
+      if (expiry !== null && this.now() >= expiry + EXPIRED_AFTER_MS && rec.state.position !== 0) {
+        rec = await this.commit(rec, {
+          t: 'reconciled', position: 0, at: this.now(),
+          note: `the contract expired ${new Date(expiry + 19_800_000).toISOString().slice(0, 16).replace('T', ' ')} IST and was settled by Delta; nothing sent (${reason})`,
+        });
+        return rec.state;
+      }
       // Delta said there was nothing to reduce: not asked again until the hold is over (the trade was read again then).
       const hold = this.closeHold.get(tradeId);
       if (hold !== undefined && this.now() < hold) return rec.state;
@@ -3272,7 +3298,7 @@ export class TradeEngine {
       rec = await this.commit(rec, { t: 'protection_failed', reason: `${reason} failed: ${(e as Error).message}`, at: this.now(), ...(refused ? { close: true } : {}) });
       // Nothing to reduce at Delta (the close guard): the trade read again from Delta, and its closes held a while -- not
       // one refused close a second (16 Dec 2026: 456 of them in 48 minutes).
-      if (this.d.closeGuard && /no_position_for_reduce_only|no_position_left_for_reduce_only/.test((e as Error).message)) {
+      if (this.d.closeGuard && /no_position_for_reduce_only|no_position_left_for_reduce_only|invalid_contract/.test((e as Error).message)) {
         this.closeHold.set(tradeId, this.now() + CLOSE_HOLD_MS);
         rec = await this.reconcileInner(tradeId) ?? rec;
         return rec.state;

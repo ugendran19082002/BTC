@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rig, ceProduct, planFor, quote, type Rig } from './harness.js';
-import { CLOSE_HOLD_MS, closeGuardFromEnv } from '../../src/trading/engine.js';
+import { CLOSE_HOLD_MS, EXPIRED_AFTER_MS, closeGuardFromEnv, contractExpiryOf } from '../../src/trading/engine.js';
 import { OrderRejected, SubmitTimeout } from '../../src/trading/exchange/port.js';
 
 /**
@@ -92,4 +92,43 @@ test('[critical] Delta: nothing to reduce -- the trade read again, and no other 
   r.advance(CLOSE_HOLD_MS);
   await r.engine.closeNow('T', 'btc move exit (slow)');
   assert.equal(sent.length, 2, 'the hold over: asked again');
+});
+
+test('[critical] a contract past its expiry (17 Dec 2026: 2,760 refused closes each on two expired P-43400 records): nothing sent, the record written flat as settled by Delta', async () => {
+  const r = await sold(true);
+  const sent = exits(r, () => new OrderRejected('invalid_contract'));
+  const plan = (await r.store.get('T'))!.plan;
+  const expiry = contractExpiryOf(plan)!;
+  assert.ok(expiry > 0);
+  // Before expiry: the close is sent as ever.
+  if (r.now() < expiry) {
+    await r.engine.closeNow('T', 'exit time');
+    assert.equal(sent.length, 1);
+    r.advance(expiry - r.now());
+  }
+  const before = sent.length;
+  r.advance(EXPIRED_AFTER_MS);
+  const after = await r.engine.closeNow('T', "the strategy's exit time, 5:29 PM");
+  assert.equal(sent.length, before, 'nothing sent on an expired contract');
+  assert.equal(after!.position, 0);
+  assert.equal(after!.phase, 'flat');
+  assert.equal(after!.alarm, null, 'no "POSITION UNPROTECTED" left');
+  const ev = (await r.store.get('T'))!.events.at(-1)!;
+  assert.equal(ev.t, 'reconciled');
+  assert.match((ev as { note?: string }).note ?? '', /expired .* settled by Delta; nothing sent/);
+});
+
+test('expiry read from the plan (seconds) or the symbol', () => {
+  assert.equal(contractExpiryOf({ symbol: 'P-BTC-43400-161226', expect: { expiryTs: 1797422400 } }), 1797422400000);
+  assert.equal(contractExpiryOf({ symbol: 'P-BTC-43400-161226' }), Date.parse('2026-12-16T12:00:00Z'));
+  assert.equal(contractExpiryOf({ symbol: 'nonsense' }), null);
+});
+
+test('[critical] without the guard (DESK_CLOSE_GUARD=off), as before: an expired contract is still asked', async () => {
+  const r = await sold(false);
+  const sent = exits(r, () => new OrderRejected('invalid_contract'));
+  const expiry = contractExpiryOf((await r.store.get('T'))!.plan)!;
+  if (r.now() < expiry + EXPIRED_AFTER_MS) r.advance(expiry + EXPIRED_AFTER_MS - r.now());
+  await r.engine.closeNow('T', 'exit time');
+  assert.equal(sent.length, 1);
 });
