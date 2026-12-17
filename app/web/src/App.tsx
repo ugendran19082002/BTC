@@ -952,10 +952,6 @@ export default function App() {
           <div className="card min-w-0 p-3">
             <BurstBuyCard accounts={accountNames} />
           </div>
-          {/* The second rule (15 Dec 2026, owner: Wide + Mid): its own setting; buys a side only where rule 1 did not. */}
-          <div className="card mt-3 min-w-0 p-3">
-            <BurstBuyCard accounts={accountNames} rule={2} />
-          </div>
         </ErrorBoundary>
       ) : tab === 'burst-sell' ? (
         <ErrorBoundary where="Burst sell">

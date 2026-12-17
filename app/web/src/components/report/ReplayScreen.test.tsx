@@ -315,22 +315,21 @@ describe('the Replay menu', () => {
     localStorage.clear();
     const at = Date.parse('2026-12-10T04:31:00Z');
     const row = (o: object) => ({
-      account: 1, ruleNo: 1, side: 'CE', triggerAt: at - 60_000, buyAt: at, hits: 104, flow: 1.2, blow: 40, move4h: 0.6, vol: 1.4,
+      account: 1, side: 'CE', triggerAt: at - 60_000, buyAt: at, hits: 104, flow: 1.2, blow: 40, move4h: 0.6, vol: 1.4, move15: 0.4, iv: 62,
       status: 'bought', skipWhy: null, symbol: 'C-BTC-92000-101226', strike: 92_000, delta: 0.6, leg: 1, legs: 2, lots: 3,
       entry: 50, exitAt: at + 3_600_000, exit: 210, exitWhy: 'target', netInr: 70, chargesInr: 2, ...o,
     });
     const s0 = { net: 0, loss: 0, buys: 0, legRows: 0, wins: 0, open: 0, skipped: 0 };
     const s1 = { net: 50, loss: -20, buys: 1, legRows: 2, wins: 1, open: 0, skipped: 0 };
-    const s2 = { ...s0, skipped: 1 };
-    const rows = [row({}), row({ leg: 2, exitWhy: 'stop', exit: 25, netInr: -20 }), row({ ruleNo: 2, status: 'skipped', skipWhy: 'rule 1 bought CE on this account (trigger 10:00): not bought twice', leg: null, legs: 1, lots: 6, netInr: 0 })];
+    const rows = [row({}), row({ leg: 2, exitWhy: 'stop', exit: 25, netInr: -20 }), row({ triggerAt: at + 600_000, status: 'skipped', skipWhy: 'jumped: BTC already up 1.20% in the last 15 minutes, over 1%', leg: null, legs: 2, lots: 6, netInr: 0 })];
     getReplayBurst.mockReset();
     getReplayBurst.mockResolvedValue({
-      from: '2026-12-09', to: '2026-12-10', account: 1, with: 'now', accounts: [1], rules: { 1: { on: true }, 2: { on: true } },
+      from: '2026-12-09', to: '2026-12-10', account: 1, with: 'now', accounts: [1], rule: { on: true },
       days: [
-        { day: '2026-12-09', counted: [], book: null, rows: [], ...s0, byRule: { 1: s0, 2: s0 } },
-        { day: '2026-12-10', counted: [1], book: '10s', rows, ...s1, skipped: 1, byRule: { 1: s1, 2: s2 } },
+        { day: '2026-12-09', counted: [], book: null, rows: [], ...s0 },
+        { day: '2026-12-10', counted: [1], book: '10s', rows, ...s1, skipped: 1 },
       ],
-      totals: { ...s1, skipped: 1, byRule: { 1: s1, 2: s2 } },
+      totals: { ...s1, skipped: 1 },
     });
     const { unmount } = render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
     await screen.findAllByText('+₹160');
@@ -341,7 +340,7 @@ describe('the Replay menu', () => {
     expect(getReplayBurst).toHaveBeenCalledWith(expect.objectContaining({ from: expect.any(String) }), 1, 'now');
     expect(strip.textContent).toMatch(/Net \+₹50\.00 · 1 buy, 1 of 2 rows in profit, loss −₹20\.00 · 1 skipped/);
     expect(strip.textContent).toMatch(/Replay \+ burst \+₹210 \(real \+₹100\)/);
-    expect(strip.textContent).toMatch(/Rule 2: ₹0 · no buy/);
+    expect(strip.textContent).not.toMatch(/Rule/);
     // The day's row: the burst beside the replay, and the difference with it added (160 + 50 against 100).
     expect(screen.getByRole('columnheader', { name: 'Burst buys' })).toBeTruthy();
     const day = within(screen.getByRole('table', { name: 'Day by day' })).getByText('+₹50.00').closest('tr')!;
@@ -349,7 +348,8 @@ describe('the Replay menu', () => {
     // Every record of the range, the skipped one with its why; hidden on request.
     const list = screen.getByRole('table', { name: 'Burst buys' });
     expect(within(list).getAllByRole('row')).toHaveLength(4);
-    expect(list.textContent).toMatch(/Skipped: rule 1 bought CE on this account \(trigger 10:00\): not bought twice/);
+    expect(list.textContent).toMatch(/Skipped: jumped: BTC already up 1\.20% in the last 15 minutes, over 1%/);
+    expect(list.textContent).toMatch(/15m 0\.4% · IV 62%/);
     expect(list.textContent).toMatch(/92000 CE · 3 lots at 50/);
     expect(list.textContent).toMatch(/210 · \d\d:\d\d · target/);
     fireEvent.click(screen.getAllByRole('checkbox', { name: 'Show skipped' })[0]!);
@@ -383,7 +383,7 @@ describe('the Replay menu', () => {
 
   const at = Date.parse('2026-12-10T04:31:00Z');
   const sale = (o: object) => ({
-    account: 1, ruleNo: 1, burst: 'PE', side: 'CE', triggerAt: at - 60_000, sellAt: at, hits: 104, flow: 1.2, blow: 40, move4h: 0.6, vol: 1.4, status: 'sold', skipWhy: null,
+    account: 1, burst: 'PE', side: 'CE', triggerAt: at - 60_000, sellAt: at, hits: 104, flow: 1.2, blow: 40, move4h: 0.6, vol: 1.4, status: 'sold', skipWhy: null,
     strike: 88_000, delta: 0.98, lots: 15, leverage: 20, marginInr: 5_865, entry: 4_000, exitAt: at + 3_600_000, exit: 3_010, exitWhy: 'trail', netInr: 1_200, chargesInr: 40, ...o,
   });
   const none = { net: 0, loss: 0, bursts: 0, sales: 0, wins: 0, open: 0, skipped: 0 };
@@ -427,7 +427,7 @@ describe('the Replay menu', () => {
   it('[critical] both bursts on: the replay with the two added is said once; one that cannot be worked out says so', async () => {
     localStorage.clear();
     const b0 = { net: 50, loss: 0, buys: 1, legRows: 1, wins: 1, open: 0, skipped: 0 };
-    getReplayBurst.mockResolvedValue({ from: '', to: '', account: 1, with: 'now', accounts: [1], rules: { 1: { on: true }, 2: null }, days: [], totals: { ...b0, byRule: { 1: b0, 2: b0 } } });
+    getReplayBurst.mockResolvedValue({ from: '', to: '', account: 1, with: 'now', accounts: [1], rule: { on: true }, days: [], totals: b0 });
     getReplayBurstSell.mockResolvedValue(sells);
     const { unmount } = render(<ReplayScreen account={1} />);
     fireEvent.click(await screen.findByRole('switch', { name: 'Burst sells' }));
@@ -451,7 +451,7 @@ describe('the Replay menu', () => {
       fireEvent.click(await screen.findByRole('switch', { name: 'Burst sells' }));
       const days = await screen.findByRole('list', { name: 'Day by day' });
       await waitFor(() => expect(days.textContent).toMatch(/Burst sells\+₹1,200/));
-      expect(screen.getByRole('list', { name: 'Burst sells' }).textContent).toMatch(/High · PE burst · R1\+₹1,200.*Margin₹5,865.*Bought back: 3010 · 11:01 · trailed stop/);
+      expect(screen.getByRole('list', { name: 'Burst sells' }).textContent).toMatch(/High · PE burst\+₹1,200.*Margin₹5,865.*Bought back: 3010 · 11:01 · trailed stop/);
       expect(screen.getByRole('list', { name: 'Replay runs' }).textContent).toMatch(/Running.*2\/8 \+ 1 reused.*Still needsabout 6m/);
       expect(screen.getByRole('list', { name: 'Replay log' }).textContent).toMatch(/older settings.*2 differences from now/);
       fireEvent.click(within(days).getByRole('button', { name: new RegExp(dayName('2026-12-10')) }));

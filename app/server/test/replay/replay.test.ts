@@ -495,14 +495,13 @@ test('[critical] the Replay screen\'s burst buys: worked out from every account\
     const d = r.body.days[0];
     assert.equal(d.book, '1m');
     assert.equal(d.rows.length, 1);
-    assert.equal(d.rows[0].ruleNo, 1);
     assert.equal(d.rows[0].hits, 100);
     assert.equal(d.rows[0].buyAt, at + 60_000 * 2, 'the minute after the 100th stop (10:01:39)');
     // The test database keeps no option book: judged, and skipped for want of a strike -- said in the live words.
     assert.equal(d.rows[0].status, 'skipped');
     assert.match(d.rows[0].skipWhy, /^no CE strike near delta 0\.6 with an offer on the book$/);
     assert.equal(r.body.totals.skipped, 1);
-    assert.equal(r.body.rules[1].hits, 100);
+    assert.equal(r.body.rule.hits, 100);
     const still = await P.settingsNow([1]);
     assert.equal(still.get(1), now.get(1), 'turning the burst buy on makes no saved replay old');
     // The burst sell (17 Dec 2026) from the same closes: worked out though its setting is off, rule 1's burst judged, said why not sold.

@@ -3,7 +3,7 @@ import { migrate, type Migration } from '../db/migrate.js';
 import { deskLockOk } from '../db/desk-lock.js';
 import { USDINR } from '../domain/score.js';
 import { kindOfTrade } from '../replay/real.js';
-import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots, type BookRow, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
+import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots, type BookRow } from '../strategy/burst-buy.js';
 import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, sellStopStart, SELL_STOP_ROOM, type BurstSell, type SellExitWhy } from '../strategy/burst-sell.js';
 import { BURST_CHASE_END_MS, BURST_CHASE_MAX, BURST_CHASE_MS, BURST_CHASE_TRIES, BURST_SLIP, burstMoney, dbDeps, expiryOf, measureBurst, type BurstDeps } from './burst-buy.js';
 import { initialMarginPerContract } from './margin.js';
@@ -21,9 +21,10 @@ import { initialMarginPerContract } from './margin.js';
  *    sale: refused -- margin short, the session limit reached, the contract already traded -- it is skipped, saying why.
  *
  * The desk's every sale that goes flat is told here as the burst buy's watcher is told (`noteClose`), and counted on its own,
- * by the burst buy's rules' hits and windows. At a trigger, a moment after the rules' own buys, the burst is judged by that
- * rule's checks (`measureBurst`, `burstCheckFail`); passed, the other side's deep option is sold on each account, one record
- * each; failed, the trigger is written down once as skipped, with why. A side sold is not sold again within `rearmMin`.
+ * by the sell's own hits and window (17 Dec 2026; before, the burst buy's rules'). At a trigger, a moment after the burst
+ * buy's own buy, the burst is judged by the sell's own checks (`measureBurst`, `burstCheckFail`); passed, the other side's
+ * deep option is sold on each account, one record each; failed, the trigger is written down once as skipped, with why. A
+ * side sold is not sold again within `rearmMin`.
  *
  * Every 10 seconds each open sale is walked through the offers since its last look, its lowest kept for the stop, and bought
  * back at the first of its stop, its target, the session's end -- or the close-out, where a jump went past the stop. An
@@ -83,6 +84,14 @@ const MIGRATIONS: Migration[] = [{
     ALTER TABLE burst_sells ADD CONSTRAINT burst_sells_status_check CHECK (status IN ('open', 'closing', 'closed', 'skipped'));
     CREATE INDEX IF NOT EXISTS burst_sells_working ON burst_sells (status) WHERE status IN ('open', 'closing');
   `,
+}, {
+  // Its own trigger and checks (17 Dec 2026): `rule_no` 0 on a sale of its own trigger (1 or 2: the burst buy's rule it followed
+  // before); the 15-minute move and the at-the-money IV at the sale minute, %; null: not measured.
+  id: 'burst-sell-003-move15-iv',
+  up: `
+    ALTER TABLE burst_sells ADD COLUMN IF NOT EXISTS move15 DOUBLE PRECISION;
+    ALTER TABLE burst_sells ADD COLUMN IF NOT EXISTS iv DOUBLE PRECISION;
+  `,
 }];
 let ready: Promise<void> | null = null;
 export function burstSellSchema(): Promise<void> {
@@ -111,22 +120,20 @@ const CLOSE_AGAIN_MS = 60_000;
 /** The stop is moved at Delta only when it comes down by this share of the price sold, or more: not for every tick of a trail. */
 export const STOP_MOVE_MIN = 0.002;
 
-export type BurstSellDeps = Pick<BurstDeps, 'now' | 'flow' | 'book' | 'inCharge'> & {
+export type BurstSellDeps = Pick<BurstDeps, 'now' | 'flow' | 'book' | 'inCharge' | 'iv'> & {
   /** An account's desk, for its live sales (whether or not the rule is on now); null: none. */
   desk?: (account: number) => BurstSellDesk | null;
   /** The desk's one setting. */
   setting: () => BurstSell;
-  /** The burst buy's two rules: whose hits, window and checks the bursts are read by (switched on to buy or not). */
-  rules: () => Record<BurstRuleNo, BurstBuy>;
   /** The accounts the desk runs. */
   accounts: () => number[];
   /** A contract's offers since `after` (exclusive), oldest first. */
   offers: (symbol: string, after: number, upTo: number) => Promise<{ at: number; ask: number | null; spot: number | null }[]>;
 };
-export const sellDbDeps = (d: Pick<BurstSellDeps, 'setting' | 'rules' | 'accounts' | 'desk'>): BurstSellDeps => {
-  const { now, flow, book } = dbDeps(() => []);
+export const sellDbDeps = (d: Pick<BurstSellDeps, 'setting' | 'accounts' | 'desk'>): BurstSellDeps => {
+  const { now, flow, book, iv } = dbDeps(() => []);
   return {
-    ...d, now, flow, book, inCharge: deskLockOk,
+    ...d, now, flow, book, iv, inCharge: deskLockOk,
     offers: async (symbol, after, upTo) => (await rows<{ at: string; ask: number | null; spot: number | null }>(
       'SELECT at, ask, spot FROM option_quotes_10s WHERE symbol = $1 AND at > $2 AND at <= $3 ORDER BY at', [symbol, after, upTo]))
       .map((x) => ({ at: Number(x.at), ask: x.ask, spot: x.spot })),
@@ -151,14 +158,12 @@ const CLOSE_WORDS: Record<SellExitWhy, string> = {
 const tenth = (n: number) => Math.round(n * 10) / 10;
 
 export class BurstSellWatch {
-  private readonly counters: Record<BurstRuleNo, BurstCounter> = { 1: new BurstCounter(), 2: new BurstCounter() };
+  private readonly counter = new BurstCounter();
   private readonly pending = new Set<ReturnType<typeof setTimeout>>();
-  /** Triggers judged one after another: two rules' on one burst never both sell it. */
+  /** Triggers judged one after another: one burst is never sold twice. */
   private turn: Promise<unknown> = Promise.resolve();
   private looking = false;
   constructor(private readonly d: BurstSellDeps) {}
-
-  private following(s: BurstSell): BurstRuleNo[] { return s.bursts === 'both' ? [1, 2] : [s.bursts]; }
 
   noteClose(at: number, side: 'CE' | 'PE', exitWinner: string | null, exitReason: string | null): void {
     if (!this.d.inCharge()) return;
@@ -166,47 +171,40 @@ export class BurstSellWatch {
     if (kind !== 'sl' && kind !== 'btc-move' && kind !== 'slow-move') return;
     const s = this.d.setting();
     if (!s.on) return;
-    const rules = this.d.rules();
-    for (const no of this.following(s)) {
-      const { hits, windowMin, rearmMin } = rules[no];
-      const r = this.counters[no].note(at, side, { hits, windowMin, rearmMin, lastEntry: s.lastEntry, firstEntry: s.firstEntry ?? null });
-      if (!r.trigger) continue;
-      // After the burst buy's own orders for the minute (15 and 17 s): they need the book first.
-      const t = setTimeout(() => { this.pending.delete(t); void this.sell(side, at, r.hits, r.buyAt, no).catch(() => undefined); }, Math.max(0, r.buyAt - this.d.now()) + 20_000 + no * 1_000);
-      t.unref?.();
-      this.pending.add(t);
-    }
+    const r = this.counter.note(at, side, { hits: s.hits, windowMin: s.windowMin, rearmMin: s.rearmMin, lastEntry: s.lastEntry, firstEntry: s.firstEntry ?? null });
+    if (!r.trigger) return;
+    // After the burst buy's own orders for the minute (15 s): they need the book first.
+    const t = setTimeout(() => { this.pending.delete(t); void this.sell(side, at, r.hits, r.buyAt).catch(() => undefined); }, Math.max(0, r.buyAt - this.d.now()) + 21_000);
+    t.unref?.();
+    this.pending.add(t);
   }
 
-  /** The hits now on each side for each rule followed, and each side's last trigger: what the screen shows. */
-  reading(at: number): { rule: BurstRuleNo; need: number; windowMin: number; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } }[] {
-    const rules = this.d.rules();
-    return this.following(this.d.setting()).map((no) => {
-      const c = this.counters[no], { hits, windowMin } = rules[no];
-      return { rule: no, need: hits, windowMin, hits: { CE: c.count('CE', at, windowMin), PE: c.count('PE', at, windowMin) }, lastTrigger: { CE: c.lastTrigger('CE'), PE: c.lastTrigger('PE') } };
-    });
+  /** The hits now on each side, and each side's last trigger: what the screen shows. */
+  reading(at: number): { need: number; windowMin: number; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } } {
+    const { hits, windowMin } = this.d.setting(), c = this.counter;
+    return { need: hits, windowMin, hits: { CE: c.count('CE', at, windowMin), PE: c.count('PE', at, windowMin) }, lastTrigger: { CE: c.lastTrigger('CE'), PE: c.lastTrigger('PE') } };
   }
 
   /** A trigger judged, in its turn: the other side sold on each account, or written down once as skipped with why. */
-  sell(burst: 'CE' | 'PE', triggerAt: number, hits: number, sellAt: number, ruleNo: BurstRuleNo): Promise<void> {
-    const mine = this.turn.then(() => this.sellInTurn(burst, triggerAt, hits, sellAt, ruleNo));
+  sell(burst: 'CE' | 'PE', triggerAt: number, hits: number, sellAt: number): Promise<void> {
+    const mine = this.turn.then(() => this.sellInTurn(burst, triggerAt, hits, sellAt));
     this.turn = mine.catch(() => undefined);
     return mine;
   }
-  private async sellInTurn(burst: 'CE' | 'PE', triggerAt: number, hits: number, sellAt: number, ruleNo: BurstRuleNo): Promise<void> {
+  private async sellInTurn(burst: 'CE' | 'PE', triggerAt: number, hits: number, sellAt: number): Promise<void> {
     await burstSellSchema();
     const s = keptBurstSell(this.d.setting());
     if (!s.on) return;
-    // This burst sold already (the other rule's trigger, or within the re-arm) -- or, live, sent and refused or not filled on
+    // This burst sold already (within the re-arm) -- or, live, sent and refused or not filled on
     // its accounts (a skipped record with an account): nothing more, and no second record of it.
     const sold = await one<{ id: string }>(
       "SELECT id FROM burst_sells WHERE burst_side = $1 AND (status <> 'skipped' OR broker_account_id IS NOT NULL) AND trigger_at >= $2 AND trigger_at <= $3 LIMIT 1", [burst, triggerAt - s.rearmMin * 60_000, triggerAt]);
     if (sold) return;
     const m = await measureBurst(this.d, burst, sellAt);
     const side = sellSideOf(burst);
-    const base = { mode: s.mode, ruleNo, burst, side, triggerAt, hits, flow: m.flow, blow: m.blow, move4h: m.move4h, vol: m.vol, setting: s };
+    const base = { mode: s.mode, burst, side, triggerAt, hits, flow: m.flow, blow: m.blow, move4h: m.move4h, vol: m.vol, move15: m.move15, iv: m.iv, setting: s };
     const skip = (skipWhy: string) => insert({ ...base, account: null, status: 'skipped', skipWhy });
-    const failed = burstCheckFail(this.d.rules()[ruleNo], { side: burst, flow: m.flow, blown: m.blown, surged: m.surged, moved: m.moved });
+    const failed = burstCheckFail(s, { side: burst, flow: m.flow, blown: m.blown, surged: m.surged, moved: m.moved, moved15: m.moved15, iv: m.iv });
     if (failed) return skip(failed);
     const k = pickSell(m.book, side, m.contract, s);
     if (!k) return skip(`no ${side} strike near ${sellDeltaWords(s)} with a bid on the book`);
@@ -377,22 +375,24 @@ const stopNameOf = (s: BurstSell, entry: number, liq: number | null, stop: numbe
   (stop === null || stop >= sellStopStart(s, entry, liq) - 0.2 ? 'stop' : Math.abs(stop - entry) < 0.2 ? 'cost' : 'trail');
 
 async function insert(x: {
-  mode: 'paper' | 'live'; tradeId?: string; account: number | null; ruleNo: BurstRuleNo; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow: number | null; move4h: number | null; vol: number | null;
+  mode: 'paper' | 'live'; tradeId?: string; account: number | null; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow: number | null; move4h: number | null; vol: number | null;
+  move15: number | null; iv: number | null;
   status: 'open' | 'skipped'; skipWhy?: string; setting: BurstSell; symbol?: string; strike?: number; delta?: number | null; lots?: number; leverage?: number; marginUsd?: number;
   entryAt?: number; entry?: number; spotIn?: number; liq?: number | null; endAt?: number; checkedAt?: number;
 }): Promise<void> {
   await query(
     `INSERT INTO burst_sells (broker_account_id, rule_no, burst_side, side, trigger_at, hits, flow, blow, move4h, vol, status, skip_why, symbol, strike, delta, lots, leverage, margin_usd,
-       entry_at, entry, spot_in, liq, end_at, checked_at, low, setting, mode, trade_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $20, $25, $26, $27)`,
-    [x.account, x.ruleNo, x.burst, x.side, x.triggerAt, x.hits, x.flow, x.blow, x.move4h, x.vol, x.status, x.skipWhy ?? null, x.symbol ?? null, x.strike ?? null, x.delta ?? null, x.lots ?? null,
-      x.leverage ?? null, x.marginUsd ?? null, x.entryAt ?? null, x.entry ?? null, x.spotIn ?? null, x.liq ?? null, x.endAt ?? null, x.checkedAt ?? null, JSON.stringify(x.setting), x.mode, x.tradeId ?? null]);
+       entry_at, entry, spot_in, liq, end_at, checked_at, low, setting, mode, trade_id, move15, iv)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $20, $25, $26, $27, $28, $29)`,
+    [x.account, 0, x.burst, x.side, x.triggerAt, x.hits, x.flow, x.blow, x.move4h, x.vol, x.status, x.skipWhy ?? null, x.symbol ?? null, x.strike ?? null, x.delta ?? null, x.lots ?? null,
+      x.leverage ?? null, x.marginUsd ?? null, x.entryAt ?? null, x.entry ?? null, x.spotIn ?? null, x.liq ?? null, x.endAt ?? null, x.checkedAt ?? null, JSON.stringify(x.setting), x.mode, x.tradeId ?? null, x.move15, x.iv]);
 }
 
 /** One sale (an account's), or a skipped trigger (no account), as the screen reads it. */
 export type BurstSellRow = {
-  id: number; mode: 'paper' | 'live'; tradeId: string | null; account: number | null; ruleNo: BurstRuleNo; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number;
-  flow: number | null; blow: number | null; move4h: number | null; vol: number | null;
+  /** 0: the sell's own trigger (17 Dec 2026 on); 1 or 2: the burst buy's rule it followed before. */
+  id: number; mode: 'paper' | 'live'; tradeId: string | null; account: number | null; ruleNo: number; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number;
+  flow: number | null; blow: number | null; move4h: number | null; vol: number | null; move15: number | null; iv: number | null;
   status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
   leverage: number | null; marginInr: number | null; entryAt: number | null; entry: number | null; liq: number | null; low: number | null; stopNow: number | null;
   exitAt: number | null; exit: number | null; exitWhy: string | null; grossInr: number | null; chargesInr: number | null; netInr: number | null;
@@ -413,8 +413,8 @@ export async function burstSellRows(from: number, to: number): Promise<BurstSell
     const entry = n(x.entry), lots = n(x.lots), low = n(x.low), liq = n(x.liq), open = x.status === 'open' || x.status === 'closing';
     const q = open ? now.get(String(x.symbol)) ?? null : null;
     return {
-      id: Number(x.id), mode: x.mode === 'live' ? 'live' as const : 'paper' as const, tradeId: t(x.trade_id), account: n(x.broker_account_id), ruleNo: (Number(x.rule_no) === 2 ? 2 : 1) as BurstRuleNo, burst: x.burst_side as 'CE' | 'PE', side: x.side as 'CE' | 'PE',
-      triggerAt: Number(x.trigger_at), hits: Number(x.hits), flow: n(x.flow), blow: n(x.blow), move4h: n(x.move4h), vol: n(x.vol),
+      id: Number(x.id), mode: x.mode === 'live' ? 'live' as const : 'paper' as const, tradeId: t(x.trade_id), account: n(x.broker_account_id), ruleNo: Number(x.rule_no ?? 0), burst: x.burst_side as 'CE' | 'PE', side: x.side as 'CE' | 'PE',
+      triggerAt: Number(x.trigger_at), hits: Number(x.hits), flow: n(x.flow), blow: n(x.blow), move4h: n(x.move4h), vol: n(x.vol), move15: n(x.move15), iv: n(x.iv),
       status: x.status as BurstSellRow['status'], skipWhy: t(x.skip_why), symbol: t(x.symbol), strike: n(x.strike), delta: n(x.delta), lots, leverage: n(x.leverage),
       marginInr: x.margin_usd === null ? null : Number(x.margin_usd) * USDINR, entryAt: n(x.entry_at), entry, liq, low,
       stopNow: open && entry !== null && low !== null ? sellStopAt(keptBurstSell(x.setting as BurstSell), entry, liq, low) : null,

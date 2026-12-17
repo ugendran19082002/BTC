@@ -378,8 +378,10 @@ export type BurstBuySetting = {
   moveMax?: number | null;
   /** The volume line, × (no buy when the last 15 minutes' volume per minute is over this many times the 4 hours before); null or missing: off. */
   volMax?: number | null;
-  /** Rule 2 only: also buy on bursts rule 1 has bought (on top of rule 1's buy); missing or false: rule 2 skips them. */
-  alsoRule1?: boolean;
+  /** The 15-minute move line, % (17 Dec 2026: no buy when BTC has already moved more than this toward the side over the last 15 minutes); null or missing: off. */
+  move15Max?: number | null;
+  /** The IV line, % (17 Dec 2026: no buy when the at-the-money IV is over this); null or missing: off. */
+  ivMax?: number | null;
   /**
    * The late trail (16 Dec 2026): from `at` (IST), every row still held is sold once its bid falls `pct`% under its best
    * bid since then -- a winner held into expiry is not given back on a late turn. Missing or null: off.
@@ -402,8 +404,10 @@ export type BurstBuyRow = {
   blow?: number | null;
   /** BTC's move toward the side over the 4 hours before the buy, %; null: not measured. */
   move4h?: number | null;
-  /** Which rule bought (1, or 2: the second rule; missing: 1), and the volume figure (× the 4-hour normal); null: not measured. */
+  /** Which rule bought (1; 2 on a record of the second rule, 15–17 Dec 2026; missing: 1), and the volume figure (× the 4-hour normal); null: not measured. */
   ruleNo?: 1 | 2; vol?: number | null;
+  /** BTC's move toward the side over the 15 minutes before the buy, %, and the at-the-money IV then, %; null or missing: not measured. */
+  move15?: number | null; iv?: number | null;
   leg: number | null; legs: number | null; rule: BurstLeg | null;
   status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
   entryAt: number | null; entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null;
@@ -411,29 +415,30 @@ export type BurstBuyRow = {
   tradeId: string | null; peak: number | null; stopNow: number | null; bidNow?: number | null; openNetInr?: number | null;
 };
 export type BurstBuyView = {
-  /** The rule read (1, or 2: the second rule); the buys are both rules'. Missing (a server from before): 1. */
-  rule?: 1 | 2;
   setting: BurstBuySetting;
   reading: { at: number; watching: boolean; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } };
   days: number; buys: BurstBuyRow[];
   totals: { bought: number; rows: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number };
 };
-export const getBurstBuy = (days = 1, rule: 1 | 2 = 1) => json<BurstBuyView>(`/api/desk/burst-buy?days=${days}${rule === 2 ? '&rule=2' : ''}`);
-export const saveBurstBuy = (setting: BurstBuySetting, rule: 1 | 2 = 1) => post<{ ok: true; setting: BurstBuySetting }>(`/api/desk/burst-buy${rule === 2 ? '?rule=2' : ''}`, setting);
+export const getBurstBuy = (days = 1) => json<BurstBuyView>(`/api/desk/burst-buy?days=${days}`);
+export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting }>('/api/desk/burst-buy', setting);
 
 /**
- * The burst sell (17 Dec 2026, server strategy/burst-sell.ts and trading/burst-sell.ts): at the burst buy's bursts the OTHER
- * side's deep option is sold, on every account, at the leverage given -- on paper only: nothing is sent to Delta, and the
- * server refuses a live setting. `accounts` in the answer: each running account's free balance as its desk last read it.
+ * The burst sell (17 Dec 2026, server strategy/burst-sell.ts and trading/burst-sell.ts): at a burst of its own trigger
+ * (`hits` on one side within `windowMin` minutes) and checks, the OTHER side's deep option is sold, on every account, at
+ * the leverage given -- paper or live. `accounts` in the answer: each running account's free balance as its desk last read it.
  */
 export type BurstSellSetting = {
-  on: boolean; mode: 'paper' | 'live'; bursts: 1 | 2 | 'both'; rearmMin: number; delta: number; deltaElse?: number | null; deltaElse2?: number | null; leverage: number; lots: number; accounts?: number[] | null;
+  on: boolean; mode: 'paper' | 'live'; hits: number; windowMin: number; rearmMin: number;
+  /** Its own checks, as the burst buy's; each null: off. */
+  flowMax: number | null; blowMax: number | null; volMax: number | null; moveMax: number | null; move15Max: number | null; ivMax: number | null; delta: number; deltaElse?: number | null; deltaElse2?: number | null; leverage: number; lots: number; accounts?: number[] | null;
   stopPct: number; costAfterPct: number | null; trail: { afterPct: number; overLowPct: number } | null; targetPct: number | null;
   sizeByTime?: { until: string | null; pct: number }[] | null; firstEntry?: string | null; lastEntry: string;
 };
 export type BurstSellRow = {
-  id: number; mode: 'paper' | 'live'; tradeId: string | null; account: number | null; ruleNo: 1 | 2; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number;
-  flow: number | null; blow: number | null; move4h: number | null; vol: number | null;
+  /** 0: its own trigger (17 Dec 2026 on); 1 or 2: the burst buy's rule it followed before. */
+  id: number; mode: 'paper' | 'live'; tradeId: string | null; account: number | null; ruleNo: number; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number;
+  flow: number | null; blow: number | null; move4h: number | null; vol: number | null; move15?: number | null; iv?: number | null;
   status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
   leverage: number | null; marginInr: number | null; entryAt: number | null; entry: number | null; liq: number | null; low: number | null; stopNow: number | null;
   exitAt: number | null; exit: number | null; exitWhy: string | null; grossInr: number | null; chargesInr: number | null; netInr: number | null;
@@ -441,7 +446,8 @@ export type BurstSellRow = {
 };
 export type BurstSellView = {
   setting: BurstSellSetting;
-  reading: { at: number; spot: number | null; watching: boolean; rules: { rule: 1 | 2; need: number; windowMin: number; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } }[] };
+  /** `trigger`: the hits now on its own trigger; null when not watching. */
+  reading: { at: number; spot: number | null; watching: boolean; trigger: { need: number; windowMin: number; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } } | null };
   accounts: { id: number; freeUsd: number | null }[]; usdInr: number;
   days: number; sales: BurstSellRow[];
   totals: { bursts: number; sales: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number; marginInr: number };

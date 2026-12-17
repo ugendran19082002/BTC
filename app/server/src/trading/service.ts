@@ -34,7 +34,7 @@ import { LEVERAGE_PRICE_KEY, keptLeveragePrice, leveragePriceProblems, parseLeve
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
-import { BURST_BUY_KEY, BURST_BUY_2_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
+import { BURST_BUY_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy } from '../strategy/burst-buy.js';
 import { BURST_FILL_MS, BURST_SLIP, burstWatch, type BurstDesk } from './burst-buy.js';
 import { BURST_SELL_KEY, burstSellProblems, keptBurstSell, parseBurstSell, type BurstSell } from '../strategy/burst-sell.js';
 import { burstSellWatch, type BurstSellDesk } from './burst-sell.js';
@@ -711,16 +711,15 @@ export class TradingService {
     const id = this.currentAccountId;
     return parseBurstBuy(this.settings.get(BURST_BUY_KEY) ?? (id === null ? null : this.settings.get(accountKey(BURST_BUY_KEY, id))));
   }
-  /** The second burst rule as kept (`BURST_BUY_2_KEY`, 15 Dec 2026): one setting for the whole desk; off until set. */
-  get burstBuy2Setting(): BurstBuy {
-    return parseBurstBuy(this.settings.get(BURST_BUY_2_KEY));
-  }
-  /** Keep a new burst buy setting (rule 1, or the second rule) for the whole desk, after checking it. */
-  async setBurstBuy(x: unknown, rule: BurstRuleNo = 1): Promise<{ ok: true; burstBuy: BurstBuy } | { ok: false; reason: string }> {
+  /**
+   * Keep a new burst buy setting for the whole desk, after checking it. One rule since 17 Dec 2026 (owner: "rule 1 rul2 remove
+   * keep build alone buy burst"): the second rule's key (`signal_burst_buy_2`) is no longer read or written.
+   */
+  async setBurstBuy(x: unknown): Promise<{ ok: true; burstBuy: BurstBuy } | { ok: false; reason: string }> {
     const bad = burstBuyProblems(x);
     if (bad.length) return { ok: false, reason: bad.join(' ') };
-    await this.settings.set(rule === 2 ? BURST_BUY_2_KEY : BURST_BUY_KEY, JSON.stringify(keptBurstBuy(x as BurstBuy)));
-    return { ok: true, burstBuy: rule === 2 ? this.burstBuy2Setting : this.burstBuySetting };
+    await this.settings.set(BURST_BUY_KEY, JSON.stringify(keptBurstBuy(x as BurstBuy)));
+    return { ok: true, burstBuy: this.burstBuySetting };
   }
 
   /** The burst sell as kept (strategy/burst-sell.ts, 17 Dec 2026): one setting for the whole desk, paper or live; off until set. */

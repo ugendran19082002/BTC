@@ -1,10 +1,10 @@
 import { liquidationPrice } from '../trading/margin.js';
-import { sizeBandProblems, type BookRow, type BurstRuleNo, type BurstSizeBand } from './burst-buy.js';
+import { extraCheckProblems, sizeBandProblems, type BookRow, type BurstSizeBand } from './burst-buy.js';
 
 /**
  * The burst sell (owner, 17 Dec 2026: "burst buy maari burst Sell menu vachu build panu, add Leverage 20× ... sell best
- * setting update"): at a burst -- the desk's own sales of one side stopped out together, the trigger and the checks the
- * burst buy's two rules have -- the OTHER side's deep option is sold: puts stopped (BTC falling), a call is sold; calls
+ * setting update"): at a burst -- the desk's own sales of one side stopped out together, on its own trigger and checks
+ * (below) -- the OTHER side's deep option is sold: puts stopped (BTC falling), a call is sold; calls
  * stopped, a put. A deep option moves nearly one for one with BTC, so it is the burst's move ridden from the other side.
  *
  * As studied on the current-settings replay, 13 Oct – 16 Dec 2026 (1-minute board, 100 lots, lots by time, one sale a
@@ -13,9 +13,14 @@ import { sizeBandProblems, type BookRow, type BurstRuleNo, type BurstSizeBand } 
  * and follows each sale on the 10-second book and sends nothing; live (owner, 17 Dec 2026: "sell burst live now podu") is a
  * real sale on Delta on each account, at the leverage, its stop resting at Delta (trading/burst-sell.ts).
  *
- *  - The bursts: those of the burst buy's rules (`bursts`: rule 1's, rule 2's or both), on their hits, window and checks as
- *    set there, whether or not those rules are switched on to buy. The first to pass is sold; that side again only after
- *    `rearmMin` minutes, so one burst is never sold twice. Between `firstEntry` and `lastEntry`.
+ *  - The bursts: its own trigger (owner, 17 Dec 2026: "sell burst ui backend db build ... rule 1 rul2 remove keep build alone"):
+ *    `hits` of the desk's sales on one side closed by a stop or a BTC move exit within `windowMin` minutes, counted as the burst
+ *    buy counts them but on its own, and judged by its own checks (flow, blown up, volume, the 4-hour and 15-minute moves, the
+ *    IV; each blank: not checked). That side again only after `rearmMin` minutes. Between `firstEntry` and `lastEntry`.
+ *    Until 17 Dec 2026 it followed the burst buy's rules' bursts and checks (`bursts`: 1, 2 or both); a setting kept so reads
+ *    as its own trigger at `SELL_TRIGGER_BEFORE`, its checks off.
+ *    The sweep, 13 Oct – 17 Dec 2026 (100 lots a sale): 3 min / 80 hits, volume ≤ 3.5×, 4h ≤ 1.5%, 15 min ≤ 1%, to 17:20,
+ *    target 30%, stop 40%, trail: 15 sales, +₹49.2k, loss −₹285.
  *  - The sale: the other side's strike of the session's contract nearest `delta`, at the bid.
  *  - The stop: the offer `stopPct`% over the price sold; once the offer has been `costAfterPct`% under it, the price sold;
  *    once `trail.afterPct`% under it, `trail.overLowPct`% over the lowest offer so far. It only ever comes down.
@@ -28,9 +33,11 @@ export type BurstSell = {
   on: boolean;
   /** `paper`: priced on the book, nothing sent. `live`: a real order on Delta on each account. */
   mode: 'paper' | 'live';
-  /** Whose bursts: the burst buy's rule 1, rule 2, or both (the first to pass). */
-  bursts: BurstRuleNo | 'both';
+  /** The trigger: `hits` closes on one side within `windowMin` minutes; that side again after `rearmMin`. */
+  hits: number; windowMin: number;
   rearmMin: number;
+  /** The checks, as the burst buy's (`burstCheckFail`), judged on the side whose sales were stopped; each null: not checked. */
+  flowMax: number | null; blowMax: number | null; volMax: number | null; moveMax: number | null; move15Max: number | null; ivMax: number | null;
   delta: number;
   /** Where no strike is near `delta`: the one nearest this smaller delta instead (owner, 17 Dec 2026). Missing or null: the burst is skipped. */
   deltaElse?: number | null;
@@ -52,10 +59,20 @@ export type BurstSell = {
 export const BURST_SELL_KEY = 'signal_burst_sell';
 /** The studied setting, off until switched on. */
 export const BURST_SELL_DEFAULT: BurstSell = {
-  on: false, mode: 'paper', bursts: 'both', rearmMin: 30, delta: 0.98, leverage: 20, lots: 10,
+  on: false, mode: 'paper', hits: 80, windowMin: 3, rearmMin: 30,
+  flowMax: null, blowMax: null, volMax: null, moveMax: null, move15Max: null, ivMax: null,
+  delta: 0.98, leverage: 20, lots: 10,
   stopPct: 40, costAfterPct: 30, trail: { afterPct: 30, overLowPct: 50 }, targetPct: null,
   sizeByTime: [{ until: '11:00', pct: 150 }, { until: null, pct: 100 }], lastEntry: '14:00',
 };
+/** A setting kept before its own trigger (it followed the burst buy's rules): read with this trigger and no checks. */
+export const SELL_TRIGGER_BEFORE = { hits: 100, windowMin: 3 } as const;
+/** A setting kept before its own trigger, with one: the trigger at `SELL_TRIGGER_BEFORE`, every check off. Anything else as it is. */
+function withTrigger(x: unknown): unknown {
+  if (!x || typeof x !== 'object' || 'hits' in x) return x;
+  const { bursts: _bursts, ...rest } = x as Record<string, unknown>;
+  return { ...rest, ...SELL_TRIGGER_BEFORE, flowMax: null, blowMax: null, volMax: null, moveMax: null, move15Max: null, ivMax: null };
+}
 /** The stop is held at most this share of the way from the price sold to the close-out (the owner's rule: never past it). */
 export const SELL_STOP_ROOM = 0.9;
 /** A strike further than this from the delta asked for is not sold. */
@@ -69,12 +86,19 @@ const rel = (hm: string) => (Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)
 
 /** What is wrong with a setting, in words; empty when it can be kept. */
 export function burstSellProblems(raw: unknown): string[] {
-  if (!raw || typeof raw !== 'object') return ['Give the switch and the numbers.'];
-  const v = raw as Partial<Omit<BurstSell, 'mode'>> & { mode?: unknown };
+  const x = withTrigger(raw);
+  if (!x || typeof x !== 'object') return ['Give the switch and the numbers.'];
+  const v = x as Partial<Omit<BurstSell, 'mode'>> & { mode?: unknown };
   const bad: string[] = [];
   if (typeof v.on !== 'boolean') bad.push('The switch is on or off.');
   if (v.mode !== 'paper' && v.mode !== 'live') bad.push('The mode is paper or live.');
-  if (v.bursts !== 1 && v.bursts !== 2 && v.bursts !== 'both') bad.push("The bursts are rule 1's, rule 2's or both.");
+  if (!int(v.hits, 10, 2_000)) bad.push('The hits are a whole number, 10 to 2,000.');
+  if (!int(v.windowMin, 1, 30)) bad.push('The hits are counted over 1 to 30 whole minutes.');
+  if (v.flowMax !== null && v.flowMax !== undefined && !num(v.flowMax, 0, 100)) bad.push('The flow line is 0 to 100, or off.');
+  if (v.blowMax !== null && v.blowMax !== undefined && !num(v.blowMax, 0, 10_000)) bad.push('The blown-up line is 0% to 10,000%, or off.');
+  if (v.volMax !== null && v.volMax !== undefined && !num(v.volMax, 0.5, 100)) bad.push('The volume line is 0.5 to 100 times, or off.');
+  if (v.moveMax !== null && v.moveMax !== undefined && !num(v.moveMax, 0, 50)) bad.push('The 4-hour move line is 0% to 50%, or off.');
+  bad.push(...extraCheckProblems(v));
   if (!int(v.rearmMin, 0, 600)) bad.push('Again on the same side after 0 to 600 whole minutes.');
   if (!num(v.delta, 0.5, 0.99)) bad.push('The delta is 0.50 to 0.99.');
   if (v.deltaElse !== undefined && v.deltaElse !== null && (!num(v.deltaElse, 0.5, 0.99) || !(v.deltaElse < (v.delta as number)))) bad.push('The delta to take instead is 0.50 or more and under the delta, or blank (skip).');
@@ -100,14 +124,15 @@ export function burstSellProblems(raw: unknown): string[] {
   }
   return bad;
 }
-/** Only the setting's own fields, as kept. */
-export const keptBurstSell = (v: BurstSell): BurstSell => ({
-  on: v.on, mode: v.mode, bursts: v.bursts, rearmMin: v.rearmMin, delta: v.delta, ...(typeof v.deltaElse === 'number' ? { deltaElse: v.deltaElse } : {}), ...(typeof v.deltaElse2 === 'number' ? { deltaElse2: v.deltaElse2 } : {}), leverage: v.leverage, lots: v.lots,
+/** Only the setting's own fields, as kept (a setting from before its own trigger with one). */
+export const keptBurstSell = (raw: BurstSell): BurstSell => { const v = withTrigger(raw) as BurstSell; return {
+  on: v.on, mode: v.mode, hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin,
+  flowMax: v.flowMax ?? null, blowMax: v.blowMax ?? null, volMax: v.volMax ?? null, moveMax: v.moveMax ?? null, move15Max: v.move15Max ?? null, ivMax: v.ivMax ?? null, delta: v.delta, ...(typeof v.deltaElse === 'number' ? { deltaElse: v.deltaElse } : {}), ...(typeof v.deltaElse2 === 'number' ? { deltaElse2: v.deltaElse2 } : {}), leverage: v.leverage, lots: v.lots,
   ...(Array.isArray(v.accounts) ? { accounts: [...v.accounts].sort((x, y) => x - y) } : {}),
   stopPct: v.stopPct, costAfterPct: v.costAfterPct, trail: v.trail ? { afterPct: v.trail.afterPct, overLowPct: v.trail.overLowPct } : null, targetPct: v.targetPct,
   ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}),
   ...(typeof v.firstEntry === 'string' ? { firstEntry: v.firstEntry } : {}), lastEntry: v.lastEntry,
-});
+}; };
 /** A kept setting, read: anything that will not read is the studied setting, off. */
 export function parseBurstSell(raw: string | null | undefined): BurstSell {
   if (!raw) return BURST_SELL_DEFAULT;

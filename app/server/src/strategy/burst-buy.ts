@@ -94,12 +94,18 @@ export type BurstBuy = {
    */
   volMax?: number | null;
   /**
-   * Rule 2 only (owner, 16 Dec 2026: "build both switch with flow under 7"): also buy a side rule 1 has bought within its
-   * re-arm, on top of rule 1's buy (its own checks still apply). The replay, 13 Oct – 15 Dec at 100 lots a rule, flow under 7:
-   * rule 1 + rule 2 +₹97,221 against +₹82,369 with rule 2 skipping rule 1's bursts; loss −₹2,612 against −₹1,412 (7 Dec bought
-   * twice). Missing or false: off (rule 2 skips rule 1's bursts). Rule 1 does not read it.
+   * The "BTC 15-min move" line (owner, 17 Dec 2026: "Best B ... BTC 15-min move ≤ 1% ... ui backend db build"): no buy when
+   * BTC has already moved more than this % toward the side over the last `BURST_MOVE15_MIN` minutes (the 10-second book's
+   * spot at the buy minute against 15 minutes before) -- the burst's jump already made. The sweep's line was 1 (13 Oct – 17 Dec,
+   * "Best B": 9 buys, +₹91.2k, no loss). No spot either time: not checked. null (or missing): off.
    */
-  alsoRule1?: boolean;
+  move15Max?: number | null;
+  /**
+   * The IV line (owner, 17 Dec 2026: "IV ≤ 80%"): no buy when the at-the-money call's IV (`option_snapshots_1m`, the call
+   * nearest delta 0.5, its mark IV) at the buy minute is over this %, options already dear. The sweep's line was 80. No such
+   * call on the record: not checked. null (or missing): off.
+   */
+  ivMax?: number | null;
   /**
    * The late trail (owner, 16 Dec 2026: "EXPIRY varikum hold pana danger ... build both switches, off by default"): from
    * `at` (IST, on the session's last day), every row still held is sold once its bid falls `pct`% under its best bid since
@@ -141,17 +147,18 @@ export type BurstSizeBand = { until: string | null; pct: number };
 export const BURST_SIZE_BANDS_MAX = 4;
 export const BURST_BUY_KEY = 'signal_burst_buy';
 /**
- * The second burst rule (owner, 15 Dec 2026, the "Mid" setting next to "Wide"): the same kind of setting, kept on its own
- * key, with its own hits counted; at a trigger it buys a side only where rule 1 has not bought that side within rule 1's
- * `rearmMin` (in the replay both rules' bursts fell on the same minute every time; rule 1 decides first).
+ * Which rule a record was bought by: 1, or 2 on a record from 15–17 Dec 2026, when a second rule (`signal_burst_buy_2`) ran
+ * next to the first. One rule since 17 Dec 2026 (owner: "rule 1 rul2 remove keep build alone buy burst"); its key is no
+ * longer read, its records are kept.
  */
-export const BURST_BUY_2_KEY = 'signal_burst_buy_2';
 export type BurstRuleNo = 1 | 2;
 export const BURST_BUY_DEFAULT: BurstBuy = {
-  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, volMax: null, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
+  on: false, mode: 'paper', hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, volMax: null, move15Max: null, ivMax: null, delta: 0.6, legs: [{ lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null }], lastEntry: '17:20',
 };
 /** The "not late" check's look-back: BTC's move over these minutes before the buy. */
 export const BURST_MOVE_MIN = 240;
+/** The "BTC 15-min move" check's look-back. */
+export const BURST_MOVE15_MIN = 15;
 /** The volume check's windows: the last 15 minutes against the 4 hours before them (minutes before the buy). */
 export const BURST_VOL_NOW_MIN = 15;
 export const BURST_VOL_BASE_MIN = 240;
@@ -210,6 +217,13 @@ export function sizeBandProblems(b: unknown): string[] {
   });
   return bad;
 }
+/** What is wrong with the 15-minute move and IV lines (the burst buy's and the burst sell's), in words. */
+export function extraCheckProblems(v: { move15Max?: unknown; ivMax?: unknown }): string[] {
+  const bad: string[] = [];
+  if (v.move15Max !== null && v.move15Max !== undefined && !num(v.move15Max, 0, 20)) bad.push('The 15-minute move line is 0% to 20%, or off.');
+  if (v.ivMax !== null && v.ivMax !== undefined && !num(v.ivMax, 1, 500)) bad.push('The IV line is 1% to 500%, or off.');
+  return bad;
+}
 /** What is wrong with a setting, in words; empty when it can be kept. */
 export function burstBuyProblems(raw: unknown): string[] {
   const x = withLegs(raw);
@@ -225,7 +239,7 @@ export function burstBuyProblems(raw: unknown): string[] {
   if (v.blowMax !== null && v.blowMax !== undefined && !num(v.blowMax, 0, 10_000)) bad.push('The blown-up line is 0% to 10,000%, or off.');
   if (v.moveMax !== null && v.moveMax !== undefined && !num(v.moveMax, 0, 50)) bad.push('The 4-hour move line is 0% to 50%, or off.');
   if (v.volMax !== null && v.volMax !== undefined && !num(v.volMax, 0.5, 100)) bad.push('The volume line is 0.5 to 100 times, or off.');
-  if (v.alsoRule1 !== undefined && typeof v.alsoRule1 !== 'boolean') bad.push("Also on rule 1's bursts is on or off.");
+  bad.push(...extraCheckProblems(v));
   if (v.lateTrail !== undefined && v.lateTrail !== null) {
     const lt = v.lateTrail as Partial<BurstLateTrail>;
     if (typeof lt.at !== 'string' || !HM.test(lt.at) || hmMin(lt.at) >= BURST_SESSION_END_MIN) bad.push('The late trail starts at a time before 17:29, HH:MM (IST).');
@@ -251,7 +265,7 @@ export function burstBuyProblems(raw: unknown): string[] {
 export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   const v = withLegs(raw) as BurstBuy;
   return {
-    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, ...(v.alsoRule1 === true ? { alsoRule1: true } : {}),
+    on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, move15Max: v.move15Max ?? null, ivMax: v.ivMax ?? null,
     ...(v.lateTrail ? { lateTrail: { at: v.lateTrail.at, pct: v.lateTrail.pct } } : {}), ...(v.firstOnly === true ? { firstOnly: true } : {}),
     ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}), delta: v.delta,
     legs: v.legs.map((l) => ({
@@ -403,12 +417,19 @@ export function moveTowardPct(then: number | null, now: number | null, side: 'CE
 }
 
 /** What was measured of a burst at its buy minute, for its checks (`burstCheckFail`); null: not measured, so not checked. */
-export type BurstMeasured = { side: 'CE' | 'PE'; flow: number; blown: { pct: number; symbol: string } | null; surged: number | null; moved: number | null };
+export type BurstMeasured = {
+  side: 'CE' | 'PE'; flow: number; blown: { pct: number; symbol: string } | null; surged: number | null; moved: number | null;
+  /** BTC's move toward the side over the last 15 minutes, %, and the at-the-money IV, %; missing or null: not checked. */
+  moved15?: number | null; iv?: number | null;
+};
+/** The lines `burstCheckFail` judges: the burst buy's, and the burst sell's own (17 Dec 2026). */
+export type BurstChecks = Pick<BurstBuy, 'flowMax' | 'blowMax' | 'volMax' | 'moveMax' | 'move15Max' | 'ivMax'>;
 /**
- * Why a burst fails a rule's checks, in words, or null when it passes them: flow, blown up, volume, the 4-hour move, in that
- * order. One judge for the burst buy, its replay and the burst sell (17 Dec 2026), so they cannot come to differ.
+ * Why a burst fails a rule's checks, in words, or null when it passes them: flow, blown up, volume, the 4-hour move, the
+ * 15-minute move, the IV, in that order. One judge for the burst buy, its replay, the burst sell and its replay (17 Dec 2026),
+ * so they cannot come to differ.
  */
-export function burstCheckFail(s: Pick<BurstBuy, 'flowMax' | 'blowMax' | 'volMax' | 'moveMax'>, m: BurstMeasured): string | null {
+export function burstCheckFail(s: BurstChecks, m: BurstMeasured): string | null {
   if (s.flowMax !== null && !(m.flow < s.flowMax)) return `flow rising ${m.flow.toFixed(2)}, not under ${s.flowMax}`;
   const blowMax = s.blowMax ?? null;
   if (blowMax !== null && m.blown !== null && m.blown.pct > blowMax) return `blown up: ${m.blown.symbol} (delta 0.14 at 07:00) up ${m.blown.pct.toFixed(0)}% since 07:00, over ${blowMax}%`;
@@ -416,6 +437,10 @@ export function burstCheckFail(s: Pick<BurstBuy, 'flowMax' | 'blowMax' | 'volMax
   if (volMax !== null && m.surged !== null && m.surged > volMax) return `volume: ${m.surged.toFixed(2)}× its 4-hour normal in the last 15 minutes, over ${volMax}× (a blow-off)`;
   const moveMax = s.moveMax ?? null;
   if (moveMax !== null && m.moved !== null && m.moved > moveMax) return `late: BTC already ${m.side === 'CE' ? 'up' : 'down'} ${m.moved.toFixed(2)}% in the last 4 hours, over ${moveMax}%`;
+  const move15Max = s.move15Max ?? null, moved15 = m.moved15 ?? null;
+  if (move15Max !== null && moved15 !== null && moved15 > move15Max) return `jumped: BTC already ${m.side === 'CE' ? 'up' : 'down'} ${moved15.toFixed(2)}% in the last 15 minutes, over ${move15Max}%`;
+  const ivMax = s.ivMax ?? null, iv = m.iv ?? null;
+  if (ivMax !== null && iv !== null && iv > ivMax) return `IV ${iv.toFixed(1)}% (at the money), over ${ivMax}%`;
   return null;
 }
 

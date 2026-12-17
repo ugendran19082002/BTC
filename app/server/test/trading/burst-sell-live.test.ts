@@ -92,7 +92,6 @@ test('[critical] not sold where the account already has a trade on the contract,
 const IST = (hm: string) => Date.parse(`2026-12-15T${hm}:00+05:30`);
 const t0 = IST('10:00'), sellAt = IST('10:03'), SYM = 'C-BTC-44000-151226';
 const live = { ...S.BURST_SELL_DEFAULT, on: true, mode: 'live' as const };
-const rule = { ...B.BURST_BUY_DEFAULT, on: false, hits: 100, windowMin: 3, flowMax: 7 };
 type T = NonNullable<Awaited<ReturnType<BurstSellDesk['trade']>>>;
 type Placed = Parameters<BurstSellDesk['place']>[0] & { account: number };
 function desks(o: { refuse?: Record<number, string>; none?: number[] } = {}) {
@@ -114,7 +113,7 @@ function desks(o: { refuse?: Record<number, string>; none?: number[] } = {}) {
 const world = (d: ReturnType<typeof desks>, accounts = [1], setting: object = {}) => {
   const w = { now: sellAt + 21_000, bid: 1_300, spot: 45_300, offers: [] as { at: number; ask: number | null; spot: number | null }[] };
   const watch = W.startBurstSellWatch({
-    now: () => w.now, setting: () => ({ ...live, ...setting }), rules: () => ({ 1: rule, 2: rule }), accounts: () => accounts, inCharge: () => true, desk: d.desk,
+    now: () => w.now, setting: () => ({ ...live, ...setting }), accounts: () => accounts, inCharge: () => true, desk: d.desk,
     flow: async (from, to) => { const out = []; for (let a = from; a < to; a += 60_000) out.push({ at: a, buy: 50, sell: 50 }); return out; },
     book: async (at) => [{ symbol: SYM, bid: at > sellAt + 15_000 ? w.bid : 1_300, ask: 1_310, delta: 0.98, spot: w.spot }],
     offers: async (_s, from, to) => w.offers.filter((q) => q.at > from && q.at <= to),
@@ -131,7 +130,7 @@ test('[critical] live: one order an account at the leverage, 2% under the newest
   const d = desks({ refuse: { 2: 'Needs $33.98 at 20x, have $10.00.' }, none: [3] });
   const { w, watch } = world(d, [1, 2, 3]);
   w.bid = 1_250;
-  await watch.sell('PE', t0, 100, sellAt, 1);
+  await watch.sell('PE', t0, 100, sellAt);
   assert.deepEqual(d.placed.map((x) => [x.account, x.symbol, x.side, x.strike, x.lots, x.leverage, x.limitPrice, x.stopPct, x.targetPct]), [1, 2].map((a) => [a, SYM, 'CE', 44_000, 15, 20, 1_225, 40, null]));
   assert.equal(d.placed[0]!.stopMaxPoints, Math.floor(45_300 * 0.5 / 20 * 0.9 * 10) / 10, 'nine tenths of the way to the close-out');
   assert.equal(d.placed[0]!.expiryTs, B.sessionEndOf('151226') + 60_000, '17:30');
@@ -139,14 +138,14 @@ test('[critical] live: one order an account at the leverage, 2% under the newest
   assert.deepEqual(k.map((x) => [Number(x.broker_account_id), x.mode, x.status, x.trade_id]), [[1, 'live', 'open', 'T1'], [2, 'live', 'skipped', null], [3, 'live', 'skipped', null]]);
   assert.match(k[1]!.skip_why!, /Not sold: Needs \$33\.98/);
   assert.match(k[2]!.skip_why!, /desk is not running here: nothing sent/);
-  await watch.sell('PE', t0, 100, sellAt, 2);
-  assert.equal(d.placed.length, 2, 'the other rule\'s trigger on the same burst: not sent again');
+  await watch.sell('PE', t0, 100, sellAt);
+  assert.equal(d.placed.length, 2, 'the same burst judged again: not sent again');
   // Every account refused: still one try a burst.
   await clear();
   const none = desks({ refuse: { 1: 'no' } });
   const again = world(none);
-  await again.watch.sell('PE', t0, 100, sellAt, 1);
-  await again.watch.sell('PE', t0, 100, sellAt, 2);
+  await again.watch.sell('PE', t0, 100, sellAt);
+  await again.watch.sell('PE', t0, 100, sellAt);
   assert.equal(none.placed.length, 1);
   await clear();
 });
@@ -155,7 +154,7 @@ test('[critical] live, followed: booked at its real fill, the stop brought down 
   await clear();
   const d = desks();
   const { w, watch, offer } = world(d);
-  await watch.sell('PE', t0, 100, sellAt, 1);
+  await watch.sell('PE', t0, 100, sellAt);
   const t = d.trades.get('T1')!;
   assert.equal(await watch.look(), 0, 'resting: nothing yet');
   fill(t, 1_280, 15);
@@ -193,14 +192,14 @@ test('[critical] closed by Delta or by the desk: the stop named by where it stoo
   for (const [winner, stop, why] of [['stop_loss', 1_820, 'stop'], ['stop_loss', 1_300, 'cost'], ['stop_loss', 900, 'trail'], ['take_profit', 1_820, 'target'], [null, 1_820, 'desk']] as const) {
     await clear();
     const d = desks(), { watch } = world(d);
-    await watch.sell('PE', t0, 100, sellAt, 1);
+    await watch.sell('PE', t0, 100, sellAt);
     Object.assign(fill(d.trades.get('T1')!, 1_300, 15), { position: 0, exitSize: 15, exitAvgPrice: stop, done: true, winner, stopPrice: stop });
     assert.equal(await watch.look(), 1);
     assert.equal((await kept())[0]!.exit_why, why);
   }
   await clear();
   const d = desks(), { w, watch } = world(d);
-  await watch.sell('PE', t0, 100, sellAt, 1);
+  await watch.sell('PE', t0, 100, sellAt);
   fill(d.trades.get('T1')!, 1_300, 15);
   w.now = IST('17:29');
   await watch.look();
@@ -212,7 +211,7 @@ test('[critical] not filled: sent again at the bid then, twice at most, never mo
   await clear();
   const d = desks(), { w, watch } = world(d);
   const dead = (id: string) => Object.assign(d.trades.get(id)!, { done: true, note: 'cancelled unfilled' });
-  await watch.sell('PE', t0, 100, sellAt, 1);
+  await watch.sell('PE', t0, 100, sellAt);
   dead('T1'); w.bid = 1_200; w.now += 35_000; await watch.look();
   assert.deepEqual([d.placed[1]!.limitPrice, d.placed[1]!.name], [1_176, 'Burst sell CE (again 1)']);
   dead('T2'); w.bid = 1_100; w.now += 10_000; await watch.look();
@@ -231,7 +230,7 @@ test('[critical] paper sends nothing, with the desks there to send to; a paper s
   await clear();
   const d = desks();
   const { watch, offer } = world(d, [1], { mode: 'paper' });
-  await watch.sell('PE', t0, 100, sellAt, 1);
+  await watch.sell('PE', t0, 100, sellAt);
   offer(700); offer(1_400); await watch.look();
   const [x] = await kept();
   assert.deepEqual([x!.mode, x!.status, x!.trade_id, d.placed.length, d.closed.length, d.moved.length], ['paper', 'closed', null, 0, 0, 0]);

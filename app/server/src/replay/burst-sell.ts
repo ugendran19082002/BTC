@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { rows } from '../db/pool.js';
 import { USDINR } from '../domain/score.js';
-import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
+import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots } from '../strategy/burst-buy.js';
 import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, type BurstSell } from '../strategy/burst-sell.js';
 import { measureBurst } from '../trading/burst-buy.js';
 import { burstSellMoney } from '../trading/burst-sell.js';
@@ -10,54 +10,48 @@ import { countsForBurst, replayBurstDeps, type BurstHit, type BurstReplayDeps } 
 
 /**
  * Burst sells in the replay (owner, 17 Dec 2026: "replay screen add sell burst enable button"): a session day's burst sales
- * worked out from the replayed closes of every account, as the paper desk makes them (`trading/burst-sell.ts`) -- the burst
- * buy's rules' hits, windows and checks, the first to pass sold, that side again only after the re-arm; the other side's
+ * worked out from the replayed closes of every account, as the paper desk makes them (`trading/burst-sell.ts`) -- the sell's
+ * own hits, window and checks (17 Dec 2026), that side again only after the re-arm; the other side's
  * deep option at the bid; walked through its offers with `sellExitAt`, the lowest so far kept for the stop.
  *
  * The setting is the one kept now, whether or not it is switched on: the Replay screen's own switch asks for it. Nothing is
  * written. The offer of each look is the book's (10-second, or the 1-minute board before 30 Nov); depth is not modelled.
  */
-export type SellReplayDeps = Pick<BurstReplayDeps, 'flow' | 'book' | 'now'> & {
+export type SellReplayDeps = Pick<BurstReplayDeps, 'flow' | 'book' | 'now' | 'iv'> & {
   /** A contract's offers since `after` (exclusive), oldest first. */
   offers: (symbol: string, after: number, upTo: number) => Promise<{ at: number; ask: number | null; spot: number | null }[]>;
 };
 /** One account's sale; or, with no account, a burst not sold and why. */
 export type BurstSellReplayRow = {
-  account: number | null; ruleNo: BurstRuleNo; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; sellAt: number; hits: number;
-  flow: number; blow: number | null; move4h: number | null; vol: number | null;
+  account: number | null; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; sellAt: number; hits: number;
+  flow: number; blow: number | null; move4h: number | null; vol: number | null; move15: number | null; iv: number | null;
   /** `open`: sold, not bought back yet (today, still trading). */
   status: 'sold' | 'open' | 'skipped'; skipWhy: string | null;
   strike: number | null; delta: number | null; lots: number; leverage: number; marginInr: number;
   entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null; netInr: number; chargesInr: number;
 };
 
-export async function replayBurstSellDay(hits: readonly BurstHit[], setting: BurstSell, rules: Record<BurstRuleNo, BurstBuy>, accounts: readonly number[], d: SellReplayDeps): Promise<BurstSellReplayRow[]> {
+export async function replayBurstSellDay(hits: readonly BurstHit[], setting: BurstSell, accounts: readonly number[], d: SellReplayDeps): Promise<BurstSellReplayRow[]> {
   const s = keptBurstSell(setting);
-  const following: BurstRuleNo[] = s.bursts === 'both' ? [1, 2] : [s.bursts];
-  const counters = { 1: new BurstCounter(), 2: new BurstCounter() } as const;
-  const triggers: { ruleNo: BurstRuleNo; burst: 'CE' | 'PE'; at: number; hits: number; sellAt: number }[] = [];
+  const counter = new BurstCounter();
+  const triggers: { burst: 'CE' | 'PE'; at: number; hits: number; sellAt: number }[] = [];
   for (const h of hits.filter((x) => countsForBurst(x.by)).sort((a, b) => a.at - b.at)) {
-    for (const no of following) {
-      const { hits: need, windowMin, rearmMin } = rules[no];
-      const r = counters[no].note(h.at, h.side, { hits: need, windowMin, rearmMin, lastEntry: s.lastEntry, firstEntry: s.firstEntry ?? null });
-      if (r.trigger) triggers.push({ ruleNo: no, burst: h.side, at: h.at, hits: r.hits, sellAt: r.buyAt });
-    }
+    const r = counter.note(h.at, h.side, { hits: s.hits, windowMin: s.windowMin, rearmMin: s.rearmMin, lastEntry: s.lastEntry, firstEntry: s.firstEntry ?? null });
+    if (r.trigger) triggers.push({ burst: h.side, at: h.at, hits: r.hits, sellAt: r.buyAt });
   }
-  // In the order the desk judges them: by the minute, rule 1 a second before rule 2.
-  triggers.sort((a, b) => a.sellAt - b.sellAt || a.ruleNo - b.ruleNo || a.at - b.at);
   const out: BurstSellReplayRow[] = [];
   for (const t of triggers) {
-    const { burst, sellAt, ruleNo } = t;
+    const { burst, sellAt } = t;
     // This burst sold already: nothing more, and no record of it.
     if (out.some((r) => r.status !== 'skipped' && r.burst === burst && r.triggerAt >= t.at - s.rearmMin * 60_000 && r.triggerAt <= t.at)) continue;
     const m = await measureBurst(d, burst, sellAt);
     const side = sellSideOf(burst);
     const base = {
-      ruleNo, burst, side, triggerAt: t.at, sellAt, hits: t.hits, flow: m.flow, blow: m.blow, move4h: m.move4h, vol: m.vol, leverage: s.leverage,
+      burst, side, triggerAt: t.at, sellAt, hits: t.hits, flow: m.flow, blow: m.blow, move4h: m.move4h, vol: m.vol, move15: m.move15, iv: m.iv, leverage: s.leverage,
       strike: null, delta: null, lots: 0, marginInr: 0, entry: null, exitAt: null, exit: null, exitWhy: null, netInr: 0, chargesInr: 0,
     };
     const skip = (skipWhy: string) => { out.push({ ...base, account: null, status: 'skipped', skipWhy }); };
-    const failed = burstCheckFail(rules[ruleNo], { side: burst, flow: m.flow, blown: m.blown, surged: m.surged, moved: m.moved });
+    const failed = burstCheckFail(s, { side: burst, flow: m.flow, blown: m.blown, surged: m.surged, moved: m.moved, moved15: m.moved15, iv: m.iv });
     if (failed) { skip(failed); continue; }
     const k = pickSell(m.book, side, m.contract, s);
     if (!k) { skip(`no ${side} strike near ${sellDeltaWords(s)} with a bid on the book`); continue; }
@@ -97,17 +91,17 @@ async function exitOf(d: SellReplayDeps, symbol: string, s: BurstSell, entry: nu
 /** Kept in memory, as the burst buys are: a finished day with the same closes and the same settings is not worked out again. */
 const kept = new Map<string, { rows: BurstSellReplayRow[]; book10s: boolean }>();
 const KEEP_MAX = 500;
-export async function burstSellOfDay(day: string, hits: readonly BurstHit[], setting: BurstSell, rules: Record<BurstRuleNo, BurstBuy>, accounts: readonly number[], now = Date.now()): Promise<{ rows: BurstSellReplayRow[]; book10s: boolean }> {
+export async function burstSellOfDay(day: string, hits: readonly BurstHit[], setting: BurstSell, accounts: readonly number[], now = Date.now()): Promise<{ rows: BurstSellReplayRow[]; book10s: boolean }> {
   const own = { ...keptBurstSell(setting), on: true };
-  const key = createHash('sha256').update(JSON.stringify([day, hits.filter((h) => countsForBurst(h.by)).map((h) => [h.at, h.side]).sort(), own, rules, accounts])).digest('hex');
+  const key = createHash('sha256').update(JSON.stringify([day, hits.filter((h) => countsForBurst(h.by)).map((h) => [h.at, h.side]).sort(), own, accounts])).digest('hex');
   const hit = kept.get(key);
   if (hit) return hit;
   const deps = await replayBurstDeps(day, () => now);
   const table = deps.book10s ? 'option_quotes_10s' : 'option_snapshots_1m';
   const r = {
     book10s: deps.book10s,
-    rows: await replayBurstSellDay(hits, own, rules, accounts, {
-      flow: deps.flow, book: deps.book, now: deps.now,
+    rows: await replayBurstSellDay(hits, own, accounts, {
+      flow: deps.flow, book: deps.book, now: deps.now, ...(deps.iv ? { iv: deps.iv } : {}),
       offers: async (symbol, after, upTo) => (await rows<{ at: string; ask: number | null; spot: number | null }>(
         `SELECT at, ask, spot FROM ${table} WHERE symbol = $1 AND at > $2 AND at <= $3 ORDER BY at`, [symbol, after, upTo])).map((x) => ({ at: Number(x.at), ask: x.ask, spot: x.spot })),
     }),

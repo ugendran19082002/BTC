@@ -806,22 +806,19 @@ export function registerDeskRoutes(app: FastifyInstance) {
    * following it (its own menu since 15 Dec); off until set, paper or live. `POST` the setting, checked, then kept;
    * refused (400) with the reason. `GET` the setting, the desk-wide hits now on each side within its window and each
    * side's last trigger, and every account's buys of the last `days` session days (1 to 31, default 1: today's), newest
-   * first, with their totals. `?rule=2` (GET and POST): the second rule (15 Dec 2026), which buys a side only where rule 1
-   * has not bought it within rule 1's re-arm.
+   * first, with their totals. One rule since 17 Dec 2026 (the second rule, 15–17 Dec, removed; its records are still listed).
    */
   app.get('/api/desk/burst-buy', async (req) => {
     const svc = tradingService();
-    // `rule=2`: the second rule's setting and its own hits; the buys listed are both rules' either way.
-    const rule = Number((req.query as { rule?: string } | null)?.rule) === 2 ? 2 : 1;
-    const setting = rule === 2 ? svc.burstBuy2Setting : svc.burstBuySetting;
+    const setting = svc.burstBuySetting;
     const at = Date.now();
     const days = Math.min(31, Math.max(1, Number((req.query as { days?: string } | null)?.days ?? 1) || 1));
     const sessionStart = Date.parse(`${new Date(at + 12 * 3_600_000).toISOString().slice(0, 10)}T12:00:00Z`) - 86_400_000;
     const buys = await burstRows(null, sessionStart - (days - 1) * 86_400_000, at + 1);
     const w = burstWatch();
-    const c = rule === 2 ? w?.counter2 : w?.counter;
+    const c = w?.counter;
     return {
-      rule, setting,
+      setting,
       reading: {
         at, watching: w !== null,
         hits: { CE: c?.count('CE', at, setting.windowMin) ?? 0, PE: c?.count('PE', at, setting.windowMin) ?? 0 },
@@ -832,15 +829,17 @@ export function registerDeskRoutes(app: FastifyInstance) {
     };
   });
   app.post('/api/desk/burst-buy', async (req, reply) => {
-    const res = await tradingService().setBurstBuy(req.body ?? null, Number((req.query as { rule?: string } | null)?.rule) === 2 ? 2 : 1);
+    // A page from before 17 Dec 2026 saving its second rule: refused, so it can never overwrite the one rule.
+    if ((req.query as { rule?: string } | null)?.rule !== undefined) return refuse(reply, 400, { error: 'There is one burst buy rule now (rule 2 was removed on 17 Dec 2026): reload the page.' });
+    const res = await tradingService().setBurstBuy(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.burstBuy };
   });
 
   /*
    * The burst sell (17 Dec 2026, strategy/burst-sell.ts, trading/burst-sell.ts): one setting for the whole desk, on
-   * paper or live (a real sale on each account's desk); off until set. `GET` the setting, the hits now on each side for each of the
-   * burst buy's rules it follows, BTC's spot (for the margin and the close-out at the leverage), each running account with the
+   * paper or live (a real sale on each account's desk); off until set. `GET` the setting, the hits now on each side on its own
+   * trigger (17 Dec 2026; null when not watching), BTC's spot (for the margin and the close-out at the leverage), each running account with the
    * free balance its desk last read (no call to Delta here), and the sales of the last `days` session days (1 to 31, default
    * 1: today's), newest first; the totals are those of the setting's mode alone, so paper money is never added to real.
    */
@@ -853,7 +852,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const [sales, spot] = await Promise.all([burstSellRows(sessionStart - (days - 1) * 86_400_000, at + 1), spotNow(at)]);
     const w = burstSellWatch();
     return {
-      setting, reading: { at, spot, watching: w !== null, rules: w?.reading(at) ?? [] },
+      setting, reading: { at, spot, watching: w !== null, trigger: w?.reading(at) ?? null },
       accounts: tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, freeUsd: d.lastBalanceUsd })),
       usdInr: USDINR, days, sales, totals: burstSellTotals(sales.filter((x) => x.mode === setting.mode)),
     };

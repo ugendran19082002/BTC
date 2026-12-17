@@ -434,24 +434,48 @@ test('[critical] the volume check (owner: "+ volume check (> 3.5 times)"): the l
   await query('DELETE FROM burst_buys');
 });
 
-test('[critical] rule 2 "also buy on rule 1\'s bursts" (owner, 16 Dec 2026): on, rule 2 buys the side rule 1 bought, on top; off or missing, skipped; kept only when on', async () => {
+test('[critical] the 15-minute move and IV checks (owner, 17 Dec 2026: "Best B ... IV ≤ 80%, BTC 15-min move ≤ 1%"): over a line: skipped, said; off or not measured: bought; the figures kept; one rule, the second rule\'s key not read', async () => {
+  assert.equal(B.BURST_MOVE15_MIN, 15);
+  assert.equal(B.BURST_BUY_DEFAULT.move15Max, null);
+  assert.equal(B.BURST_BUY_DEFAULT.ivMax, null);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, move15Max: 1, ivMax: 80 }), []);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, move15Max: 25 }), ['The 15-minute move line is 0% to 20%, or off.']);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, ivMax: 0 }), ['The IV line is 1% to 500%, or off.']);
+  assert.deepEqual([B.keptBurstBuy({ ...rule, move15Max: 1, ivMax: 80 }).move15Max, B.keptBurstBuy({ ...rule, move15Max: 1, ivMax: 80 }).ivMax], [1, 80]);
+  const { move15Max: _a, ivMax: _b, ...before } = { ...rule, move15Max: 1, ivMax: 80 };
+  assert.deepEqual([B.keptBurstBuy(before as typeof rule).move15Max, B.keptBurstBuy(before as typeof rule).ivMax], [null, null], 'a setting from before the lines: off');
+  assert.equal('alsoRule1' in B.keptBurstBuy({ ...rule, alsoRule1: true } as typeof rule), false, 'the second rule\'s switch is not kept');
+  assert.equal('BURST_BUY_2_KEY' in B, false, 'one rule: no second key');
+  assert.equal(B.burstCheckFail({ ...rule, flowMax: null, move15Max: 1, ivMax: 80 }, { side: 'PE', flow: 0, blown: null, surged: null, moved: null, moved15: 1.4, iv: 70 }),
+    'jumped: BTC already down 1.40% in the last 15 minutes, over 1%');
+  assert.equal(B.burstCheckFail({ ...rule, flowMax: null, move15Max: 1, ivMax: 80 }, { side: 'CE', flow: 0, blown: null, surged: null, moved: null, moved15: 0.5, iv: 85.25 }), 'IV 85.3% (at the money), over 80%');
+  assert.equal(B.burstCheckFail({ ...rule, flowMax: null, move15Max: 1, ivMax: 80 }, { side: 'CE', flow: 0, blown: null, surged: null, moved: null }), null, 'not measured: not checked');
+
   await W.burstSchema();
   await query('DELETE FROM burst_buys');
-  const e = IST('2026-12-15', '10:36');
-  const r1 = { ...rule, hits: 100, windowMin: 3, flowMax: 7, legs: [{ lots: 3, targetPct: null, stopPct: 50, holdMin: null, trail: null }] };
-  const r2 = { ...rule, hits: 100, windowMin: 5, flowMax: 7, delta: 0.7, alsoRule1: true, legs: [{ lots: 5, targetPct: 50, stopPct: 40, holdMin: null, trail: null }] };
+  const e = IST('2026-12-15', '10:03'), back = e - 15 * 60_000 + 10_000;
+  const then = BOOK.map((r) => ({ ...r, spot: 45_000 })), now = BOOK.map((r) => ({ ...r, spot: 45_540 }));   // BTC +1.20% in 15 minutes
+  let iv: number | null = 72;
   const w = W.startBurstWatch({
-    now: () => e, inCharge: () => true, book: async () => BOOK, quotes: async () => [], flow: calm,
-    accounts: () => [{ id: 1, rule: r1, rule2: r2 }],
+    now: () => e, inCharge: () => true, flow: calm, quotes: async () => [], iv: async () => iv,
+    accounts: () => [{ id: 1, rule: { ...rule, move15Max: 1 } }, { id: 2, rule: { ...rule, move15Max: 1.5, ivMax: 70 } }, { id: 3, rule: { ...rule, move15Max: 1.5, ivMax: 80 } }],
+    book: async (at) => (at === back ? then : now),
   });
-  await w.buy('CE', e - 30_000, 100, e, 1);
-  await w.buy('CE', e - 30_000, 100, e, 2);
-  const got = await rows<{ rule_no: number; status: string; lots: number | null }>('SELECT rule_no, status, lots FROM burst_buys ORDER BY rule_no, id');
-  assert.deepEqual(got.map((x) => [x.rule_no, x.status, x.lots]), [[1, 'open', 3], [2, 'open', 5]], 'both bought the same burst');
-  assert.deepEqual(B.burstBuyProblems({ ...r2, alsoRule1: 'yes' }), ["Also on rule 1's bursts is on or off."]);
-  assert.equal(B.keptBurstBuy(r2).alsoRule1, true);
-  assert.equal('alsoRule1' in B.keptBurstBuy({ ...r2, alsoRule1: false }), false, 'off: nothing kept');
-  assert.equal('alsoRule1' in B.keptBurstBuy(rule), false);
+  await w.buy('CE', e - 30_000, 100, e);
+  const got = await rows<{ a: string; status: string; skip_why: string | null; move15: number | null; iv: number | null; rule_no: number }>(
+    'SELECT broker_account_id AS a, status, skip_why, move15, iv, rule_no FROM burst_buys ORDER BY broker_account_id');
+  assert.deepEqual(got.map((x) => [Number(x.a), x.status, x.move15, x.iv, x.rule_no]), [[1, 'skipped', 1.2, 72, 1], [2, 'skipped', 1.2, 72, 1], [3, 'open', 1.2, 72, 1]]);
+  assert.equal(got[0]!.skip_why, 'jumped: BTC already up 1.20% in the last 15 minutes, over 1%');
+  assert.equal(got[1]!.skip_why, 'IV 72.0% (at the money), over 70%');
+  const listed = (await W.burstRows(3, e - 60_000, e + 1))[0]!;
+  assert.deepEqual([listed.move15, listed.iv], [1.2, 72]);
+  // No IV on the record: not measured, bought.
+  await query('DELETE FROM burst_buys');
+  iv = null;
+  await w.buy('CE', e - 30_000, 100, e);
+  assert.deepEqual((await rows<{ status: string; iv: number | null }>('SELECT status, iv FROM burst_buys WHERE broker_account_id = 2')).map((x) => [x.status, x.iv]), [['open', null]]);
+  w.stop();
+  await query('DELETE FROM burst_buys');
 });
 
 test('[critical] first burst a side only, on the desk: the side\'s second trigger of the rule this session skipped, said; the other side and the next session bought; off, bought again', async () => {
@@ -465,7 +489,7 @@ test('[critical] first burst a side only, on the desk: the side\'s second trigge
   await w.buy('CE', e2 - 30_000, 100, e2);
   const got = await rows<{ status: string; skip_why: string | null }>('SELECT status, skip_why FROM burst_buys ORDER BY trigger_at');
   assert.deepEqual(got.map((x) => x.status), ['open', 'skipped']);
-  assert.equal(got[1]!.skip_why, 'first burst a side only: rule 1 already had a CE burst this session (trigger 12:01)');
+  assert.equal(got[1]!.skip_why, 'first burst a side only: already a CE burst this session (trigger 12:01)');
   // The next session: not held back by today's (its own contract is not on this test's book, so it says that instead).
   const next = IST('2026-12-16', '09:00');
   await w.buy('CE', next - 30_000, 100, next);
@@ -560,48 +584,6 @@ test('[critical] the first buy (16 Dec 2026: "last buy time iruku first buy time
   assert.deepEqual(B.burstBuyProblems({ ...rule, firstEntry: '07:00' }), []);
   assert.match(B.burstBuyProblems({ ...rule, firstEntry: '17:25' }).join(' '), /first buy comes before the last buy/);
   assert.match(B.burstBuyProblems({ ...rule, firstEntry: '7am' }).join(' '), /first buy is a time/);
-});
-
-test('[critical] the second rule (owner: Wide + Mid): its own hits and setting; a side rule 1 bought within its re-arm is not bought twice; where rule 1 did not buy, rule 2 buys; each record says its rule', async () => {
-  await W.burstSchema();
-  await query('DELETE FROM burst_buys');
-  const e = IST('2026-12-15', '10:36');
-  const r1 = { ...rule, hits: 100, windowMin: 3, flowMax: 7, legs: [{ lots: 3, targetPct: 300, stopPct: 50, holdMin: null, trail: null }, { lots: 3, targetPct: null, stopPct: 50, holdMin: null, trail: null }] };
-  const r2 = { ...rule, hits: 100, windowMin: 5, flowMax: 4, delta: 0.7, legs: [{ lots: 6, targetPct: 50, stopPct: 50, holdMin: null, trail: null }] };
-  let now = e - 60_000;
-  let r1on = true;
-  const w = W.startBurstWatch({
-    now: () => now, inCharge: () => true, book: async () => BOOK, quotes: async () => [], flow: calm,
-    accounts: () => [{ id: 1, rule: { ...r1, on: r1on }, rule2: r2 }],
-  });
-  // Rule 1 bought CE at 10:36: rule 2's CE at the same minute is not bought; rule 2 counted on its own.
-  await w.buy('CE', e - 30_000, 100, e, 1);
-  await w.buy('CE', e - 30_000, 100, e, 2);
-  let got = await rows<{ rule_no: number; status: string; skip_why: string | null; lots: number | null }>('SELECT rule_no, status, skip_why, lots FROM burst_buys ORDER BY rule_no, leg NULLS FIRST, id');
-  assert.deepEqual(got.map((x) => [x.rule_no, x.status, x.lots]), [[1, 'open', 3], [1, 'open', 3], [2, 'skipped', null]]);
-  assert.equal(got[2]!.skip_why, 'rule 1 bought CE on this account (trigger 10:35): not bought twice');
-  // PE: rule 1 did not buy it (off) -- rule 2 buys, its own row, at its delta.
-  r1on = false;
-  await w.buy('PE', e - 30_000, 100, e, 2);
-  got = await rows('SELECT rule_no, status, lots, skip_why FROM burst_buys WHERE side = \'PE\'');
-  assert.deepEqual(got.map((x) => [x.rule_no, x.status]), [[2, 'skipped']], 'rule 2 judged PE itself (rule 1 had not bought it)');
-  assert.match(String(got[0]!.skip_why), /^no PE strike/, 'the test book has no put: the only reason left');
-  // Rule 1's CE buy older than its re-arm (30 min): rule 2 may buy CE again.
-  await query('DELETE FROM burst_buys');
-  await w.buy('CE', e - 40 * 60_000, 100, e - 40 * 60_000 + 30_000, 1);
-  await query('UPDATE burst_buys SET trigger_at = $1', [e - 40 * 60_000]);
-  r1on = true;
-  await w.buy('CE', e - 30_000, 100, e, 2);
-  got = await rows('SELECT rule_no, status, lots FROM burst_buys WHERE rule_no = 2');
-  assert.deepEqual(got.map((x) => [x.rule_no, x.status, x.lots]), [[2, 'open', 6]]);
-  assert.equal((await W.burstRows(1, e - 60_000, e + 1))[0]!.ruleNo, 2);
-  // The hits: rule 1 (3 min) and rule 2 (5 min) each counted, each triggering its own buy -- rule 2's a moment after rule 1's.
-  await query('DELETE FROM burst_buys');
-  for (let i = 0; i < 100; i++) w.noteClose(e - 90_000 + i * 500, 'PE', 'stop_loss', null);
-  assert.equal(w.counter.lastTrigger('PE') !== null, true);
-  assert.equal(w.counter2.lastTrigger('PE') !== null, true);
-  w.stop();
-  await query('DELETE FROM burst_buys');
 });
 
 test('[critical] live: each row its own buy on the desk at the offer + 2%, its fill what it cost; at its exit the desk closes it, at the close\'s fill; refused or not filled: said, nothing followed', async () => {

@@ -7,7 +7,7 @@ import { rows } from '../../db/pool.js';
 import { EXIT_KINDS, realSignals, realTrades, type ExitKind } from '../../replay/real.js';
 import { sumReal, sumReplay, type ReplaySkips, type SignalCompare } from '../../replay/skip-reasons.js';
 import type { SignalCounts } from '../../strategy/signal-reasons.js';
-import { BURST_BUY_2_KEY, BURST_BUY_KEY, parseBurstBuy } from '../../strategy/burst-buy.js';
+import { BURST_BUY_KEY, parseBurstBuy } from '../../strategy/burst-buy.js';
 import { burstOfDay, type BurstAccount, type BurstReplayRow } from '../../replay/burst.js';
 import { BURST_SELL_KEY, parseBurstSell } from '../../strategy/burst-sell.js';
 import { burstSellOfDay, burstSellSum, type BurstSellReplayRow } from '../../replay/burst-sell.js';
@@ -203,14 +203,14 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     if ('error' in p) return refuse(reply, 404, p);
     const [trades, saved, st] = await Promise.all([
       replayTrades(range.from, range.to, null, p.pick), replayDays(range.from, range.to, null, p.pick),
-      rows<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key LIKE 'signal_burst_buy%'"),
+      rows<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key = $1 OR key LIKE $1 || '@%'", [BURST_BUY_KEY]),
     ]);
     // As the desk reads it: the desk-wide setting, else the account's own.
     const settingOf = (key: string, id: number) => {
       const v = st.find((r) => r.key === key)?.value ?? st.find((r) => r.key === `${key}@${id}`)?.value ?? null;
       return v === null ? null : parseBurstBuy(v);
     };
-    const accs: BurstAccount[] = all.map((id) => ({ id, rule: settingOf(BURST_BUY_KEY, id), rule2: settingOf(BURST_BUY_2_KEY, id) }));
+    const accs: BurstAccount[] = all.map((id) => ({ id, rule: settingOf(BURST_BUY_KEY, id) }));
     const now = Date.now();
     const days = [];
     for (const d of daysOf(range.from, range.to)) {
@@ -223,7 +223,7 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     }
     return {
       from: range.from, to: range.to, account, with: p.with, accounts: all,
-      rules: { 1: accs[0]?.rule ?? null, 2: accs[0]?.rule2 ?? null },
+      rule: accs[0]?.rule ?? null,
       days, totals: burstSum(days.flatMap((d) => d.rows)),
     };
   });
@@ -242,16 +242,15 @@ export function registerReplayRoutes(app: FastifyInstance): void {
     if ('error' in p) return refuse(reply, 404, p);
     const [trades, saved, st] = await Promise.all([
       replayTrades(range.from, range.to, null, p.pick), replayDays(range.from, range.to, null, p.pick),
-      rows<{ key: string; value: string }>('SELECT key, value FROM settings WHERE key = ANY($1)', [[BURST_SELL_KEY, BURST_BUY_KEY, BURST_BUY_2_KEY]]),
+      rows<{ key: string; value: string }>('SELECT key, value FROM settings WHERE key = $1', [BURST_SELL_KEY]),
     ]);
-    const kept = (key: string) => st.find((r) => r.key === key)?.value ?? null;
-    const setting = parseBurstSell(kept(BURST_SELL_KEY)), rules = { 1: parseBurstBuy(kept(BURST_BUY_KEY)), 2: parseBurstBuy(kept(BURST_BUY_2_KEY)) };
+    const setting = parseBurstSell(st[0]?.value ?? null);
     const now = Date.now();
     const days = [];
     for (const d of daysOf(range.from, range.to)) {
       const counted = [...new Set(saved.filter((x) => x.day === d).map((x) => x.account))].sort((a, b) => a - b);
       if (!counted.length) { days.push({ day: d, counted, book: null, rows: [] as BurstSellReplayRow[], ...burstSellSum([]) }); continue; }
-      const r = await burstSellOfDay(d, trades.filter((t) => t.day === d).map((t) => ({ at: t.exitAt, side: t.side, by: t.by })), setting, rules, all, now);
+      const r = await burstSellOfDay(d, trades.filter((t) => t.day === d).map((t) => ({ at: t.exitAt, side: t.side, by: t.by })), setting, all, now);
       const shown = account === null ? r.rows : r.rows.filter((x) => x.account === null || x.account === account);
       days.push({ day: d, counted, book: r.book10s ? '10s' as const : '1m' as const, rows: shown, ...burstSellSum(shown) });
     }
@@ -349,16 +348,13 @@ export function registerReplayRoutes(app: FastifyInstance): void {
   });
 }
 
-/** The money of some burst rows: net, loss, buys (an account's trigger bought), rows bought (`legRows`), wins, skipped; and per rule. */
+/** The money of some burst rows: net, loss, buys (an account's trigger bought), rows bought (`legRows`), wins, skipped. */
 export function burstSum(xs: readonly BurstReplayRow[]) {
-  const one = (ys: readonly BurstReplayRow[]) => {
-    const got = ys.filter((x) => x.status !== 'skipped');
-    const key = (x: BurstReplayRow) => `${x.account}|${x.ruleNo}|${x.side}|${x.triggerAt}`;
-    return {
-      net: got.reduce((n, x) => n + x.netInr, 0), loss: got.reduce((n, x) => n + Math.min(0, x.netInr), 0),
-      buys: new Set(got.map(key)).size, legRows: got.length, wins: got.filter((x) => x.netInr > 0).length,
-      open: got.filter((x) => x.status === 'open').length, skipped: new Set(ys.filter((x) => x.status === 'skipped').map(key)).size,
-    };
+  const got = xs.filter((x) => x.status !== 'skipped');
+  const key = (x: BurstReplayRow) => `${x.account}|${x.side}|${x.triggerAt}`;
+  return {
+    net: got.reduce((n, x) => n + x.netInr, 0), loss: got.reduce((n, x) => n + Math.min(0, x.netInr), 0),
+    buys: new Set(got.map(key)).size, legRows: got.length, wins: got.filter((x) => x.netInr > 0).length,
+    open: got.filter((x) => x.status === 'open').length, skipped: new Set(xs.filter((x) => x.status === 'skipped').map(key)).size,
   };
-  return { ...one(xs), byRule: { 1: one(xs.filter((x) => x.ruleNo === 1)), 2: one(xs.filter((x) => x.ruleNo === 2)) } };
 }

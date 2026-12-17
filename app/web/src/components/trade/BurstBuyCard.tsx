@@ -25,7 +25,9 @@ export { sizeWords };
 type TrailUnit = BurstTrail['unit'];
 /** `accounts`: the row's accounts; null: every account. */
 type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: TrailUnit; accounts: number[] | null };
-type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; alsoRule1?: boolean; legs: LegDraft[];
+type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; legs: LegDraft[];
+  /** The 15-minute move and IV lines (17 Dec 2026); blank: not checked. Optional: a draft from before them reads as blank. */
+  move15Max?: string; ivMax?: string;
   /** The late trail: on, from (HH:MM), % under the best since then. Optional: a draft from before it reads as off. */
   late?: { on: boolean; at: string; pct: string };
   firstOnly?: boolean;
@@ -43,7 +45,8 @@ const toLeg = (l: BurstLeg): LegDraft => ({
 });
 const toDraft = (s: BurstBuySetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null), volMax: str(s.volMax ?? null),
-  delta: String(s.delta), lastEntry: s.lastEntry, alsoRule1: s.alsoRule1 === true, legs: s.legs.map(toLeg),
+  move15Max: str(s.move15Max ?? null), ivMax: str(s.ivMax ?? null),
+  delta: String(s.delta), lastEntry: s.lastEntry, legs: s.legs.map(toLeg),
   late: { on: !!s.lateTrail, at: s.lateTrail?.at ?? LATE_AT, pct: String(s.lateTrail?.pct ?? LATE_PCT) }, firstOnly: s.firstOnly === true,
   size: sizeDraftOf(s.sizeByTime, SIZE_BANDS),
   firstEntry: s.firstEntry ?? '',
@@ -68,6 +71,9 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   if (!blank(d.blowMax) && !within(d.blowMax, 0, 10_000)) return { setting: null, why: 'The blown-up line is 0% to 10,000%, or blank (not checked).' };
   if (!blank(d.moveMax) && !within(d.moveMax, 0, 50)) return { setting: null, why: 'The 4-hour move line is 0% to 50%, or blank (not checked).' };
   if (!blank(d.volMax) && !within(d.volMax, 0.5, 100)) return { setting: null, why: 'The volume line is 0.5 to 100 times, or blank (not checked).' };
+  const move15 = d.move15Max ?? '', iv = d.ivMax ?? '';
+  if (!blank(move15) && !within(move15, 0, 20)) return { setting: null, why: 'The 15-minute move line is 0% to 20%, or blank (not checked).' };
+  if (!blank(iv) && !within(iv, 1, 500)) return { setting: null, why: 'The IV line is 1% to 500%, or blank (not checked).' };
   if (!within(d.delta, 0.1, 0.95)) return { setting: null, why: 'The delta is 0.10 to 0.95.' };
   if (!HM.test(d.lastEntry)) return { setting: null, why: 'The last buy is a time, HH:MM.' };
   const first = (d.firstEntry ?? '').trim();
@@ -111,7 +117,8 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   return {
     setting: {
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin), flowMax: blank(d.flowMax) ? null : n(d.flowMax),
-      blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), ...(d.alsoRule1 ? { alsoRule1: true } : {}),
+      blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax),
+      move15Max: blank(move15) ? null : n(move15), ivMax: blank(iv) ? null : n(iv),
       ...(d.late?.on ? { lateTrail: { at: d.late.at, pct: n(d.late.pct) } } : {}), ...(d.firstOnly ? { firstOnly: true } : {}),
       ...(size?.bands ? { sizeByTime: size.bands } : {}),
       delta: n(d.delta), legs, lastEntry: d.lastEntry, ...(first ? { firstEntry: first } : {}),
@@ -137,9 +144,9 @@ export const legWords = (l: BurstLeg, accounts: Names = []) => {
 export const burstBuyWords = (s: BurstBuySetting) => {
   const total = s.legs.reduce((t, l) => t + l.lots, 0);
   const own = s.legs.some((l) => l.accounts?.length);
-  return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}${s.moveMax == null ? '' : ` and BTC has not already moved over ${s.moveMax}% toward the side in the last 4 hours`}${s.volMax == null ? '' : ` and the last 15 minutes' volume is not over ${s.volMax}× its 4-hour normal`}, ` +
+  return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}${s.moveMax == null ? '' : ` and BTC has not already moved over ${s.moveMax}% toward the side in the last 4 hours`}${s.volMax == null ? '' : ` and the last 15 minutes' volume is not over ${s.volMax}× its 4-hour normal`}${s.move15Max == null ? '' : ` and BTC has not already moved over ${s.move15Max}% toward the side in the last 15 minutes`}${s.ivMax == null ? '' : ` and the at-the-money IV is not over ${s.ivMax}%`}, ` +
     `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, at the offer${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
-    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; ${s.firstEntry ? `no buy before ${s.firstEntry} or ` : 'no buy '}from ${s.lastEntry}.${s.alsoRule1 ? ' Also on bursts rule 1 has bought, on top of its buy.' : ''}` +
+    `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; ${s.firstEntry ? `no buy before ${s.firstEntry} or ` : 'no buy '}from ${s.lastEntry}.` +
     `${s.lateTrail ? ` From ${s.lateTrail.at}, a row still held is sold ${s.lateTrail.pct}% under its best bid since then.` : ''}` +
     `${s.firstOnly ? ' Only the first burst a side in a session is bought.' : ''}` +
     `${s.sizeByTime?.length ? ` Lots by time: ${sizeWords(s.sizeByTime)}.` : ''}`;
@@ -234,9 +241,9 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
   );
 }
 
-function Now({ v, rule }: { v: BurstBuyView; rule?: 1 | 2 }) {
+function Now({ v }: { v: BurstBuyView }) {
   const s = v.setting, r = v.reading;
-  return <HitsNow label="Burst buy now" title={rule === 2 ? 'Rule 2' : undefined} need={s.hits} windowMin={s.windowMin} hits={r.hits} last={r.lastTrigger} watching={r.watching} note={s.on ? undefined : 'rule off'} />;
+  return <HitsNow label="Burst buy now" need={s.hits} windowMin={s.windowMin} hits={r.hits} last={r.lastTrigger} watching={r.watching} note={s.on ? undefined : 'rule off'} />;
 }
 
 /** What the buys came to: the net, what is open, how many won, how many bursts were not bought. */
@@ -264,7 +271,7 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
   const badges = (b: BurstBuyRow) => (
     <>
       {b.mode === 'live' && <span className="ml-1 rounded bg-[var(--down)] px-1 text-[10px] font-semibold text-background">LIVE</span>}
-      {b.ruleNo === 2 && <span title="The second rule" className="ml-1 rounded border border-solid border-border px-1 text-[10px] font-semibold">R2</span>}
+      {b.ruleNo === 2 && <span title="The second rule (15–17 Dec 2026, since removed)" className="ml-1 rounded border border-solid border-border px-1 text-[10px] font-semibold">R2</span>}
     </>
   );
   const when = (b: BurstBuyRow) => <>{clock(b.triggerAt)}{v.days > 1 && <span className="text-muted-foreground"> {new Date(b.triggerAt + 19_800_000).toISOString().slice(5, 10)}</span>}</>;
@@ -273,7 +280,7 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
       <ul aria-label="Burst buys" className="m-0 grid list-none gap-2 p-0">
         {v.buys.map((b) => {
           const head = <>{when(b)} · {nameOf(b.account)} · {b.side}{badges(b)}</>;
-          const checks = `Hits ${b.hits} · flow ${b.flow === null ? '—' : b.flow.toFixed(2)} · 07:00 Δ0.14 ${pctOr(b.blow, 0)} · BTC 4h ${pctOr(b.move4h, 2)} · vol × ${b.vol == null ? '—' : b.vol.toFixed(2)}`;
+          const checks = `Hits ${b.hits} · flow ${b.flow === null ? '—' : b.flow.toFixed(2)} · 07:00 Δ0.14 ${pctOr(b.blow, 0)} · BTC 4h ${pctOr(b.move4h, 2)} · BTC 15m ${pctOr(b.move15, 2)} · vol × ${b.vol == null ? '—' : b.vol.toFixed(2)} · IV ${b.iv == null ? '—' : `${b.iv.toFixed(1)}%`}`;
           if (b.status === 'skipped') return <TradeCard key={b.id} head={head} right={<span className="text-muted-foreground">Skipped</span>} pairs={[]} foot={<>{b.skipWhy ?? '—'}<br />{checks}</>} />;
           return (
             <TradeCard
@@ -297,7 +304,7 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
       <table aria-label="Burst buys" className="w-full border-collapse text-[12px]">
         <thead>
           <tr className="border-b border-solid border-border text-[11px] text-muted-foreground">
-            <th className={cell}>Trigger</th><th className={cell}>Account</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell} title="The side's 07:00 delta-0.14 strike, up since 07:00">07:00 Δ0.14</th><th className={cell} title="BTC's move toward the side over the 4 hours before the buy">BTC 4h</th><th className={cell} title="The last 15 minutes' volume per minute against the 4 hours before">Vol ×</th><th className={cell}>Strike</th>
+            <th className={cell}>Trigger</th><th className={cell}>Account</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell} title="The side's 07:00 delta-0.14 strike, up since 07:00">07:00 Δ0.14</th><th className={cell} title="BTC's move toward the side over the 4 hours before the buy">BTC 4h</th><th className={cell} title="BTC's move toward the side over the 15 minutes before the buy">BTC 15m</th><th className={cell} title="The last 15 minutes' volume per minute against the 4 hours before">Vol ×</th><th className={cell} title="The at-the-money IV at the buy">IV</th><th className={cell}>Strike</th>
             <th className={cell}>Lots</th><th className={cell}>Bought</th><th className={cell}>Stop now</th><th className={cell}>Sold</th><th className={cell}>Out by</th><th className={cn(cell, 'text-right')}>Net ₹</th>
           </tr>
         </thead>
@@ -312,7 +319,9 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
               <td className={cell}>{b.flow === null ? '—' : b.flow.toFixed(2)}</td>
               <td className={cell}>{pctOr(b.blow, 0)}</td>
               <td className={cell}>{pctOr(b.move4h, 2)}</td>
+              <td className={cell}>{pctOr(b.move15, 2)}</td>
               <td className={cell}>{b.vol == null ? '—' : b.vol.toFixed(2)}</td>
+              <td className={cell}>{b.iv == null ? '—' : `${b.iv.toFixed(1)}%`}</td>
               {b.status === 'skipped' ? (
                 <td className={cn(cell, 'text-muted-foreground')} colSpan={7}>Skipped: {b.skipWhy ?? '—'}</td>
               ) : (
@@ -360,13 +369,13 @@ export function BurstBuyStatus({ accounts = [] }: { accounts?: Names }) {
 }
 
 /**
- * The burst buy's setting card; `rule` 2: the second rule (15 Dec 2026, owner: Wide + Mid), its own setting and hits, which
- * buys a side only where rule 1 has not bought it within rule 1's re-arm. The buys of both rules are listed on rule 1's card.
+ * The burst buy's setting card: one rule for the whole desk (17 Dec 2026, owner: "rule 1 rul2 remove keep build alone buy
+ * burst"; the second rule's buys, 15–17 Dec, are still listed, marked R2).
  */
-export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; rule?: 1 | 2 }) {
+export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
   const [days, setDays] = useState<number>(1);
-  const { data, error, refresh } = usePoll(() => getBurstBuy(days, rule), 15_000, { deps: [days, rule] });
-  const who = rule === 2 ? 'Burst buy rule 2' : 'Burst buy';
+  const { data, error, refresh } = usePoll(() => getBurstBuy(days), 15_000, { deps: [days] });
+  const who = 'Burst buy';
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
@@ -382,7 +391,7 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
     if (!read.setting) return;
     setBusy(true); setRefusal(null);
     try {
-      const r = await saveBurstBuy(read.setting, rule);
+      const r = await saveBurstBuy(read.setting);
       setDraft(toDraft(r.setting));
       await refresh();
     } catch (e) {
@@ -396,7 +405,7 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
   return (
     <section aria-label={who} className="grid min-w-0 gap-2.5">
       <Switch
-        label={`${rule === 2 ? 'Burst buy — rule 2' : 'Burst buy'} (${live ? 'LIVE' : 'paper'})`} checked={draft.on} onCheckedChange={(v) => set({ on: v })} className="py-0"
+        label={`Burst buy (${live ? 'LIVE' : 'paper'})`} checked={draft.on} onCheckedChange={(v) => set({ on: v })} className="py-0"
         description={!draft.on ? 'Off: nothing is bought or written down.' : 'On: when the desk\'s sales on one side are stopped out together, that side is bought.'}
       />
       <div className="flex flex-wrap items-center gap-2">
@@ -407,18 +416,10 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
             : 'Paper: each buy is priced on the 10-second book and followed to its exit. No order is sent to Delta.'}
         </p>
       </div>
-      <Now v={data} rule={rule} />
-      {rule === 1 && <Totals v={data} />}
+      <Now v={data} />
+      <Totals v={data} />
       {draft.on && (
         <>
-          {rule === 2 && (
-            <Switch
-              label="Also buy on rule 1's bursts" checked={draft.alsoRule1 === true} onCheckedChange={(v) => set({ alsoRule1: v })} className="py-0"
-              description={draft.alsoRule1
-                ? 'On: when rule 1 has bought a side, rule 2 buys it too (its own checks still apply). More lots on those bursts.'
-                : 'Off: rule 2 skips a side rule 1 has bought within its “again after” minutes.'}
-            />
-          )}
           <div className="grid gap-2.5 lg:grid-cols-2">
             <Section title="When to buy" hint="How many of the desk's stops on one side make a burst, and between which times it is bought.">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
@@ -436,6 +437,8 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
                 <Field who={who} label="Blown up over" name="Blown up" hint="off" step={5} unit="%" value={draft.blowMax} onChange={(v) => set({ blowMax: v })} />
                 <Field who={who} label="BTC 4h move over" name="4h move" hint="off" step={0.1} unit="%" value={draft.moveMax} onChange={(v) => set({ moveMax: v })} />
                 <Field who={who} label="Volume over" name="Volume" hint="off" step={0.1} unit="×" value={draft.volMax} onChange={(v) => set({ volMax: v })} />
+                <Field who={who} label="BTC 15-min move over" name="15-min move" hint="off" step={0.1} unit="%" value={draft.move15Max ?? ''} onChange={(v) => set({ move15Max: v })} />
+                <Field who={who} label="IV over" name="IV" hint="off" step={1} unit="%" value={draft.ivMax ?? ''} onChange={(v) => set({ ivMax: v })} />
               </div>
             </Section>
           </div>
@@ -469,10 +472,8 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
               <Switch
                 label="First burst a side only" checked={draft.firstOnly === true} onCheckedChange={(v) => set({ firstOnly: v })} className="py-0"
                 description={draft.firstOnly
-                  ? `On: a side's second ${rule === 2 ? 'rule 2' : 'rule 1'} burst in the same session is skipped (like 16 Dec 12:37).`
-                  : rule === 2
-                    ? 'Off: every burst bought. (Replay, rule 2: on = −₹280 net, ₹2.0k less loss; only 2 such bursts so far.)'
-                    : 'Off: every burst bought. (Replay, rule 1: on = −₹7.5k: 4 Nov\'s second burst made +₹9.5k.)'}
+                  ? 'On: a side\'s second burst in the same session is skipped (like 16 Dec 12:37).'
+                  : 'Off: every burst bought. (Replay, rule 1: on = −₹7.5k: 4 Nov\'s second burst made +₹9.5k.)'}
               />
             </Section>
           </div>
@@ -486,18 +487,8 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
         why={read.why} refusal={refusal} dirty={!sameDraft(draft, kept)} busy={busy} can={read.setting !== null} danger={goingLive} saveLabel={goingLive ? 'Save — live orders' : 'Save'}
         onSave={() => void save()} onCancel={() => { setDraft(kept); setRefusal(null); }}
       />
-      {rule === 2 ? (
-        <p className="m-0 text-[11.5px] text-muted-foreground">
-          {kept.alsoRule1
-            ? 'Rule 2 also buys on bursts rule 1 has bought, on top of rule 1\'s buy (its own checks still apply).'
-            : 'Rule 2 buys a side only where rule 1 has not bought that side within rule 1\'s “again after” minutes.'} Its buys are listed under rule 1, marked R2.
-        </p>
-      ) : (
-        <>
-          <ListHead title="Buys, every account" label="Burst buys over" days={days} onDays={setDays} />
-          <Buys v={data} accounts={accounts} />
-        </>
-      )}
+      <ListHead title="Buys, every account" label="Burst buys over" days={days} onDays={setDays} />
+      <Buys v={data} accounts={accounts} />
     </section>
   );
 }

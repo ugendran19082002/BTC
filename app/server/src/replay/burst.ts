@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import { rows } from '../db/pool.js';
-import { burstMoney } from '../trading/burst-buy.js';
+import { atmIvAt, burstMoney, measureBurst } from '../trading/burst-buy.js';
 import {
-  BURST_MOVE_MIN, BURST_VOL_BASE_MIN, BurstCounter, blowFromOf, blowUpPct, burstCheckFail, burstExitAt, flowRising, keptBurstBuy, lateAt, legOnAccount, sizePctAt, sizedLots,
-  moveTowardPct, pickBurstStrike, sessionContract, sessionEndOf, spotOf, volumeSurge,
-  type BookRow, type BurstBuy, type BurstLeg, type BurstRuleNo, type FlowMinute,
+  BurstCounter, burstCheckFail, burstExitAt, keptBurstBuy, lateAt, legOnAccount, sizePctAt, sizedLots, pickBurstStrike, sessionEndOf,
+  type BookRow, type BurstBuy, type BurstLeg, type FlowMinute,
 } from '../strategy/burst-buy.js';
 import type { ExitKind } from './real.js';
 
@@ -14,8 +13,9 @@ import type { ExitKind } from './real.js';
  * The replay engine replays each account's sales; a burst buy is desk-wide -- it counts every account's stops and BTC
  * move exits -- so it is worked out here, after the replay, for a whole session day: the day's replayed closes of every
  * account, in time order, through the live counter (`BurstCounter`), and each trigger judged and bought with the live
- * rule code, in the live order: rule 1 before rule 2, rule 2 not where rule 1 bought the side; the flow, blown-up,
- * volume and 4-hour checks; the strike by delta; each exit row walked through the contract's bids with `burstExitAt`.
+ * rule code: the live measures (`measureBurst`) and checks (`burstCheckFail`: flow, blown up, volume, the 4-hour and
+ * 15-minute moves, the IV); the strike by delta; each exit row walked through the contract's bids with `burstExitAt`.
+ * One rule since 17 Dec 2026 (the second rule removed).
  *
  * As the live paper mode does it: bought at the offer when the trigger's minute is on the book (its first 10-second look,
  * or that minute on the 1-minute board before 30 Nov), sold at the bid. A live order's fill (a limit at the offer + 2%,
@@ -23,16 +23,18 @@ import type { ExitKind } from './real.js';
  */
 
 export type BurstHit = { at: number; side: 'CE' | 'PE'; by: ExitKind };
-export type BurstAccount = { id: number; rule: BurstBuy | null; rule2?: BurstBuy | null };
+export type BurstAccount = { id: number; rule: BurstBuy | null };
 export type BurstReplayDeps = {
   flow: (from: number, to: number) => Promise<FlowMinute[]>;
   book: (at: number) => Promise<BookRow[]>;
+  /** The at-the-money IV (%) at a minute; missing: not measured, so not checked. */
+  iv?: (at: number) => Promise<number | null>;
   quotes: (symbol: string, after: number, upTo: number) => Promise<{ at: number; bid: number | null; spot: number | null }[]>;
   now: () => number;
 };
 export type BurstReplayRow = {
-  account: number; ruleNo: BurstRuleNo; side: 'CE' | 'PE'; triggerAt: number; buyAt: number; hits: number;
-  flow: number; blow: number | null; move4h: number | null; vol: number | null;
+  account: number; side: 'CE' | 'PE'; triggerAt: number; buyAt: number; hits: number;
+  flow: number; blow: number | null; move4h: number | null; vol: number | null; move15: number | null; iv: number | null;
   /** `open`: bought, its exit not reached yet (today, still trading). */
   status: 'bought' | 'open' | 'skipped'; skipWhy: string | null;
   symbol: string | null; strike: number | null; delta: number | null; leg: number | null; legs: number; lots: number;
@@ -69,56 +71,38 @@ async function exitOf(d: BurstReplayDeps, symbol: string, leg: BurstLeg, entry: 
 
 /** A session day's burst buys from its replayed closes (every account's), per account and exit row, bought or skipped with why. */
 export async function replayBurstDay(hits: readonly BurstHit[], accounts: readonly BurstAccount[], d: BurstReplayDeps): Promise<BurstReplayRow[]> {
-  const counters = { 1: new BurstCounter(), 2: new BurstCounter() } as const;
-  const triggers: { ruleNo: BurstRuleNo; side: 'CE' | 'PE'; at: number; hits: number; buyAt: number; n: number }[] = [];
+  const counter = new BurstCounter();
+  const triggers: { side: 'CE' | 'PE'; at: number; hits: number; buyAt: number }[] = [];
   const closes = hits.filter((h) => countsForBurst(h.by)).sort((a, b) => a.at - b.at);
-  for (const h of closes) {
-    for (const no of [1, 2] as const) {
-      const on = accounts.map((a) => (no === 1 ? a.rule : a.rule2)).filter((x): x is BurstBuy => !!x?.on);
-      if (!on.length) continue;
-      const r = counters[no].note(h.at, h.side, on[0]!);
-      if (r.trigger) triggers.push({ ruleNo: no, side: h.side, at: h.at, hits: r.hits, buyAt: r.buyAt, n: triggers.length });
+  const on = accounts.map((a) => a.rule).find((x): x is BurstBuy => !!x?.on);
+  if (on) {
+    for (const h of closes) {
+      const r = counter.note(h.at, h.side, on);
+      if (r.trigger) triggers.push({ side: h.side, at: h.at, hits: r.hits, buyAt: r.buyAt });
     }
   }
-  // At the same buy minute rule 1 is bought first (live: rule 2 waits for rule 1's buy of the side).
-  triggers.sort((a, b) => a.buyAt - b.buyAt || a.ruleNo - b.ruleNo || a.n - b.n);
   const out: BurstReplayRow[] = [];
   const memo = new Map<string, Promise<{ at: number; bid: number | null; spot: number | null }[]>>();
   for (const t of triggers) {
-    const { side, buyAt, ruleNo } = t;
-    const minutes = await d.flow(buyAt - BURST_VOL_BASE_MIN * 60_000, buyAt);
-    const flow = flowRising(minutes, buyAt, side);
-    const surged = volumeSurge(minutes, buyAt);
-    const vol = surged === null ? null : Math.round(surged * 100) / 100;
-    const book = await d.book(buyAt + 10_000);
-    const contract = sessionContract(buyAt);
-    const from = blowFromOf(contract);
-    const blown = buyAt > from ? blowUpPct(await d.book(from + 10_000), book, side, contract) : null;
-    const blow = blown === null ? null : Math.round(blown.pct * 10) / 10;
-    const moved = moveTowardPct(spotOf(await d.book(buyAt - BURST_MOVE_MIN * 60_000 + 10_000)), spotOf(book), side);
-    const move4h = moved === null ? null : Math.round(moved * 100) / 100;
+    const { side, buyAt } = t;
+    const { flow, surged, vol, book, contract, blown, blow, moved, move4h, moved15, move15, iv } = await measureBurst(d, side, buyAt);
     for (const a of accounts) {
-      const own = ruleNo === 1 ? a.rule : a.rule2;
+      const own = a.rule;
       if (!own?.on) continue;
       const s = keptBurstBuy(own);
       const legs = s.legs.map((l, i) => ({ l, i })).filter((x) => legOnAccount(x.l, a.id));
       if (!legs.length) continue;
       const base = {
-        account: a.id, ruleNo, side, triggerAt: t.at, buyAt, hits: t.hits, flow, blow, move4h, vol,
+        account: a.id, side, triggerAt: t.at, buyAt, hits: t.hits, flow, blow, move4h, vol, move15, iv,
         symbol: null, strike: null, delta: null, leg: null, legs: s.legs.length, lots: legs.reduce((n, x) => n + x.l.lots, 0),
         entry: null, exitAt: null, exit: null, exitWhy: null, netInr: 0, chargesInr: 0,
       };
       const skip = (why: string) => out.push({ ...base, status: 'skipped', skipWhy: why });
-      if (ruleNo === 2 && a.rule && !s.alsoRule1) {
-        const since = buyAt - keptBurstBuy(a.rule).rearmMin * 60_000;
-        const first = out.filter((r) => r.account === a.id && r.ruleNo === 1 && r.side === side && r.status !== 'skipped' && r.triggerAt >= since).pop();
-        if (first) { skip(`rule 1 bought ${side} on this account (trigger ${istClock(first.triggerAt)}): not bought twice`); continue; }
-      }
       if (s.firstOnly) {
-        const earlier = out.find((r) => r.account === a.id && r.ruleNo === ruleNo && r.side === side && r.triggerAt < t.at);
-        if (earlier) { skip(`first burst a side only: rule ${ruleNo} already had a ${side} burst this session (trigger ${istClock(earlier.triggerAt)})`); continue; }
+        const earlier = out.find((r) => r.account === a.id && r.side === side && r.triggerAt < t.at);
+        if (earlier) { skip(`first burst a side only: already a ${side} burst this session (trigger ${istClock(earlier.triggerAt)})`); continue; }
       }
-      const failed = burstCheckFail(s, { side, flow, blown, surged, moved });
+      const failed = burstCheckFail(s, { side, flow, blown, surged, moved, moved15, iv });
       if (failed) { skip(failed); continue; }
       const k = pickBurstStrike(book, side, contract, s.delta);
       if (!k) { skip(`no ${side} strike near delta ${s.delta} with an offer on the book`); continue; }
@@ -158,6 +142,7 @@ export async function replayBurstDeps(day: string, now = () => Date.now()): Prom
   return {
     book10s: ten,
     now,
+    iv: atmIvAt,
     flow: async (from, to) => (await rows<{ at: string; b: number | null; s: number | null }>(
       'SELECT at, buy_volume AS b, sell_volume AS s FROM trade_flow_1m WHERE at >= $1 AND at < $2 ORDER BY at', [from, to]))
       .map((r) => ({ at: Number(r.at), buy: Number(r.b ?? 0), sell: Number(r.s ?? 0) })),

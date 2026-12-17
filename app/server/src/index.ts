@@ -446,16 +446,15 @@ setInterval(() => { watchTick(Date.now()).catch(warn('settings-watch')); }, 60_0
 // The burst buy (trading/burst-buy.ts, 15 Dec 2026; one desk-wide setting, each row on its accounts): hits counted as every account's sales go flat; its open rows
 // walked through the 10-second book every 10 seconds. Only the process holding the desk lock counts and writes.
 const burst = startBurstWatch(dbDeps(
-  () => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, rule: d.burstBuySetting, rule2: d.burstBuy2Setting })),
+  () => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, rule: d.burstBuySetting })),
   // A live row's desk: its account's, open or not now (a row bought before the account was closed is still followed).
   (account) => tradingServices().find((d) => d.accountId === account)?.burstDesk ?? null,
 ));
 setInterval(() => { burst.look().catch(warn('burst-buy')); }, 10_000).unref();
-// The burst sell (trading/burst-sell.ts, 17 Dec 2026): the other side's deep option sold at the burst buy's bursts, followed on
-// the same book -- on paper, or live through each account's desk.
+// The burst sell (trading/burst-sell.ts, 17 Dec 2026): the other side's deep option sold at bursts of its own trigger and checks,
+// followed on the same book -- on paper, or live through each account's desk.
 const burstSell = startBurstSellWatch(sellDbDeps({
   setting: () => desk.burstSellSetting,
-  rules: () => ({ 1: desk.burstBuySetting, 2: desk.burstBuy2Setting }),
   accounts: () => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => d.accountId!),
   // A live sale's desk: its account's, open or not now (one sold before the account was closed is still followed).
   desk: (account) => tradingServices().find((d) => d.accountId === account)?.burstSellDesk ?? null,

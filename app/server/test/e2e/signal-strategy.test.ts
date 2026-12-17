@@ -2878,21 +2878,20 @@ test('[critical] the burst buy (15 Dec 2026): off until set, paper or live, its 
     assert.deepEqual(read.buys, []);
     assert.deepEqual(read.totals, { bought: 0, rows: 0, open: 0, skipped: 0, closed: 0, wins: 0, net: 0, openNet: 0 });
     assert.deepEqual(Object.keys(read.reading.hits), ['CE', 'PE']);
-    assert.equal(read.rule, 1);
-    // The second rule (15 Dec 2026): its own key, off until set; rule 1 untouched by it.
-    const two0 = (await api('GET', '/api/desk/burst-buy?rule=2')).body;
-    assert.deepEqual([two0.rule, two0.setting], [2, BURST_BUY_DEFAULT]);
-    const mid = { ...BURST_BUY_DEFAULT, on: true, mode: 'live', hits: 100, windowMin: 5, flowMax: 4, blowMax: 100, volMax: 3.5, delta: 0.7, legs: [{ lots: 6, targetPct: 50, stopPct: 50, holdMin: null, trail: null }] };
+    assert.equal('rule' in read, false, 'one rule (17 Dec 2026)');
+    // The 15-minute move and IV lines (17 Dec 2026): kept and read back.
+    const best = await api('POST', '/api/desk/burst-buy', { ...on.body.setting, move15Max: 1, ivMax: 80 });
+    assert.equal(best.status, 200);
+    assert.deepEqual([best.body.setting.move15Max, best.body.setting.ivMax], [1, 80]);
+    assert.equal((await api('POST', '/api/desk/burst-buy', { ...on.body.setting, ivMax: 0 })).status, 400);
+    // The second rule is gone: a page from before saving it is refused, the one rule untouched.
+    const mid = { ...BURST_BUY_DEFAULT, on: true, mode: 'live', hits: 100, windowMin: 5, flowMax: 4, delta: 0.7, legs: [{ lots: 6, targetPct: 50, stopPct: 50, holdMin: null, trail: null }] };
     const two = await api('POST', '/api/desk/burst-buy?rule=2', mid);
-    assert.equal(two.status, 200);
-    assert.deepEqual(two.body.setting, mid);
-    assert.deepEqual(JSON.parse(tradingService().settings.get('signal_burst_buy_2')!), mid);
-    assert.deepEqual(tradingService().burstBuy2Setting, mid);
-    assert.deepEqual(tradingService().burstBuySetting, on.body.setting, 'rule 1 as it was');
-    assert.equal((await api('POST', '/api/desk/burst-buy?rule=2', { ...mid, volMax: 0.1 })).status, 400);
+    assert.equal(two.status, 400);
+    assert.match(two.body.error, /one burst buy rule now/);
+    assert.deepEqual(tradingService().burstBuySetting, best.body.setting, 'the one rule as it was');
   } finally {
     await api('POST', '/api/desk/burst-buy', BURST_BUY_DEFAULT);
-    await api('POST', '/api/desk/burst-buy?rule=2', BURST_BUY_DEFAULT);
   }
 });
 test('[critical] the burst sell (17 Dec 2026): off until set, paper only, checked, kept once for the whole desk; the screen reads the setting, the hits, the accounts\' free balance and the sales', async () => {
