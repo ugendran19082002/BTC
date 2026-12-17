@@ -7,14 +7,14 @@ import type { Compare, DaySummary, ReplayTrade } from '@/api/replay';
  * a count opens its trades on both sides with their in and out; each day a row; the setting changes as a timeline.
  */
 
-const getReplayBurst = vi.fn(), getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn(), getSaved = vi.fn(), labelSaved = vi.fn(), getCalendar = vi.fn();
+const getReplayBurst = vi.fn(), getReplayBurstSell = vi.fn(), getCompare = vi.fn(), getTrades = vi.fn(), getTimeline = vi.fn(), getRuns = vi.fn(), askRun = vi.fn(), cancelRun = vi.fn(), getSaved = vi.fn(), labelSaved = vi.fn(), getCalendar = vi.fn();
 vi.mock('@/api/replay', async (orig) => ({
   ...(await orig<typeof import('@/api/replay')>()),
   getCompare: (...a: unknown[]) => getCompare(...a), getTrades: (...a: unknown[]) => getTrades(...a),
   getTimeline: (...a: unknown[]) => getTimeline(...a), getRuns: (...a: unknown[]) => getRuns(...a),
   askRun: (...a: unknown[]) => askRun(...a), cancelRun: (...a: unknown[]) => cancelRun(...a),
   getSaved: (...a: unknown[]) => getSaved(...a), labelSaved: (...a: unknown[]) => labelSaved(...a),
-  getCalendar: (...a: unknown[]) => getCalendar(...a), getReplayBurst: (...a: unknown[]) => getReplayBurst(...a),
+  getCalendar: (...a: unknown[]) => getCalendar(...a), getReplayBurst: (...a: unknown[]) => getReplayBurst(...a), getReplayBurstSell: (...a: unknown[]) => getReplayBurstSell(...a),
 }));
 const { rangeFromKept, keptOfRange } = await import('@/components/report/ReplayScreen');
 const { signalRows } = await import('@/components/report/ReplaySignals');
@@ -304,7 +304,7 @@ describe('the Replay menu', () => {
     localStorage.clear();
     render(<ReplayScreen account={1} />);
     await waitFor(() => expect(getCalendar).toHaveBeenCalledWith(1, 'now'));
-    fireEvent.click(screen.getByRole('button', { name: /last 7 days/ }));
+    fireEvent.click(document.querySelector<HTMLElement>('button[aria-haspopup="dialog"]')!);
     const legend = await screen.findByTestId('calendar-legend');
     expect(within(legend).getByText(/Replayed, up to date/)).toBeTruthy();
     expect(document.querySelectorAll('.after\\:bg-\\[var\\(--up\\)\\]').length).toBe(1);
@@ -379,5 +379,102 @@ describe('the Replay menu', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Replay again 1 account-day/ }));
     await waitFor(() => expect(askRun).toHaveBeenCalledWith(expect.anything(), 1, 'now', false));
     confirm.mockRestore();
+  });
+
+  const at = Date.parse('2026-12-10T04:31:00Z');
+  const sale = (o: object) => ({
+    account: 1, ruleNo: 1, burst: 'PE', side: 'CE', triggerAt: at - 60_000, sellAt: at, hits: 104, flow: 1.2, blow: 40, move4h: 0.6, vol: 1.4, status: 'sold', skipWhy: null,
+    strike: 88_000, delta: 0.98, lots: 15, leverage: 20, marginInr: 5_865, entry: 4_000, exitAt: at + 3_600_000, exit: 3_010, exitWhy: 'trail', netInr: 1_200, chargesInr: 40, ...o,
+  });
+  const none = { net: 0, loss: 0, bursts: 0, sales: 0, wins: 0, open: 0, skipped: 0 };
+  const sold = { net: 1_200, loss: 0, bursts: 1, sales: 1, wins: 1, open: 0, skipped: 1 };
+  const sells = {
+    from: '2026-12-09', to: '2026-12-10', account: 1, with: 'now', accounts: [1], setting: { on: false, delta: 0.98, leverage: 20, lots: 10 },
+    days: [
+      { day: '2026-12-09', counted: [], book: null, rows: [], ...none },
+      { day: '2026-12-10', counted: [1], book: '10s', rows: [sale({}), sale({ account: null, burst: 'CE', side: 'PE', status: 'skipped', skipWhy: 'flow rising 8.00, not under 7', strike: null })], ...sold },
+    ],
+    totals: sold,
+  };
+
+  it('[critical] burst sells (17 Dec 2026): their own switch, off until switched on and kept; on, added to the replay and the day, listed with the margin and why skipped', async () => {
+    localStorage.clear();
+    getReplayBurst.mockReset(); getReplayBurstSell.mockReset();
+    getReplayBurstSell.mockResolvedValue(sells);
+    const { unmount } = render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+    await screen.findAllByText('+₹160');
+    expect(getReplayBurstSell).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('switch', { name: 'Burst sells' }));
+    const strip = await screen.findByLabelText('Burst sells in the replay');
+    expect(getReplayBurstSell).toHaveBeenCalledWith(expect.objectContaining({ from: expect.any(String) }), 1, 'now');
+    expect(getReplayBurst).not.toHaveBeenCalled();
+    expect(strip.textContent).toMatch(/Net \+₹1,200 · 1 burst sold, 1 of 1 sale in profit · 1 skipped/);
+    expect(strip.textContent).toMatch(/Replay \+ burst sells \+₹1,360 \(real \+₹100\)/);
+    expect(strip.textContent).toMatch(/Δ0\.98, 20×, 10 lots an account; its switch is off on the desk/);
+    const days = screen.getByRole('table', { name: 'Day by day' });
+    expect(within(days).getByRole('columnheader', { name: 'Burst sells' })).toBeTruthy();
+    expect(within(days).getByText('+₹1,200').closest('tr')!.textContent).toMatch(/\+₹1,260/); // 160 + 1,200 against 100
+    const list = screen.getByRole('table', { name: 'Burst sells' });
+    expect(list.textContent).toMatch(/PE 10:00 · 104 hits88,000 CE · 15 lots at 4000 · 10:01₹5,865 at 20×3010 · 11:01 · trailed stop\+₹1,200/);
+    expect(list.textContent).toMatch(/AllCE 10:00 · 104 hitsSkipped: flow rising 8\.00, not under 7/);
+    unmount();
+    render(<ReplayScreen account={1} />);
+    await screen.findByLabelText('Burst sells in the replay');
+    expect((screen.getByRole('switch', { name: 'Burst sells' }) as HTMLInputElement).checked).toBe(true);
+    localStorage.clear();
+  });
+
+  it('[critical] both bursts on: the replay with the two added is said once; one that cannot be worked out says so', async () => {
+    localStorage.clear();
+    const b0 = { net: 50, loss: 0, buys: 1, legRows: 1, wins: 1, open: 0, skipped: 0 };
+    getReplayBurst.mockResolvedValue({ from: '', to: '', account: 1, with: 'now', accounts: [1], rules: { 1: { on: true }, 2: null }, days: [], totals: { ...b0, byRule: { 1: b0, 2: b0 } } });
+    getReplayBurstSell.mockResolvedValue(sells);
+    const { unmount } = render(<ReplayScreen account={1} />);
+    fireEvent.click(await screen.findByRole('switch', { name: 'Burst sells' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Burst buys' }));
+    expect((await screen.findByLabelText('Replay with both bursts')).textContent).toBe('Replay + burst buys + burst sells: +₹1,410 (real +₹100)');
+    unmount();
+    getReplayBurstSell.mockRejectedValue(new Error('timeout'));
+    render(<ReplayScreen account={1} />);
+    expect(await screen.findByText(/Could not work out the burst sells: timeout/)).toBeTruthy();
+    localStorage.clear();
+  });
+
+  it('[critical] a narrow window: the days, the trades, the runs, the log and the bursts are cards, none a wide table', async () => {
+    localStorage.clear();
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener: () => undefined, removeEventListener: () => undefined }));
+    try {
+      getReplayBurstSell.mockResolvedValue(sells);
+      const now = Date.now();
+      getRuns.mockResolvedValue({ ...runsNone, runs: [{ id: 2, kind: 'button', mode: 'now', from: '2026-12-09', to: '2026-12-10', accounts: [1, 2], status: 'running', doneDays: 2, totalDays: 8, currentDay: '2026-12-10', error: null, requestedAt: now - 130_000, startedAt: now - 120_000, finishedAt: null, reused: 1 }] });
+      render(<ReplayScreen account={1} accounts={[{ id: 1, name: 'High' }]} />);
+      fireEvent.click(await screen.findByRole('switch', { name: 'Burst sells' }));
+      const days = await screen.findByRole('list', { name: 'Day by day' });
+      await waitFor(() => expect(days.textContent).toMatch(/Burst sells\+₹1,200/));
+      expect(screen.getByRole('list', { name: 'Burst sells' }).textContent).toMatch(/High · PE burst · R1\+₹1,200.*Margin₹5,865.*Bought back: 3010 · 11:01 · trailed stop/);
+      expect(screen.getByRole('list', { name: 'Replay runs' }).textContent).toMatch(/Running.*2\/8 \+ 1 reused.*Still needsabout 6m/);
+      expect(screen.getByRole('list', { name: 'Replay log' }).textContent).toMatch(/older settings.*2 differences from now/);
+      fireEvent.click(within(days).getByRole('button', { name: new RegExp(dayName('2026-12-10')) }));
+      expect(await screen.findByText(/10-s book:/)).toBeTruthy();
+      fireEvent.click(screen.getAllByRole('button', { name: 'Open TGT hits' })[0]!);
+      expect((await screen.findByRole('list', { name: 'Trades, real and replay' })).textContent).toMatch(/88,000 PE.*Real09:30→11:30 · 40\.0→4\.0 · TGT.*Replaynot taken/);
+      for (const name of ['Day by day', 'Trades, real and replay', 'Replay runs', 'Replay log', 'Burst sells']) expect(screen.queryByRole('table', { name })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals(); localStorage.clear();
+    }
+  });
+
+  it('the parts fold, kept folded; a quick link opens the one it goes to', async () => {
+    localStorage.clear();
+    const { unmount } = render(<ReplayScreen account={1} />);
+    expect(await screen.findByRole('table', { name: 'Day by day' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(screen.queryByRole('table', { name: 'Day by day' })).toBeNull();
+    unmount();
+    render(<ReplayScreen account={1} />);
+    expect(await screen.findByRole('button', { name: 'Day by day' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('link', { name: 'Day by day' }));
+    expect(screen.getByRole('table', { name: 'Day by day' })).toBeTruthy();
+    localStorage.clear();
   });
 });
