@@ -18,7 +18,7 @@ export const inputClass = 'm-0 h-9 w-full min-w-0 rounded-md border border-solid
 
 export function Field({ label, name = label, hint, value, onChange, step, type = 'number', who, unit }: { label: string; name?: string; hint?: string; value: string; onChange: (v: string) => void; step?: number; type?: 'number' | 'time'; who: string; unit?: string }) {
   return (
-    <label className="grid min-w-0 content-end gap-1 text-[11.5px] text-muted-foreground">
+    <label className="flex min-w-0 flex-col justify-end gap-1 text-[11.5px] text-muted-foreground">
       <span>{label}</span>
       <span className="relative block">
         <input

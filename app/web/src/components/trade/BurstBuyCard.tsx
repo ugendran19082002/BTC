@@ -191,7 +191,7 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
             <li key={i} className="grid gap-2 rounded-lg border border-solid border-border p-2">
               <div className="flex items-center justify-between text-[12.5px] font-semibold"><span>Row {i + 1}</span>{remove(i)}</div>
               <div className="grid grid-cols-2 gap-2 min-[480px]:grid-cols-4">
-                {fields(i).map(([k, f]) => <div key={k} className="grid min-w-0 gap-1 text-[11.5px] text-muted-foreground"><span aria-hidden="true">{k}</span>{f}</div>)}
+                {fields(i).map(([k, f]) => <div key={k} className="flex min-w-0 flex-col gap-1 text-[11.5px] text-muted-foreground"><span aria-hidden="true">{k}</span>{f}</div>)}
               </div>
               {pick(i)}
             </li>

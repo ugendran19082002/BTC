@@ -54,7 +54,7 @@ describe('Burst sell', () => {
     expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Account', 'Before 11:00', 'From 11:00', 'Free now', 'Enough?']);
     const [, high, medium, third, all] = within(table).getAllByRole('row');
     // 44,000 ÷ 20 × 0.001 = $2.20 a lot: 15 lots $33.00 = ₹2,805; 10 lots $22.00 = ₹1,870.
-    expect(high).toHaveTextContent(/High\s*₹2,805 \$33\.00 · 15 lots\s*₹1,870 \$22\.00 · 10 lots\s*₹4,250 \$50\.00\s*Enough · 66% of it/);
+    expect(high).toHaveTextContent(/High\s*₹2,805 \$33\.00 · 15 lots\s*₹1,870 \$22\.00 · 10 lots\s*₹4,250 \$50\.00\s*Enough, uses 66%/);
     expect(medium).toHaveTextContent(/Medium.*₹170 \$2\.00\s*Short by ₹2,635/);
     expect(third).toHaveTextContent(/#3.*not read yet\s*—/);
     expect(all).toHaveTextContent(/All 3\s*₹8,415 \$99\.00 · 45 lots\s*₹5,610 \$66\.00 · 30 lots/);
@@ -126,7 +126,7 @@ describe('Burst sell', () => {
       getBurstSell.mockResolvedValue(view({ ...SET, on: true }, [row({})]));
       const { unmount } = render(<BurstSellStatus accounts={NAMES} />);
       const margin = await screen.findByRole('list', { name: 'Burst sell margin' });
-      expect(within(margin).getAllByRole('listitem')[0]).toHaveTextContent(/High\s*Enough · 66% of it\s*Before 11:00\s*₹2,805.*From 11:00\s*₹1,870.*Free now\s*₹4,250/);
+      expect(within(margin).getAllByRole('listitem')[0]).toHaveTextContent(/High\s*Enough, uses 66%\s*Before 11:00\s*₹2,805.*From 11:00\s*₹1,870.*Free now\s*₹4,250/);
       expect(within(screen.getByRole('list', { name: 'Burst sales' })).getByRole('listitem')).toHaveTextContent(/High · CE sold\s*\+₹443.*Margin\s*₹2,806 at 20×/);
       expect(screen.getByLabelText('Burst sell status')).toHaveTextContent('Paper Δ0.98 · 20× · 10 lots an account · no target, stop +40%, at the price sold once 30% under it, then 50% over the lowest from −30%');
       expect(screen.queryByRole('switch')).toBeNull();

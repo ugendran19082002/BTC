@@ -100,7 +100,7 @@ function Margin({ v, setting: s, accounts }: { v: BurstSellView; setting: BurstS
   );
   const free = (usd: number | null) => (usd === null ? <span className="text-muted-foreground">not read yet</span> : <span className="tabular-nums">{rupees(usd)} <span className="text-muted-foreground">${usd.toFixed(2)}</span></span>);
   const enough = (usd: number | null) => (usd === null ? '—' : usd >= most
-    ? <span className="text-[var(--up)]">Enough · {Math.max(1, Math.round(most / usd * 100))}% of it</span>
+    ? <span className="text-[var(--up)]">Enough, uses {Math.max(1, Math.round(most / usd * 100))}%</span>
     : <span className="font-semibold text-[var(--down)]">Short by {rupees(most - usd)}</span>);
   const per = (
     <p className="m-0 text-[11.5px] leading-snug text-muted-foreground">
