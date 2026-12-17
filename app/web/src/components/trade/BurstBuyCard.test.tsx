@@ -223,62 +223,46 @@ describe('Burst buy', () => {
     expect(fromDraft({ ...draftOf(), volMax: '' }).setting?.volMax).toBeNull();
   });
 
-  it('[critical] the second rule (owner: Wide + Mid): its own card reads and saves rule 2; no buys list on it; rule 2\'s buys marked R2 on rule 1\'s list', async () => {
-    getBurstBuy.mockImplementation(async (_days: number, rule: number) => rule === 2
-      ? view({ ...OFF, on: true, windowMin: 5, delta: 0.7 })
-      : view({ ...OFF, on: true }, [row({ ruleNo: 2 }), row({ id: 2 })]));
-    const { unmount } = render(<BurstBuyCard rule={2} />);
-    const hits = await screen.findByLabelText('Burst buy rule 2 within min');
-    expect(getBurstBuy).toHaveBeenCalledWith(1, 2);
-    expect(hits).toHaveValue(5);
-    expect(screen.queryByRole('table', { name: 'Burst buys' })).toBeNull();
-    expect(screen.getByText(/Rule 2 buys a side only where rule 1 has not bought that side/)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Burst buy rule 2 volume'), { target: { value: '3.5' } });
+  it('[critical] the 15-minute move and IV checks (17 Dec 2026): blank is off; typed, kept, said in words; each buy shows them; one rule, a buy of the old second rule still marked R2', async () => {
+    getBurstBuy.mockImplementation(async () => view({ ...OFF, on: true }, [row({ ruleNo: 2 }), row({ id: 2, move15: 0.42, iv: 61.5 })]));
+    render(<BurstBuyCard />);
+    const m15 = await screen.findByLabelText('Burst buy 15-min move');
+    expect(getBurstBuy).toHaveBeenCalledWith(1);
+    expect(m15).toHaveValue(null);
+    expect(screen.getByLabelText('Burst buy iv')).toHaveValue(null);
+    expect(screen.queryByText(/rule 2/i)).toBeNull();
+    fireEvent.change(m15, { target: { value: '25' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('The 15-minute move line is 0% to 20%, or blank (not checked).');
+    fireEvent.change(m15, { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('Burst buy iv'), { target: { value: '80' } });
+    expect(screen.getByText(/and BTC has not already moved over 1% toward the side in the last 15 minutes and the at-the-money IV is not over 80%, buy that side/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
-    expect(saveBurstBuy.mock.calls[0]![1]).toBe(2);
-    expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ windowMin: 5, delta: 0.7, volMax: 3.5 });
-    unmount();
-    render(<BurstBuyCard />);
-    const table = await screen.findByRole('table', { name: 'Burst buys' });
+    expect(saveBurstBuy.mock.calls[0]).toHaveLength(1);
+    expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ move15Max: 1, ivMax: 80 });
+    expect(saveBurstBuy.mock.calls[0]![0]).not.toHaveProperty('alsoRule1');
+    const table = screen.getByRole('table', { name: 'Burst buys' });
     expect(within(table).getAllByText('R2')).toHaveLength(1);
+    expect(within(table).getByRole('columnheader', { name: 'BTC 15m' })).toBeInTheDocument();
+    expect(within(table).getByText('+0.42%')).toBeInTheDocument();
+    expect(within(table).getByText('61.5%')).toBeInTheDocument();
+    expect(fromDraft({ ...draftOf(), ivMax: '0' }).why).toBe('The IV line is 1% to 500%, or blank (not checked).');
+    expect(fromDraft(draftOf()).setting).toMatchObject({ move15Max: null, ivMax: null });
   });
 
-  it('[critical] rule 2 "also buy on rule 1\'s bursts" (owner, 16 Dec 2026): a switch on rule 2\'s card only, off by default, saved as alsoRule1', async () => {
-    getBurstBuy.mockImplementation(async () => view({ ...OFF, on: true, windowMin: 5, flowMax: 4, delta: 0.7 }));
-    const { unmount } = render(<BurstBuyCard rule={2} />);
-    const sw = await screen.findByRole('switch', { name: /Also buy on rule 1's bursts/ });
-    expect(sw).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText(/Off: rule 2 skips a side rule 1 has bought/)).toBeInTheDocument();
-    fireEvent.click(sw);
-    fireEvent.change(screen.getByLabelText('Burst buy rule 2 flow under'), { target: { value: '7' } });
-    expect(screen.getByText(/Also on bursts rule 1 has bought, on top of its buy\./)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
-    expect(saveBurstBuy.mock.calls[0]![1]).toBe(2);
-    expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ alsoRule1: true, flowMax: 7 });
-    unmount();
-    render(<BurstBuyCard />);
-    await screen.findByLabelText('Burst buy within min');
-    expect(screen.queryByRole('switch', { name: /Also buy on rule 1's bursts/ })).toBeNull();
-    const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '5', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.7', lastEntry: '17:20', legs: [{ lots: '5', targetPct: '50', stopPct: '40', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] };
-    expect(fromDraft(d).setting).not.toHaveProperty('alsoRule1');
-    expect(fromDraft({ ...d, alsoRule1: true }).setting).toMatchObject({ alsoRule1: true });
-  });
-
-  it('[critical] the late trail and first burst a side only (16 Dec 2026): off by default on each rule\'s card; on, saved and said; a bad late trail refused', async () => {
+  it('[critical] the late trail and first burst a side only (16 Dec 2026): off by default; on, saved and said; a bad late trail refused', async () => {
     getBurstBuy.mockImplementation(async () => view({ ...OFF, on: true }));
-    render(<BurstBuyCard rule={2} />);
+    render(<BurstBuyCard />);
     const late = await screen.findByRole('switch', { name: /Late trail \(before expiry\)/ });
     const first = screen.getByRole('switch', { name: /First burst a side only/ });
     expect(late).toHaveAttribute('aria-checked', 'false');
     expect(first).toHaveAttribute('aria-checked', 'false');
-    expect(screen.queryByLabelText('Burst buy rule 2 late trail from')).toBeNull();
+    expect(screen.queryByLabelText('Burst buy late trail from')).toBeNull();
     fireEvent.click(late);
-    expect(screen.getByLabelText('Burst buy rule 2 late trail from')).toHaveValue('16:30');
-    expect(screen.getByLabelText('Burst buy rule 2 late trail %')).toHaveValue(30);
+    expect(screen.getByLabelText('Burst buy late trail from')).toHaveValue('16:30');
+    expect(screen.getByLabelText('Burst buy late trail %')).toHaveValue(30);
     fireEvent.click(first);
-    expect(screen.getByText(/On: a side's second rule 2 burst in the same session is skipped/)).toBeInTheDocument();
+    expect(screen.getByText(/On: a side's second burst in the same session is skipped/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
     expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ lateTrail: { at: '16:30', pct: 30 }, firstOnly: true });
