@@ -15,7 +15,7 @@ vi.mock('@/api/desk', async (orig) => ({
 const { BurstBuyCard, BurstBuyStatus, burstBuyWords, fromDraft, legWords, sizeWords } = await import('@/components/trade/BurstBuyCard');
 
 const LEG = { lots: 100, targetPct: 100, stopPct: 50, holdMin: 120, trail: null };
-const OFF = { on: false, mode: 'paper' as const, hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, volMax: null, delta: 0.6, legs: [LEG], lastEntry: '17:20' };
+const OFF = { on: false, mode: 'paper' as const, hits: 125, windowMin: 3, rearmMin: 30, flowMax: 2, blowMax: null, moveMax: null, volMax: null, move15Max: null, ivMax: null, delta: 0.6, legs: [LEG], lastEntry: '17:20' };
 const T = Date.parse('2026-12-15T10:03:00+05:30');
 const row = (x: object) => ({
   id: 1, account: 1, mode: 'paper', side: 'CE', triggerAt: T - 30_000, hits: 131, flow: 0.4, leg: 1, legs: 3, rule: { lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null },
@@ -71,7 +71,7 @@ describe('Burst buy', () => {
         { lots: 4, targetPct: 100, stopPct: 50, holdMin: null, trail: null },
         { lots: 4, targetPct: null, stopPct: 50, holdMin: null, trail: { move: 50, by: 25, unit: 'pct' } },
       ],
-    }, 1));
+    }));
   });
 
   it('a row taken off; the last one cannot be', async () => {
@@ -90,7 +90,7 @@ describe('Burst buy', () => {
     expect(screen.getByText(/real buy order on Delta at the offer \(\+2%, 30 s to fill\).*Real money/)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /^Burst buy \(LIVE\)/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save — live orders' }));
-    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith({ ...OFF, on: true, mode: 'live' }, 1));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith({ ...OFF, on: true, mode: 'live' }));
   });
 
   it('a figure that will not read: said with its row, and Save held; a trail with no stop refused', async () => {
@@ -116,7 +116,7 @@ describe('Burst buy', () => {
     render(<BurstBuyCard />);
     const table = await screen.findByRole('table', { name: 'Burst buys' });
     const [, first, second, third] = within(table).getAllByRole('row');
-    expect(first).toHaveTextContent(/10:02\s*#1\s*CE\s*1\/3\s*131\s*0\.40\s*—\s*—\s*—\s*45,000 Δ0\.61\s*4\s*100\.0 10:03\s*—\s*201\.0 10:13\s*Target\s*\+₹799/);
+    expect(first).toHaveTextContent(/10:02\s*#1\s*CE\s*1\/3\s*131\s*0\.40\s*—\s*—\s*—\s*—\s*—\s*45,000 Δ0\.61\s*4\s*100\.0 10:03\s*—\s*201\.0 10:13\s*Target\s*\+₹799/);
     expect(second).toHaveTextContent(/LIVE.*3\/3.*150\.0\s*bid 180\.0\s*Open\s*\+₹250/);
     expect(third).toHaveTextContent('Skipped: flow rising 2.40, not under 2');
     expect(screen.getByLabelText('Burst buy totals')).toHaveTextContent(/Net today\s*\+₹799\s*1 closed \(1 won\)\s*Open now\s*1\s*\+₹250 at the bid\s*Bought\s*1\s*2 rows\s*Skipped\s*1/);
@@ -125,7 +125,7 @@ describe('Burst buy', () => {
   it('the range: 7 days asked for', async () => {
     render(<BurstBuyCard />);
     fireEvent.click(await screen.findByRole('button', { name: '7 days' }));
-    await waitFor(() => expect(getBurstBuy).toHaveBeenLastCalledWith(7, 1));
+    await waitFor(() => expect(getBurstBuy).toHaveBeenLastCalledWith(7));
   });
 
   it('[critical] one setting for the whole desk: every account named, each buy under its account', async () => {
@@ -137,7 +137,7 @@ describe('Burst buy', () => {
     expect(within(table).getByText('High')).toBeInTheDocument();
     expect(within(table).getByText('Medium')).toBeInTheDocument();
     expect(within(table).getByText('#9')).toBeInTheDocument();
-    expect(getBurstBuy).toHaveBeenCalledWith(1, 1);
+    expect(getBurstBuy).toHaveBeenCalledWith(1);
   });
 
   it('[critical] each row its accounts: All by default; a name chosen buys that row on it only; none left is All again; kept with the setting', async () => {
@@ -215,7 +215,6 @@ describe('Burst buy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
     expect(saveBurstBuy.mock.calls[0]![0].volMax).toBe(3.5);
-    expect(saveBurstBuy.mock.calls[0]![1]).toBe(1);
     const table = screen.getByRole('table', { name: 'Burst buys' });
     expect(within(table).getByRole('columnheader', { name: 'Vol ×' })).toBeInTheDocument();
     expect(within(table).getByText('2.08')).toBeInTheDocument();
@@ -329,7 +328,7 @@ describe('Burst buy', () => {
     fireEvent.change(screen.getByLabelText('Row 1 trail move'), { target: { value: '100' } });
     fireEvent.change(screen.getByLabelText('Row 1 trail by'), { target: { value: '40' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith(expect.objectContaining({ legs: [expect.objectContaining({ trail: { move: 100, by: 40, unit: 'peak' } })] }), 1));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith(expect.objectContaining({ legs: [expect.objectContaining({ trail: { move: 100, by: 40, unit: 'peak' } })] })));
   });
 
   it('[critical] a narrow screen (17 Dec 2026): the exit rows and the buys are cards, with the same boxes and figures; no wide table', async () => {
