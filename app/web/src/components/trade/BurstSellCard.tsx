@@ -191,7 +191,7 @@ function Now({ v }: { v: BurstSellView }) {
   return (
     <div aria-label="Burst sell now" role="group" className="grid gap-2">
       {r
-        ? <HitsNow label="Burst sell hits" need={r.need} windowMin={r.windowMin} hits={r.hits} last={r.lastTrigger} watching={v.reading.watching} note={v.setting.on ? undefined : 'off'} />
+        ? <HitsNow label="Burst sell hits now" need={r.need} windowMin={r.windowMin} hits={r.hits} last={r.lastTrigger} watching={v.reading.watching} note={v.setting.on ? undefined : 'off'} />
         : <p className="m-0 text-[12px] text-muted-foreground">Not watching on this process.</p>}
     </div>
   );
