@@ -194,6 +194,22 @@ function legProblems(l: unknown, n: number): string[] {
   }
   return bad;
 }
+/** What is wrong with a setting's lots by time (the burst buy's and the burst sell's), in words; none kept: nothing. */
+export function sizeBandProblems(b: unknown): string[] {
+  if (b === undefined || b === null) return [];
+  if (!Array.isArray(b) || b.length < 1 || b.length > BURST_SIZE_BANDS_MAX) return [`Lots by time: 1 to ${BURST_SIZE_BANDS_MAX} bands.`];
+  const bad: string[] = [];
+  let last = -1;
+  b.forEach((x: Partial<BurstSizeBand> | null, i) => {
+    const end = i === b.length - 1;
+    if (!x || !int(x.pct, 0, 300)) bad.push(`Lots by time, band ${i + 1}: 0% to 300% of the rows' lots, whole.`);
+    if (end ? x?.until !== null : typeof x?.until !== 'string' || !HM.test(x.until) || hmMin(x.until) >= BURST_SESSION_END_MIN || hmMin(x.until) <= last) {
+      bad.push(end ? 'Lots by time: the last band runs to the session\'s end (no time).' : `Lots by time, band ${i + 1}: a time before 17:29, after the band before it.`);
+    }
+    if (!end && typeof x?.until === 'string' && HM.test(x.until)) last = hmMin(x.until);
+  });
+  return bad;
+}
 /** What is wrong with a setting, in words; empty when it can be kept. */
 export function burstBuyProblems(raw: unknown): string[] {
   const x = withLegs(raw);
@@ -216,21 +232,7 @@ export function burstBuyProblems(raw: unknown): string[] {
     if (!num(lt.pct, 5, 95)) bad.push('The late trail is 5% to 95% under the best bid.');
   }
   if (v.firstOnly !== undefined && typeof v.firstOnly !== 'boolean') bad.push('First burst a side only is on or off.');
-  if (v.sizeByTime !== undefined && v.sizeByTime !== null) {
-    const b = v.sizeByTime as unknown;
-    if (!Array.isArray(b) || b.length < 1 || b.length > BURST_SIZE_BANDS_MAX) bad.push(`Lots by time: 1 to ${BURST_SIZE_BANDS_MAX} bands.`);
-    else {
-      let last = -1;
-      b.forEach((x: Partial<BurstSizeBand> | null, i) => {
-        const end = i === b.length - 1;
-        if (!x || !int(x.pct, 0, 300)) bad.push(`Lots by time, band ${i + 1}: 0% to 300% of the rows' lots, whole.`);
-        if (end ? x?.until !== null : typeof x?.until !== 'string' || !HM.test(x.until) || hmMin(x.until) >= BURST_SESSION_END_MIN || hmMin(x.until) <= last) {
-          bad.push(end ? 'Lots by time: the last band runs to the session\'s end (no time).' : `Lots by time, band ${i + 1}: a time before 17:29, after the band before it.`);
-        }
-        if (!end && typeof x?.until === 'string' && HM.test(x.until)) last = hmMin(x.until);
-      });
-    }
-  }
+  bad.push(...sizeBandProblems(v.sizeByTime));
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
   else {
@@ -398,6 +400,23 @@ export function spotOf(rows: readonly BookRow[]): number | null {
 export function moveTowardPct(then: number | null, now: number | null, side: 'CE' | 'PE'): number | null {
   if (!(then !== null && then > 0) || !(now !== null && now > 0)) return null;
   return (now / then - 1) * 100 * (side === 'CE' ? 1 : -1);
+}
+
+/** What was measured of a burst at its buy minute, for its checks (`burstCheckFail`); null: not measured, so not checked. */
+export type BurstMeasured = { side: 'CE' | 'PE'; flow: number; blown: { pct: number; symbol: string } | null; surged: number | null; moved: number | null };
+/**
+ * Why a burst fails a rule's checks, in words, or null when it passes them: flow, blown up, volume, the 4-hour move, in that
+ * order. One judge for the burst buy, its replay and the burst sell (17 Dec 2026), so they cannot come to differ.
+ */
+export function burstCheckFail(s: Pick<BurstBuy, 'flowMax' | 'blowMax' | 'volMax' | 'moveMax'>, m: BurstMeasured): string | null {
+  if (s.flowMax !== null && !(m.flow < s.flowMax)) return `flow rising ${m.flow.toFixed(2)}, not under ${s.flowMax}`;
+  const blowMax = s.blowMax ?? null;
+  if (blowMax !== null && m.blown !== null && m.blown.pct > blowMax) return `blown up: ${m.blown.symbol} (delta 0.14 at 07:00) up ${m.blown.pct.toFixed(0)}% since 07:00, over ${blowMax}%`;
+  const volMax = s.volMax ?? null;
+  if (volMax !== null && m.surged !== null && m.surged > volMax) return `volume: ${m.surged.toFixed(2)}× its 4-hour normal in the last 15 minutes, over ${volMax}× (a blow-off)`;
+  const moveMax = s.moveMax ?? null;
+  if (moveMax !== null && m.moved !== null && m.moved > moveMax) return `late: BTC already ${m.side === 'CE' ? 'up' : 'down'} ${m.moved.toFixed(2)}% in the last 4 hours, over ${moveMax}%`;
+  return null;
 }
 
 /** When a contract's session ends for a buy (17:29 IST on its expiry day), from its `ddmmyy`. */

@@ -461,6 +461,7 @@ test('[critical] burst buys in the replay (15 Dec 2026): the burst settings are 
     { kind: 'setting' as const, key: 'signal_burst_buy', account: null, value: { on: true, hits: 100 } },
     { kind: 'setting' as const, key: 'signal_burst_buy_2', account: null, value: { on: true, hits: 100 } },
     { kind: 'setting' as const, key: 'signal_burst_buy@7', account: 7, value: { on: false } },
+    { kind: 'setting' as const, key: 'signal_burst_sell', account: null, value: { on: true, mode: 'paper' } },
   ];
   const v = P.settingsOfAccount(seen, 7) as any;
   assert.deepEqual(Object.keys(v.settings), ['signal_trend_guard']);

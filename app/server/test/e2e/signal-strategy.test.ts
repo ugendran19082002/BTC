@@ -2804,3 +2804,26 @@ test('[critical] the burst buy (15 Dec 2026): off until set, paper or live, its 
     await api('POST', '/api/desk/burst-buy?rule=2', BURST_BUY_DEFAULT);
   }
 });
+test('[critical] the burst sell (17 Dec 2026): off until set, paper only, checked, kept once for the whole desk; the screen reads the setting, the hits, the accounts\' free balance and the sales', async () => {
+  await freshAccount();
+  await query('DELETE FROM burst_sells').catch(() => undefined);
+  const { BURST_SELL_DEFAULT } = await import('../../src/strategy/burst-sell.js');
+  const first = await api('GET', '/api/desk/burst-sell');
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.body.setting, BURST_SELL_DEFAULT);
+  assert.deepEqual([first.body.sales, first.body.totals.sales, first.body.days], [[], 0, 1]);
+  assert.ok(Array.isArray(first.body.accounts) && first.body.accounts.every((a: { id: number; freeUsd: number | null }) => typeof a.id === 'number' && 'freeUsd' in a));
+  assert.equal(first.body.usdInr, 85);
+  try {
+    const live = await api('POST', '/api/desk/burst-sell', { ...BURST_SELL_DEFAULT, on: true, mode: 'live' });
+    assert.equal(live.status, 400);
+    assert.match(live.body.error, /paper only/);
+    assert.equal((await api('GET', '/api/desk/burst-sell')).body.setting.on, false);
+    const on = await api('POST', '/api/desk/burst-sell', { ...BURST_SELL_DEFAULT, on: true, leverage: 25 });
+    assert.equal(on.status, 200);
+    assert.deepEqual(on.body.setting, { ...BURST_SELL_DEFAULT, on: true, leverage: 25 });
+    assert.deepEqual(JSON.parse(tradingService().settings.get('signal_burst_sell')!), on.body.setting);
+  } finally {
+    await api('POST', '/api/desk/burst-sell', BURST_SELL_DEFAULT);
+  }
+});

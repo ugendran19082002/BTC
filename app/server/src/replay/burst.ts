@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { rows } from '../db/pool.js';
 import { burstMoney } from '../trading/burst-buy.js';
 import {
-  BURST_MOVE_MIN, BURST_VOL_BASE_MIN, BurstCounter, blowFromOf, blowUpPct, burstExitAt, flowRising, keptBurstBuy, lateAt, legOnAccount, sizePctAt, sizedLots,
+  BURST_MOVE_MIN, BURST_VOL_BASE_MIN, BurstCounter, blowFromOf, blowUpPct, burstCheckFail, burstExitAt, flowRising, keptBurstBuy, lateAt, legOnAccount, sizePctAt, sizedLots,
   moveTowardPct, pickBurstStrike, sessionContract, sessionEndOf, spotOf, volumeSurge,
   type BookRow, type BurstBuy, type BurstLeg, type BurstRuleNo, type FlowMinute,
 } from '../strategy/burst-buy.js';
@@ -118,13 +118,8 @@ export async function replayBurstDay(hits: readonly BurstHit[], accounts: readon
         const earlier = out.find((r) => r.account === a.id && r.ruleNo === ruleNo && r.side === side && r.triggerAt < t.at);
         if (earlier) { skip(`first burst a side only: rule ${ruleNo} already had a ${side} burst this session (trigger ${istClock(earlier.triggerAt)})`); continue; }
       }
-      if (s.flowMax !== null && !(flow < s.flowMax)) { skip(`flow rising ${flow.toFixed(2)}, not under ${s.flowMax}`); continue; }
-      const blowMax = s.blowMax ?? null;
-      if (blowMax !== null && blown !== null && blown.pct > blowMax) { skip(`blown up: ${blown.symbol} (delta 0.14 at 07:00) up ${blown.pct.toFixed(0)}% since 07:00, over ${blowMax}%`); continue; }
-      const volMax = s.volMax ?? null;
-      if (volMax !== null && surged !== null && surged > volMax) { skip(`volume: ${surged.toFixed(2)}× its 4-hour normal in the last 15 minutes, over ${volMax}× (a blow-off)`); continue; }
-      const moveMax = s.moveMax ?? null;
-      if (moveMax !== null && moved !== null && moved > moveMax) { skip(`late: BTC already ${side === 'CE' ? 'up' : 'down'} ${moved.toFixed(2)}% in the last 4 hours, over ${moveMax}%`); continue; }
+      const failed = burstCheckFail(s, { side, flow, blown, surged, moved });
+      if (failed) { skip(failed); continue; }
       const k = pickBurstStrike(book, side, contract, s.delta);
       if (!k) { skip(`no ${side} strike near delta ${s.delta} with an offer on the book`); continue; }
       const strike = Number(k.symbol.split('-')[2]);

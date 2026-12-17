@@ -18,6 +18,7 @@ import { uiSettings } from './ui/settings.js';
 import { deskLog, hasDeskLog, setDeskLog } from './observability/desk-log.js';
 import { deskLockOk, takeDeskLock } from './db/desk-lock.js';
 import { dbDeps, startBurstWatch } from './trading/burst-buy.js';
+import { sellDbDeps, startBurstSellWatch } from './trading/burst-sell.js';
 import { captureOptionSnapshots, optionSnapshotsSchema } from './market/option-snapshots.js';
 import { QUOTES_10S_EVERY_MS, captureQuotes10s, quotes10sSchema } from './market/quotes-10s.js';
 import { captureBoard, chainFeaturesSchema } from './market/chain-features.js';
@@ -450,6 +451,14 @@ const burst = startBurstWatch(dbDeps(
   (account) => tradingServices().find((d) => d.accountId === account)?.burstDesk ?? null,
 ));
 setInterval(() => { burst.look().catch(warn('burst-buy')); }, 10_000).unref();
+// The burst sell (trading/burst-sell.ts, 17 Dec 2026): paper only -- the other side's deep option sold at the burst buy's
+// bursts, priced and followed on the same book; nothing is sent to Delta.
+const burstSell = startBurstSellWatch(sellDbDeps({
+  setting: () => desk.burstSellSetting,
+  rules: () => ({ 1: desk.burstBuySetting, 2: desk.burstBuy2Setting }),
+  accounts: () => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => d.accountId!),
+}));
+setInterval(() => { burstSell.look().catch(warn('burst-sell')); }, 10_000).unref();
 // The paper log on the live tape: fills, stops and targets as they print (entry/live-grade.ts). Four looks a
 // second, and never two at once: a look still writing is not joined by another queued behind it.
 let grading = false;

@@ -1,0 +1,150 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+/**
+ * The burst sell's screen (owner, 17 Dec 2026): paper only, off until set; the margin each account needs at the leverage and
+ * the lots typed, beside its free balance; where Delta would close the sale; the sales of every account.
+ */
+const getBurstSell = vi.fn();
+const saveBurstSell = vi.fn();
+vi.mock('@/api/desk', async (orig) => ({
+  ...(await orig<typeof import('@/api/desk')>()),
+  getBurstSell: (...a: unknown[]) => getBurstSell(...a),
+  saveBurstSell: (...a: unknown[]) => saveBurstSell(...a),
+}));
+const { BurstSellCard, BurstSellStatus, burstSellWords } = await import('@/components/trade/BurstSellCard');
+
+const SET = {
+  on: false, mode: 'paper' as const, bursts: 'both' as const, rearmMin: 30, delta: 0.98, leverage: 20, lots: 10, stopPct: 40, costAfterPct: 30, trail: { afterPct: 30, overLowPct: 50 }, targetPct: null,
+  sizeByTime: [{ until: '11:00', pct: 150 }, { until: null, pct: 100 }], lastEntry: '14:00',
+};
+const T = Date.parse('2026-12-15T10:03:00+05:30');
+const NAMES = [{ id: 1, name: 'High' }, { id: 2, name: 'Medium' }];
+const row = (x: object) => ({
+  id: 1, account: 1, ruleNo: 1, burst: 'PE', side: 'CE', triggerAt: T - 30_000, hits: 104, flow: 2.1, blow: 30, move4h: 0.6, vol: 1.4, status: 'closed', skipWhy: null, symbol: 'C-BTC-42000-151226', strike: 42_000, delta: 0.98,
+  lots: 15, leverage: 20, marginInr: 2_806, entryAt: T, entry: 1_300, liq: 2_400, low: 600, stopNow: null, exitAt: T + 600_000, exit: 905, exitWhy: 'trail', grossInr: 503, chargesInr: 60, netInr: 443, askNow: null, openNetInr: null, ...x,
+});
+const view = (setting: object = SET, sales: object[] = [], x: object = {}) => ({
+  setting, reading: { at: T, spot: 44_000, watching: true, rules: [1, 2].map((rule) => ({ rule, need: 100, windowMin: rule === 1 ? 3 : 5, hits: { CE: 80, PE: 3 }, lastTrigger: { CE: null, PE: rule === 1 ? T : null } })) },
+  accounts: [{ id: 1, freeUsd: 50 }, { id: 2, freeUsd: 2 }, { id: 3, freeUsd: null }], usdInr: 85, days: 1, sales,
+  totals: { bursts: 1, sales: 2, open: 1, skipped: 1, closed: 1, wins: 1, net: 443, openNet: -50, marginInr: 2_806 }, ...x,
+});
+beforeEach(() => {
+  getBurstSell.mockReset(); saveBurstSell.mockReset();
+  getBurstSell.mockResolvedValue(view());
+  saveBurstSell.mockImplementation(async (setting) => ({ ok: true, setting }));
+});
+
+describe('Burst sell', () => {
+  it('[critical] off until switched on, paper only -- no live to choose -- and the whole setting saved as it was', async () => {
+    render(<BurstSellCard accounts={NAMES} />);
+    const sw = await screen.findByRole('switch', { name: /^Burst sell \(paper\)/ });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/No order is sent to Delta/)).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: 'Live' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(sw);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstSell).toHaveBeenCalledWith({ ...SET, on: true }));
+  });
+
+  it('[critical] the margin each account needs: BTC ÷ leverage a lot, at each time band\'s lots, beside its free balance -- enough, short, or not read', async () => {
+    render(<BurstSellCard accounts={NAMES} />);
+    const table = await screen.findByRole('table', { name: 'Burst sell margin' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Account', 'Before 11:00', 'From 11:00', 'Free now', 'Enough?']);
+    const [, high, medium, third, all] = within(table).getAllByRole('row');
+    // 44,000 ÷ 20 × 0.001 = $2.20 a lot: 15 lots $33.00 = ₹2,805; 10 lots $22.00 = ₹1,870.
+    expect(high).toHaveTextContent(/High\s*₹2,805 \$33\.00 · 15 lots\s*₹1,870 \$22\.00 · 10 lots\s*₹4,250 \$50\.00\s*Enough · 66% of it/);
+    expect(medium).toHaveTextContent(/Medium.*₹170 \$2\.00\s*Short by ₹2,635/);
+    expect(third).toHaveTextContent(/#3.*not read yet\s*—/);
+    expect(all).toHaveTextContent(/All 3\s*₹8,415 \$99\.00 · 45 lots\s*₹5,610 \$66\.00 · 30 lots/);
+    expect(screen.getByText(/One lot at 20×: ₹187 \(\$2\.20\), with BTC at \$44,000/)).toBeInTheDocument();
+    // As typed, before it is saved: twice the leverage, half the margin; only the accounts chosen.
+    fireEvent.change(screen.getByLabelText('Burst sell leverage'), { target: { value: '40' } });
+    fireEvent.click(within(screen.getByRole('group', { name: 'Burst sell accounts' })).getByRole('button', { name: 'High' }));
+    const now = within(screen.getByRole('table', { name: 'Burst sell margin' })).getAllByRole('row');
+    expect(now).toHaveLength(2);
+    expect(now[1]).toHaveTextContent(/High\s*₹1,403 \$16\.50 · 15 lots/);
+  });
+
+  it('[critical] the close-out at the leverage: said at 20×, a warning at 200× that the stop is pulled in', async () => {
+    render(<BurstSellCard accounts={NAMES} />);
+    const line = await screen.findByLabelText('Burst sell close-out');
+    expect(line).toHaveTextContent('At 20×, Delta would close the sale once the option is 1,100 points over the price sold (BTC about 2.5% against it). The 40% stop comes first on options sold up to 2,475.');
+    expect(line).not.toHaveAttribute('role', 'alert');
+    fireEvent.change(screen.getByLabelText('Burst sell leverage'), { target: { value: '200' } });
+    expect(screen.getByLabelText('Burst sell close-out')).toHaveTextContent(/110 points over the price sold \(BTC about 0\.3% against it\)\. The 40% stop only fits on options sold under 248/);
+    expect(screen.getByLabelText('Burst sell close-out')).toHaveAttribute('role', 'alert');
+  });
+
+  it('[critical] a figure that will not read: said, not saved; the server\'s own refusal shown', async () => {
+    render(<BurstSellCard accounts={NAMES} />);
+    await screen.findByLabelText('Burst sell leverage');
+    for (const [box, bad, good, why] of [
+      ['leverage', '0', '20', 'The leverage is a whole number, 1 to 200.'], ['lots', '', '10', 'The lots are a whole number, 1 to 500.'], ['delta', '1', '0.98', 'The delta is 0.50 to 0.99.'],
+      ['stop', '2', '40', 'The stop is 5% to 300% over the price sold.'], ['trail after', '', '30', 'The trail starts 1% to 95% under the price sold and stays 1% to 500% over the lowest offer, or both blank.'],
+      ['first sale', '15:00', '', 'The first sale comes before the last sale (the session runs 17:30 to 17:29).'],
+    ] as const) {
+      fireEvent.change(screen.getByLabelText(`Burst sell ${box}`), { target: { value: bad } });
+      expect(screen.getByRole('alert')).toHaveTextContent(why);
+      expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+      fireEvent.change(screen.getByLabelText(`Burst sell ${box}`), { target: { value: good } });
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+    saveBurstSell.mockRejectedValueOnce(new Error('Burst sell is paper only for now.'));
+    fireEvent.change(screen.getByLabelText('Burst sell stop'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('Burst sell trail after'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Burst sell trail over low'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Burst sell cost after'), { target: { value: '' } });
+    fireEvent.change(screen.getByLabelText('Burst sell target'), { target: { value: '40' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Rule 2' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Burst sell is paper only for now.')).toBeInTheDocument();
+    expect(saveBurstSell.mock.calls[0]![0]).toEqual({ ...SET, bursts: 2, stopPct: 50, costAfterPct: null, trail: null, targetPct: 40 });
+  });
+
+  it('[critical] the sales: what was sold at which burst, its margin, stop now, bought back, why, net; a skipped burst with why; the hits of each rule', async () => {
+    getBurstSell.mockResolvedValue(view({ ...SET, on: true }, [
+      row({}), row({ id: 2, account: 2, status: 'open', exit: null, exitAt: null, exitWhy: null, netInr: null, stopNow: 900, askNow: 700, openNetInr: -50 }),
+      row({ id: 3, account: null, burst: 'CE', side: 'PE', status: 'skipped', skipWhy: 'flow rising 8.00, not under 7', strike: null, lots: null }),
+    ]));
+    render(<BurstSellCard accounts={NAMES} />);
+    const [, a, b, c] = within(await screen.findByRole('table', { name: 'Burst sales' })).getAllByRole('row');
+    expect(a).toHaveTextContent(/10:02\s*High\s*PE R1\s*104\s*CE 42,000 Δ0\.98\s*15\s*₹2,806 20×\s*1300\.0 10:03\s*—\s*905\.0 10:13\s*Trailed stop\s*\+₹443/);
+    expect(b).toHaveTextContent(/Medium.*900\.0\s*offer 700\.0\s*Open\s*−₹50/);
+    expect(c).toHaveTextContent('Skipped: flow rising 8.00, not under 7');
+    expect(screen.getByLabelText('Burst sell totals')).toHaveTextContent(/Net today \(paper\)\s*\+₹443\s*1 closed \(1 won\)\s*Open now\s*1\s*−₹50 at the offer\s*Bursts sold\s*1\s*2 sales · 1 skipped\s*Margin held\s*₹2,806/);
+    expect(screen.getByLabelText('Burst sell hits, rule 1')).toHaveTextContent(/Rule 1 · Stops hit in the last 3 min.*CE 80\/100.*PE 3\/100\s*last burst 10:03/);
+    expect(screen.getByRole('meter', { name: 'Rule 2 CE hits' })).toHaveAttribute('aria-valuenow', '80');
+    fireEvent.click(screen.getByRole('button', { name: '7 days' }));
+    await waitFor(() => expect(getBurstSell).toHaveBeenLastCalledWith(7));
+  });
+
+  it('[critical] the phone: to read only -- the badge, the margin and the sales as cards; no price of BTC: said; a server from before it: said', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener: () => undefined, removeEventListener: () => undefined }));
+    try {
+      getBurstSell.mockResolvedValue(view({ ...SET, on: true }, [row({})]));
+      const { unmount } = render(<BurstSellStatus accounts={NAMES} />);
+      const margin = await screen.findByRole('list', { name: 'Burst sell margin' });
+      expect(within(margin).getAllByRole('listitem')[0]).toHaveTextContent(/High\s*Enough · 66% of it\s*Before 11:00\s*₹2,805.*From 11:00\s*₹1,870.*Free now\s*₹4,250/);
+      expect(within(screen.getByRole('list', { name: 'Burst sales' })).getByRole('listitem')).toHaveTextContent(/High · CE sold\s*\+₹443.*Margin\s*₹2,806 at 20×/);
+      expect(screen.getByLabelText('Burst sell status')).toHaveTextContent('Paper Δ0.98 · 20× · 10 lots an account · no target, stop +40%, at the price sold once 30% under it, then 50% over the lowest from −30%');
+      expect(screen.queryByRole('switch')).toBeNull();
+      expect(screen.queryByRole('table')).toBeNull();
+      unmount();
+      getBurstSell.mockResolvedValue(view(SET, [], { reading: { at: T, spot: null, watching: false, rules: [] } }));
+      const second = render(<BurstSellStatus accounts={NAMES} />);
+      expect(await screen.findByText(/No BTC price right now/)).toBeInTheDocument();
+      second.unmount();
+      getBurstSell.mockResolvedValue({});
+      render(<BurstSellStatus />);
+      expect(await screen.findByText('Burst sell: not on this server yet.')).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('the rule in words', () => {
+    expect(burstSellWords({ ...SET, accounts: [1], bursts: 2, targetPct: 50, firstEntry: '07:00' })).toMatch(/rule 2, with that rule's own checks.*10 lots on each account chosen at 20×.*150% before 11:00, 100% after.*50% over the lowest offer; or at 50% under.*no sale before 07:00 or from 14:00\. Paper/s);
+  });
+});

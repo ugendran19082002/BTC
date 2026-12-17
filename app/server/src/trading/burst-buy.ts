@@ -5,7 +5,7 @@ import { USDINR } from '../domain/score.js';
 import { fillChargesUsd } from './charges.js';
 import { kindOfTrade } from '../replay/real.js';
 import {
-  BurstCounter, burstExitAt, burstStopAt, flowRising, keptBurstBuy, lateAt, lateFromOf, pickBurstStrike, sessionContract, sessionEndOf, sizePctAt, sizedLots,
+  BurstCounter, burstCheckFail, burstExitAt, burstStopAt, flowRising, keptBurstBuy, lateAt, lateFromOf, pickBurstStrike, sessionContract, sessionEndOf, sizePctAt, sizedLots,
   type BookRow, type BurstBuy, type BurstLeg,
   legOnAccount, blowFromOf, blowUpPct, BURST_MOVE_MIN, moveTowardPct, spotOf, BURST_VOL_BASE_MIN, volumeSurge,
   type BurstRuleNo,
@@ -209,6 +209,26 @@ export const dbDeps = (accounts: BurstDeps['accounts'], desk?: BurstDeps['desk']
   inCharge: deskLockOk,
 });
 
+/**
+ * What a burst's checks are judged on, measured once for a trigger and kept on every record: the flow, the volume against
+ * its 4 hours, the side blown up since 07:00 (before 07:00: not measured), BTC's move toward the side over 4 hours -- and
+ * the book and contract of its minute. The burst buy's and the burst sell's (17 Dec 2026), so both judge the same figures.
+ */
+export async function measureBurst(d: Pick<BurstDeps, 'flow' | 'book'>, side: 'CE' | 'PE', buyAt: number) {
+  const minutes = await d.flow(buyAt - BURST_VOL_BASE_MIN * 60_000, buyAt);
+  const flow = flowRising(minutes, buyAt, side);
+  const surged = volumeSurge(minutes, buyAt);
+  const vol = surged === null ? null : Math.round(surged * 100) / 100;
+  const book = await d.book(buyAt + 10_000);
+  const contract = sessionContract(buyAt);
+  const from = blowFromOf(contract);
+  const blown = buyAt > from ? blowUpPct(await d.book(from + 10_000), book, side, contract) : null;
+  const blow = blown === null ? null : Math.round(blown.pct * 10) / 10;
+  const moved = moveTowardPct(spotOf(await d.book(buyAt - BURST_MOVE_MIN * 60_000 + 10_000)), spotOf(book), side);
+  const move4h = moved === null ? null : Math.round(moved * 100) / 100;
+  return { flow, surged, vol, book, contract, blown, blow, moved, move4h };
+}
+
 export class BurstWatch {
   readonly counter = new BurstCounter();
   /** The second rule's hits, counted on its own window. */
@@ -248,20 +268,7 @@ export class BurstWatch {
   async buy(side: 'CE' | 'PE', triggerAt: number, hits: number, buyAt: number, ruleNo: BurstRuleNo = 1): Promise<void> {
     await burstSchema();
     if (ruleNo === 2) await this.inflight.get(side);   // rule 1's buy of the same side, if at work: its rows written first
-    const minutes = await this.d.flow(buyAt - BURST_VOL_BASE_MIN * 60_000, buyAt);
-    const flow = flowRising(minutes, buyAt, side);
-    // The volume check's figure: measured once for the trigger, kept on every record.
-    const surged = volumeSurge(minutes, buyAt);
-    const vol = surged === null ? null : Math.round(surged * 100) / 100;
-    const book = await this.d.book(buyAt + 10_000);
-    const contract = sessionContract(buyAt);
-    // Blown up since 07:00: measured once for the trigger, kept on every record; before 07:00, not measured.
-    const from = blowFromOf(contract);
-    const blown = buyAt > from ? blowUpPct(await this.d.book(from + 10_000), book, side, contract) : null;
-    const blow = blown === null ? null : Math.round(blown.pct * 10) / 10;
-    // BTC's move toward the side over the 4 hours before: measured once for the trigger, kept on every record.
-    const moved = moveTowardPct(spotOf(await this.d.book(buyAt - BURST_MOVE_MIN * 60_000 + 10_000)), spotOf(book), side);
-    const move4h = moved === null ? null : Math.round(moved * 100) / 100;
+    const { flow, surged, vol, book, contract, blown, blow, moved, move4h } = await measureBurst(this.d, side, buyAt);
     // Every account at once (16 Dec 2026: sent one after another, 12 orders went out over 8 s of a running book); each
     // account's rows in turn.
     const forAccount = async (a: ReturnType<BurstDeps['accounts']>[number]): Promise<void> => {
@@ -294,22 +301,8 @@ export class BurstWatch {
           return;
         }
       }
-      if (s.flowMax !== null && !(flow < s.flowMax)) { await insert({ ...base, status: 'skipped', skipWhy: `flow rising ${flow.toFixed(2)}, not under ${s.flowMax}` }); return; }
-      const blowMax = s.blowMax ?? null;
-      if (blowMax !== null && blown !== null && blown.pct > blowMax) {
-        await insert({ ...base, status: 'skipped', skipWhy: `blown up: ${blown.symbol} (delta 0.14 at 07:00) up ${blown.pct.toFixed(0)}% since 07:00, over ${blowMax}%` });
-        return;
-      }
-      const volMax = s.volMax ?? null;
-      if (volMax !== null && surged !== null && surged > volMax) {
-        await insert({ ...base, status: 'skipped', skipWhy: `volume: ${surged.toFixed(2)}× its 4-hour normal in the last 15 minutes, over ${volMax}× (a blow-off)` });
-        return;
-      }
-      const moveMax = s.moveMax ?? null;
-      if (moveMax !== null && moved !== null && moved > moveMax) {
-        await insert({ ...base, status: 'skipped', skipWhy: `late: BTC already ${side === 'CE' ? 'up' : 'down'} ${moved.toFixed(2)}% in the last 4 hours, over ${moveMax}%` });
-        return;
-      }
+      const failed = burstCheckFail(s, { side, flow, blown, surged, moved });
+      if (failed) { await insert({ ...base, status: 'skipped', skipWhy: failed }); return; }
       const k = pickBurstStrike(book, side, contract, s.delta);
       if (!k) { await insert({ ...base, status: 'skipped', skipWhy: `no ${side} strike near delta ${s.delta} with an offer on the book` }); return; }
       const strike = Number(k.symbol.split('-')[2]);

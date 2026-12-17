@@ -35,6 +35,8 @@ import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type Flow
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
 import { BURST_BUY_KEY, BURST_BUY_2_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
 import { BURST_FILL_MS, BURST_SLIP, burstWatch, type BurstDesk } from './burst-buy.js';
+import { BURST_SELL_KEY, burstSellProblems, keptBurstSell, parseBurstSell, type BurstSell } from '../strategy/burst-sell.js';
+import { burstSellWatch } from './burst-sell.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
@@ -347,6 +349,8 @@ export class TradingService {
         // A strategy's sale gone flat: a hit for the burst buy when its stop or a BTC move exit closed it (15 Dec 2026, trading/burst-buy.ts).
         if (before.position < 0 && after.position === 0 && plan.origin === 'strategy' && (plan.optionSide === 'CE' || plan.optionSide === 'PE')) {
           try { burstWatch()?.noteClose(event.at ?? Date.now(), plan.optionSide, after.exitWinner ?? null, after.exitReason ?? null); } catch { /* never worth a trade */ }
+          // The burst sell counts the same closes, on its own (17 Dec 2026, trading/burst-sell.ts: paper).
+          try { burstSellWatch()?.noteClose(event.at ?? Date.now(), plan.optionSide, after.exitWinner ?? null, after.exitReason ?? null); } catch { /* never worth a trade */ }
         }
         // A signal strategy's trade out on its option's stop or target: the runner may sell again (1 Nov 2026, `REENTRY_KEY`).
         if (before.position !== 0 && after.position === 0 && plan.origin === 'strategy' && plan.signal) {
@@ -659,6 +663,17 @@ export class TradingService {
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(rule === 2 ? BURST_BUY_2_KEY : BURST_BUY_KEY, JSON.stringify(keptBurstBuy(x as BurstBuy)));
     return { ok: true, burstBuy: rule === 2 ? this.burstBuy2Setting : this.burstBuySetting };
+  }
+
+  /** The burst sell as kept (strategy/burst-sell.ts, 17 Dec 2026): one setting for the whole desk, paper only; off until set. */
+  get burstSellSetting(): BurstSell {
+    return parseBurstSell(this.settings.get(BURST_SELL_KEY));
+  }
+  async setBurstSell(x: unknown): Promise<{ ok: true; burstSell: BurstSell } | { ok: false; reason: string }> {
+    const bad = burstSellProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(BURST_SELL_KEY, JSON.stringify(keptBurstSell(x as BurstSell)));
+    return { ok: true, burstSell: this.burstSellSetting };
   }
 
   /** This account's weekend delta as kept (strategy/weekend-delta.ts, 14 Dec 2026); off until it is set. */

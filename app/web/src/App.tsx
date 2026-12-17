@@ -1,7 +1,7 @@
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange, History, Zap,
+  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange, History, Zap, TrendingDown,
 } from 'lucide-react';
 import { NotSignedIn } from '@/api/client';
 import { getCandles, getChain, getExpiries, getHealth, getSpot } from '@/api/desk';
@@ -67,6 +67,7 @@ const screenChunks = {
   LogsPanel: () => import('@/components/layout/LogsPanel'),
   ReplayScreen: () => import('@/components/report/ReplayScreen'),
   BurstBuyCard: () => import('@/components/trade/BurstBuyCard'),
+  BurstSellCard: () => import('@/components/trade/BurstSellCard'),
 };
 const Overview = lazy(() => import('@/components/overview/Overview').then((m) => ({ default: m.Overview })));
 const OrderTicket = lazy(() => import('@/components/trade/OrderTicket').then((m) => ({ default: m.OrderTicket })));
@@ -83,6 +84,7 @@ const OptionHistory = memo(lazy(() => screenChunks.OptionHistory().then((m) => (
 const LogsPanel = memo(lazy(() => screenChunks.LogsPanel().then((m) => ({ default: m.LogsPanel }))));
 const ReplayScreen = memo(lazy(() => screenChunks.ReplayScreen().then((m) => ({ default: m.ReplayScreen }))));
 const BurstBuyCard = memo(lazy(() => screenChunks.BurstBuyCard().then((m) => ({ default: m.BurstBuyCard }))));
+const BurstSellCard = memo(lazy(() => screenChunks.BurstSellCard().then((m) => ({ default: m.BurstSellCard }))));
 const AccountSummaryCard = lazy(() => import('@/components/accounts/AccountSummaryCard').then((m) => ({ default: m.AccountSummaryCard })));
 // The calendar library is a sixth of the first download and is needed only
 // once somebody chooses a past date.
@@ -105,7 +107,7 @@ const Board = memo(ChainTable);
 /** One empty list, so "no bars yet" is the same prop every render. */
 const NO_BARS: never[] = [];
 
-type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'replay' | 'burst' | 'errors';
+type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'replay' | 'burst' | 'burst-sell' | 'errors';
 
 /** Of two answers to the same question, the one that arrived last; either may be missing. */
 function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | null): T | null {
@@ -124,7 +126,8 @@ function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | nu
 // In the menu's own order. Strategy is first (4 Oct 2026): the signal strategies are what the desk trades.
 // Replay (15 Dec 2026): each day's real trades beside the same day replayed with that day's settings.
 // Burst buy (15 Dec 2026, owner: "thaniya buy burst menu"): one setting for the whole desk, every account's buys.
-export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'replay', 'burst', 'errors'];
+// Burst sell (17 Dec 2026, owner: "burst buy maari burst Sell menu"): the other side's deep option sold at a burst, on paper.
+export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'replay', 'burst', 'burst-sell', 'errors'];
 /** The screen a browser that remembers none opens on. */
 export const FIRST_TAB: Tab = 'strategy';
 export const asTab = (v: string): Tab => (TABS as readonly string[]).includes(v) ? (v as Tab) : 'desk';
@@ -682,6 +685,9 @@ export default function App() {
         <button className={tab === 'burst' ? 'on' : ''} onClick={() => openTab('burst')}>
           <Zap aria-hidden /> <span>Burst buy</span>
         </button>
+        <button className={tab === 'burst-sell' ? 'on' : ''} onClick={() => openTab('burst-sell')}>
+          <TrendingDown aria-hidden /> <span>Burst sell</span>
+        </button>
         <button className={tab === 'errors' ? 'on' : ''} onClick={() => openTab('errors')}>
           <AlertTriangle aria-hidden /> <span>Logs</span>
           {errors && errors.summary.unresolved > 0 && (
@@ -949,6 +955,12 @@ export default function App() {
           {/* The second rule (15 Dec 2026, owner: Wide + Mid): its own setting; buys a side only where rule 1 did not. */}
           <div className="card mt-3 min-w-0 p-3">
             <BurstBuyCard accounts={accountNames} rule={2} />
+          </div>
+        </ErrorBoundary>
+      ) : tab === 'burst-sell' ? (
+        <ErrorBoundary where="Burst sell">
+          <div className="card min-w-0 p-3">
+            <BurstSellCard accounts={accountNames} />
           </div>
         </ErrorBoundary>
       ) : (

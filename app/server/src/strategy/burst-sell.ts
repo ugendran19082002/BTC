@@ -1,0 +1,155 @@
+import { liquidationPrice } from '../trading/margin.js';
+import { sizeBandProblems, type BookRow, type BurstRuleNo, type BurstSizeBand } from './burst-buy.js';
+
+/**
+ * The burst sell (owner, 17 Dec 2026: "burst buy maari burst Sell menu vachu build panu, add Leverage 20× ... sell best
+ * setting update"): at a burst -- the desk's own sales of one side stopped out together, the trigger and the checks the
+ * burst buy's two rules have -- the OTHER side's deep option is sold: puts stopped (BTC falling), a call is sold; calls
+ * stopped, a put. A deep option moves nearly one for one with BTC, so it is the burst's move ridden from the other side.
+ *
+ * As studied on the current-settings replay, 13 Oct – 16 Dec 2026 (1-minute board, 100 lots, lots by time, one sale a
+ * burst), the setting below: 11 sales, 9 won, +₹66.6k net, loss −₹4.9k, worst −₹3.9k. It rests on 11 bursts over 9 days,
+ * 4 Nov alone more than half of it, picked from hundreds of settings on those same days -- hence paper only: each sale is
+ * priced and followed on the 10-second book and written down, and no order is sent. Live selling is not built.
+ *
+ *  - The bursts: those of the burst buy's rules (`bursts`: rule 1's, rule 2's or both), on their hits, window and checks as
+ *    set there, whether or not those rules are switched on to buy. The first to pass is sold; that side again only after
+ *    `rearmMin` minutes, so one burst is never sold twice. Between `firstEntry` and `lastEntry`.
+ *  - The sale: the other side's strike of the session's contract nearest `delta`, at the bid.
+ *  - The stop: the offer `stopPct`% over the price sold; once the offer has been `costAfterPct`% under it, the price sold;
+ *    once `trail.afterPct`% under it, `trail.overLowPct`% over the lowest offer so far. It only ever comes down.
+ *  - A target (the offer `targetPct`% under the price sold) if given; else held to the session's end.
+ *  - The leverage sets the margin and where Delta closes the position out. At 200× a deep option is closed out after a rise
+ *    of 5–10% (the replay: +₹2.3k); the stop is always held inside that line (`SELL_STOP_ROOM` of the way to it).
+ */
+export type BurstSellTrail = { afterPct: number; overLowPct: number };
+export type BurstSell = {
+  on: boolean;
+  /** Paper only: live selling is not built (a live setting is refused). */
+  mode: 'paper';
+  /** Whose bursts: the burst buy's rule 1, rule 2, or both (the first to pass). */
+  bursts: BurstRuleNo | 'both';
+  rearmMin: number;
+  delta: number;
+  leverage: number;
+  /** Lots an account, before `sizeByTime`. */
+  lots: number;
+  /** The accounts that sell; missing or null: every account the desk runs. */
+  accounts?: number[] | null;
+  stopPct: number;
+  costAfterPct: number | null;
+  trail: BurstSellTrail | null;
+  targetPct: number | null;
+  sizeByTime?: BurstSizeBand[] | null;
+  firstEntry?: string | null;
+  lastEntry: string;
+};
+export const BURST_SELL_KEY = 'signal_burst_sell';
+/** The studied setting, off until switched on. */
+export const BURST_SELL_DEFAULT: BurstSell = {
+  on: false, mode: 'paper', bursts: 'both', rearmMin: 30, delta: 0.98, leverage: 20, lots: 10,
+  stopPct: 40, costAfterPct: 30, trail: { afterPct: 30, overLowPct: 50 }, targetPct: null,
+  sizeByTime: [{ until: '11:00', pct: 150 }, { until: null, pct: 100 }], lastEntry: '14:00',
+};
+/** The stop is held at most this share of the way from the price sold to the close-out (the owner's rule: never past it). */
+export const SELL_STOP_ROOM = 0.9;
+/** A strike further than this from the delta asked for is not sold. */
+export const SELL_DELTA_OFF = 0.1;
+
+const HM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const num = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isFinite(n) && n >= lo && n <= hi;
+const int = (n: unknown, lo: number, hi: number): n is number => num(n, lo, hi) && Number.isInteger(n);
+/** Minutes from the session's start at 17:30 IST. */
+const rel = (hm: string) => (Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) - 1_050 + 1_440) % 1_440;
+
+/** What is wrong with a setting, in words; empty when it can be kept. */
+export function burstSellProblems(raw: unknown): string[] {
+  if (!raw || typeof raw !== 'object') return ['Give the switch and the numbers.'];
+  const v = raw as Partial<Omit<BurstSell, 'mode'>> & { mode?: unknown };
+  const bad: string[] = [];
+  if (typeof v.on !== 'boolean') bad.push('The switch is on or off.');
+  if (v.mode === 'live') bad.push('Burst sell is paper only for now: live selling is not built.');
+  else if (v.mode !== 'paper') bad.push('The mode is paper.');
+  if (v.bursts !== 1 && v.bursts !== 2 && v.bursts !== 'both') bad.push("The bursts are rule 1's, rule 2's or both.");
+  if (!int(v.rearmMin, 0, 600)) bad.push('Again on the same side after 0 to 600 whole minutes.');
+  if (!num(v.delta, 0.5, 0.99)) bad.push('The delta is 0.50 to 0.99.');
+  if (!int(v.leverage, 1, 200)) bad.push('The leverage is a whole number, 1 to 200.');
+  if (!int(v.lots, 1, 500)) bad.push('The lots are a whole number, 1 to 500.');
+  if (!num(v.stopPct, 5, 300)) bad.push('The stop is 5% to 300% over the price sold.');
+  if (v.costAfterPct !== null && !num(v.costAfterPct, 1, 95)) bad.push('The stop goes to the price sold after the offer is 1% to 95% under it, or never (blank).');
+  if (v.trail !== null) {
+    const t = v.trail as Partial<BurstSellTrail> | undefined;
+    if (!t || !num(t.afterPct, 1, 95) || !num(t.overLowPct, 1, 500)) bad.push('The trail starts 1% to 95% under the price sold and stays 1% to 500% over the lowest offer, or both blank.');
+  }
+  if (v.targetPct !== null && !num(v.targetPct, 1, 99)) bad.push('The target is 1% to 99% under the price sold, or blank (none).');
+  const a = v.accounts;
+  if (a !== null && a !== undefined && (!Array.isArray(a) || a.length < 1 || a.length > 50 || !a.every((x) => int(x, 1, 2 ** 31 - 1)) || new Set(a).size !== a.length)) {
+    bad.push('The accounts are one or more accounts, each once, or every account.');
+  }
+  bad.push(...sizeBandProblems(v.sizeByTime));
+  if (typeof v.lastEntry !== 'string' || !HM.test(v.lastEntry)) bad.push('The last sale is a time, HH:MM (IST).');
+  else if (v.firstEntry !== undefined && v.firstEntry !== null) {
+    if (typeof v.firstEntry !== 'string' || !HM.test(v.firstEntry)) bad.push('The first sale is a time, HH:MM (IST), or off.');
+    else if (rel(v.firstEntry) >= rel(v.lastEntry)) bad.push('The first sale comes before the last sale (the session runs 17:30 to 17:29).');
+  }
+  return bad;
+}
+/** Only the setting's own fields, as kept. */
+export const keptBurstSell = (v: BurstSell): BurstSell => ({
+  on: v.on, mode: 'paper', bursts: v.bursts, rearmMin: v.rearmMin, delta: v.delta, leverage: v.leverage, lots: v.lots,
+  ...(Array.isArray(v.accounts) ? { accounts: [...v.accounts].sort((x, y) => x - y) } : {}),
+  stopPct: v.stopPct, costAfterPct: v.costAfterPct, trail: v.trail ? { afterPct: v.trail.afterPct, overLowPct: v.trail.overLowPct } : null, targetPct: v.targetPct,
+  ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}),
+  ...(typeof v.firstEntry === 'string' ? { firstEntry: v.firstEntry } : {}), lastEntry: v.lastEntry,
+});
+/** A kept setting, read: anything that will not read is the studied setting, off. */
+export function parseBurstSell(raw: string | null | undefined): BurstSell {
+  if (!raw) return BURST_SELL_DEFAULT;
+  try {
+    const v = JSON.parse(raw) as BurstSell;
+    return burstSellProblems(v).length ? BURST_SELL_DEFAULT : keptBurstSell(v);
+  } catch {
+    return BURST_SELL_DEFAULT;
+  }
+}
+
+/** The side sold at a burst: the other one. */
+export const sellSideOf = (burst: 'CE' | 'PE'): 'CE' | 'PE' => (burst === 'CE' ? 'PE' : 'CE');
+/** The side's strike of the session's contract whose delta is nearest `want` (within `SELL_DELTA_OFF`), with a bid to sell at. */
+export function pickSellStrike(rows: readonly BookRow[], side: 'CE' | 'PE', contract: string, want: number): BookRow | null {
+  let best: BookRow | null = null;
+  for (const r of rows) {
+    if (r.symbol[0] !== side[0] || r.symbol.split('-')[3] !== contract || r.delta === null || !(r.bid !== null && r.bid > 0) || !(r.ask !== null && r.ask > 0)) continue;
+    if (!best || Math.abs(Math.abs(r.delta) - want) < Math.abs(Math.abs(best.delta!) - want)) best = r;
+  }
+  return best && Math.abs(Math.abs(best.delta!) - want) <= SELL_DELTA_OFF ? best : null;
+}
+/** Where Delta closes a sale out: the option's price at the leverage, BTC's spot and the price sold (`trading/margin.ts`). */
+export const sellLiquidation = (entry: number, spot: number, leverage: number): number | null => liquidationPrice({ premium: entry, spot, leverage });
+
+type SellExits = Pick<BurstSell, 'stopPct' | 'costAfterPct' | 'trail' | 'targetPct'>;
+/** The stop at the sale: `stopPct` over the price sold, held inside the close-out (`SELL_STOP_ROOM`) where that is nearer. */
+export function sellStopStart(s: Pick<BurstSell, 'stopPct'>, entry: number, liq: number | null): number {
+  const own = entry * (1 + s.stopPct / 100);
+  return liq === null ? own : Math.min(own, entry + (liq - entry) * SELL_STOP_ROOM);
+}
+/** The stop now, after the lowest offer so far (`low`): at its start, then the price sold, then over the low. Only ever down. */
+export function sellStopAt(s: SellExits, entry: number, liq: number | null, low: number): number {
+  let stop = sellStopStart(s, entry, liq);
+  if (s.costAfterPct !== null && low <= entry * (1 - s.costAfterPct / 100) + 1e-9) stop = Math.min(stop, entry);
+  if (s.trail && low <= entry * (1 - s.trail.afterPct / 100) + 1e-9) stop = Math.min(stop, low * (1 + s.trail.overLowPct / 100));
+  return stop;
+}
+export type SellExitWhy = 'target' | 'stop' | 'cost' | 'trail' | 'liquidation' | 'end';
+/**
+ * Why an open sale is bought back at an offer, or null: held. `low`: the lowest offer before this one, as studied -- an offer
+ * cannot move the stop it is judged by. An offer already at the close-out is 'liquidation': the stop was jumped.
+ */
+export function sellExitAt(s: SellExits, entry: number, liq: number | null, low: number, ask: number, at: number, endAt: number): SellExitWhy | null {
+  if (liq !== null && ask >= liq) return 'liquidation';
+  const stop = sellStopAt(s, entry, liq, low);
+  if (ask >= stop) return stop >= sellStopStart(s, entry, liq) - 1e-9 ? 'stop' : Math.abs(stop - entry) < 1e-9 ? 'cost' : 'trail';
+  if (s.targetPct !== null && ask <= entry * (1 - s.targetPct / 100) + 1e-9) return 'target';
+  if (at >= endAt) return 'end';
+  return null;
+}

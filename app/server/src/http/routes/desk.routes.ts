@@ -12,7 +12,7 @@ import { DEFAULT_WALL_WITHIN_EM, optionStructure } from '../../domain/structure.
 import { forecast, reloadHorizons } from '../../domain/forecast.js';
 import { reloadCalibration } from '../../domain/calibration.js';
 import { loadDays, reloadDays } from '../../backtest/backtest.js';
-import { tradingService, tradingServices, LOSS_LIMIT_KEY, LOSS_LIMIT_ON_KEY, SHORT_CAP_KEY } from '../../trading/service.js';
+import { deskOpen, tradingService, tradingServices, LOSS_LIMIT_KEY, LOSS_LIMIT_ON_KEY, SHORT_CAP_KEY } from '../../trading/service.js';
 import { appliedMigrations } from '../../db/migrate.js';
 import { lastOptionSnapshot } from '../../market/option-snapshots.js';
 import { flowFeedHealth, flowSummary, lastPerp, liveBook, livePerp, oiPulse, optionFlowSummary, perpOiChange } from '../../market/flow.js';
@@ -21,6 +21,7 @@ import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
 import { btcHighAt, btcLevelPick } from '../../strategy/btc-level-delta.js';
 import { isWeekendIst, weekendDeltaAt } from '../../strategy/weekend-delta.js';
 import { burstRows, burstTotals, burstWatch } from '../../trading/burst-buy.js';
+import { burstSellRows, burstSellTotals, burstSellWatch, spotNow } from '../../trading/burst-sell.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
 import { trendGuardWhy } from '../../strategy/trend-guard.js';
 import { wipeSkipHours, wipeSkipWhy } from '../../strategy/wipe-skip.js';
@@ -810,6 +811,33 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const res = await tradingService().setBurstBuy(req.body ?? null, Number((req.query as { rule?: string } | null)?.rule) === 2 ? 2 : 1);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.burstBuy };
+  });
+
+  /*
+   * The burst sell (17 Dec 2026, strategy/burst-sell.ts, trading/burst-sell.ts): one setting for the whole desk, paper only
+   * (a live setting is refused, 400, with why); off until set. `GET` the setting, the hits now on each side for each of the
+   * burst buy's rules it follows, BTC's spot (for the margin and the close-out at the leverage), each running account with the
+   * free balance its desk last read (no call to Delta here), and the sales of the last `days` session days (1 to 31, default
+   * 1: today's), newest first, with their totals.
+   */
+  app.get('/api/desk/burst-sell', async (req) => {
+    const svc = tradingService();
+    const setting = svc.burstSellSetting;
+    const at = Date.now();
+    const days = Math.min(31, Math.max(1, Number((req.query as { days?: string } | null)?.days ?? 1) || 1));
+    const sessionStart = Date.parse(`${new Date(at + 12 * 3_600_000).toISOString().slice(0, 10)}T12:00:00Z`) - 86_400_000;
+    const [sales, spot] = await Promise.all([burstSellRows(sessionStart - (days - 1) * 86_400_000, at + 1), spotNow(at)]);
+    const w = burstSellWatch();
+    return {
+      setting, reading: { at, spot, watching: w !== null, rules: w?.reading(at) ?? [] },
+      accounts: tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, freeUsd: d.lastBalanceUsd })),
+      usdInr: USDINR, days, sales, totals: burstSellTotals(sales),
+    };
+  });
+  app.post('/api/desk/burst-sell', async (req, reply) => {
+    const res = await tradingService().setBurstSell(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.burstSell };
   });
 
   app.get('/api/desk/btc-level-delta', async () => {

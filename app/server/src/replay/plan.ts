@@ -27,7 +27,7 @@ export const ENGINE = 'study-1';
  * Settings the replay engine does not read, left out of a replay's settings: changing one does not make a saved replay
  * old. The burst buys (15 Dec 2026) are worked out from a replay when the screen asks (`burst.ts`), with today's.
  */
-const NOT_REPLAYED = new Set(['signal_burst_buy', 'signal_burst_buy_2']);
+const NOT_REPLAYED = new Set(['signal_burst_buy', 'signal_burst_buy_2', 'signal_burst_sell']);
 
 /** One account's settings as one value: its own settings and the desk-wide ones, its strategies (switch and config). */
 export function settingsOfAccount(seen: readonly Seen[], account: number): { settings: Record<string, unknown>; strategies: Record<string, unknown> } {

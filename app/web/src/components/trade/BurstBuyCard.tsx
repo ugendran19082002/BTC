@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { getBurstBuy, saveBurstBuy, type BurstBuyRow, type BurstBuySetting, type BurstBuyView, type BurstLeg, type BurstTrail } from '@/api/desk';
 import { usePoll } from '@/hooks/usePoll';
 import { Switch } from '@/components/ui/switch';
-import { clock, signedInr, strike as strikeWords } from '@/lib/format';
+import { AccountPick, Field, HM, HitsNow, InWords, ListHead, ModeBadge, SaveBar, Section, Segments, SizeBands, Tiles, TradeCard, fromSessionStart, inputClass, money, nameIn, readSize, sizeDraftOf, sizeWords, useNarrow, type Names, type SizeDraft } from '@/components/trade/burst-parts';
+import { clock, strike as strikeWords } from '@/lib/format';
 import { cn } from '@/lib/utils';
+export { sizeWords };
 
 /**
  * The burst buy, one setting for the whole desk on its own menu (owner, 15 Dec 2026: "thaniya buy burst menu",
@@ -15,8 +17,11 @@ import { cn } from '@/lib/utils';
  * own lots, target, stop, time held and trail -- a blank one is none. Paper: priced on the 10-second book and followed, no
  * order sent. Live: each row its own order on Delta. Off by default; every figure typed in; Save.
  * Every account the desk runs follows it, each buying the rows' lots; the buys of all of them are listed, by account.
+ *
+ * Since 17 Dec 2026 (owner: "burst buy and sell menu screen upgrade, responsive, user friendly") the figures and the hits
+ * are at the top, the setting is in groups, and on a narrow screen the exit rows and the buys are cards; the parts it
+ * shares with the burst sell are in burst-parts.tsx.
  */
-type Names = readonly { id: number; name: string }[];
 type TrailUnit = BurstTrail['unit'];
 /** `accounts`: the row's accounts; null: every account. */
 type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: TrailUnit; accounts: number[] | null };
@@ -25,13 +30,12 @@ type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 
   late?: { on: boolean; at: string; pct: string };
   firstOnly?: boolean;
   /** Lots by time of day: on, and its bands (the last one's `until` blank: to the session's end). */
-  size?: { on: boolean; bands: { until: string; pct: string }[] };
+  size?: SizeDraft;
   /** The first buy, HH:MM; blank: from the session's start. Optional: a draft from before it reads as blank. */
   firstEntry?: string;
 };
 /** Lots by time as the replay found it (16 Dec 2026): 150% before 11:00, 100% to 14:00, 50% after. */
 const SIZE_BANDS = [{ until: '11:00', pct: '150' }, { until: '14:00', pct: '100' }, { until: '', pct: '50' }];
-const SIZE_BANDS_MAX = 4;
 const str = (n: number | null) => (n === null ? '' : String(n));
 const toLeg = (l: BurstLeg): LegDraft => ({
   lots: String(l.lots), targetPct: str(l.targetPct), stopPct: str(l.stopPct), holdMin: str(l.holdMin),
@@ -41,7 +45,7 @@ const toDraft = (s: BurstBuySetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null), volMax: str(s.volMax ?? null),
   delta: String(s.delta), lastEntry: s.lastEntry, alsoRule1: s.alsoRule1 === true, legs: s.legs.map(toLeg),
   late: { on: !!s.lateTrail, at: s.lateTrail?.at ?? LATE_AT, pct: String(s.lateTrail?.pct ?? LATE_PCT) }, firstOnly: s.firstOnly === true,
-  size: s.sizeByTime?.length ? { on: true, bands: s.sizeByTime.map((b) => ({ until: b.until ?? '', pct: String(b.pct) })) } : { on: false, bands: SIZE_BANDS },
+  size: sizeDraftOf(s.sizeByTime, SIZE_BANDS),
   firstEntry: s.firstEntry ?? '',
 });
 /** The late trail as the replay found it best (16 Dec 2026): from 16:30, 30% under the best bid since. */
@@ -65,28 +69,18 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   if (!blank(d.moveMax) && !within(d.moveMax, 0, 50)) return { setting: null, why: 'The 4-hour move line is 0% to 50%, or blank (not checked).' };
   if (!blank(d.volMax) && !within(d.volMax, 0.5, 100)) return { setting: null, why: 'The volume line is 0.5 to 100 times, or blank (not checked).' };
   if (!within(d.delta, 0.1, 0.95)) return { setting: null, why: 'The delta is 0.10 to 0.95.' };
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.lastEntry)) return { setting: null, why: 'The last buy is a time, HH:MM.' };
+  if (!HM.test(d.lastEntry)) return { setting: null, why: 'The last buy is a time, HH:MM.' };
   const first = (d.firstEntry ?? '').trim();
   if (first) {
-    // Counted from the session's start at 17:30, as the desk counts them.
-    const rel = (hm: string) => (Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5)) - 1_050 + 1_440) % 1_440;
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(first)) return { setting: null, why: 'The first buy is a time, HH:MM, or blank (from the session\'s start).' };
-    if (rel(first) >= rel(d.lastEntry)) return { setting: null, why: 'The first buy comes before the last buy (the session runs 17:30 to 17:29).' };
+    if (!HM.test(first)) return { setting: null, why: 'The first buy is a time, HH:MM, or blank (from the session\'s start).' };
+    if (fromSessionStart(first) >= fromSessionStart(d.lastEntry)) return { setting: null, why: 'The first buy comes before the last buy (the session runs 17:30 to 17:29).' };
   }
   if (d.late?.on) {
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(d.late.at) || d.late.at >= '17:29') return { setting: null, why: 'The late trail starts at a time before 17:29, HH:MM.' };
+    if (!HM.test(d.late.at) || d.late.at >= '17:29') return { setting: null, why: 'The late trail starts at a time before 17:29, HH:MM.' };
     if (!within(d.late.pct, 5, 95)) return { setting: null, why: 'The late trail is 5% to 95% under the best bid.' };
   }
-  if (d.size?.on) {
-    const b = d.size.bands;
-    if (b.length < 1 || b.length > SIZE_BANDS_MAX) return { setting: null, why: `Lots by time: 1 to ${SIZE_BANDS_MAX} bands.` };
-    for (const [i, x] of b.entries()) {
-      if (!whole(x.pct, 0, 300)) return { setting: null, why: `Lots by time, band ${i + 1}: 0% to 300% of the rows' lots, whole.` };
-      if (i < b.length - 1 && (!/^([01]\d|2[0-3]):[0-5]\d$/.test(x.until) || x.until >= '17:29' || (i > 0 && x.until <= b[i - 1]!.until))) {
-        return { setting: null, why: `Lots by time, band ${i + 1}: a time before 17:29, after the band before it.` };
-      }
-    }
-  }
+  const size = d.size?.on ? readSize(d.size) : null;
+  if (size?.why) return { setting: null, why: size.why };
   if (d.legs.length < 1 || d.legs.length > ROWS_MAX) return { setting: null, why: `1 to ${ROWS_MAX} exit rows.` };
   const legs: BurstLeg[] = [];
   for (const [i, l] of d.legs.entries()) {
@@ -119,7 +113,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin), flowMax: blank(d.flowMax) ? null : n(d.flowMax),
       blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax), ...(d.alsoRule1 ? { alsoRule1: true } : {}),
       ...(d.late?.on ? { lateTrail: { at: d.late.at, pct: n(d.late.pct) } } : {}), ...(d.firstOnly ? { firstOnly: true } : {}),
-      ...(d.size?.on ? { sizeByTime: d.size.bands.map((b, i, all) => ({ until: i === all.length - 1 ? null : b.until, pct: n(b.pct) })) } : {}),
+      ...(size?.bands ? { sizeByTime: size.bands } : {}),
       delta: n(d.delta), legs, lastEntry: d.lastEntry, ...(first ? { firstEntry: first } : {}),
     },
     why: null,
@@ -150,108 +144,84 @@ export const burstBuyWords = (s: BurstBuySetting) => {
     `${s.firstOnly ? ' Only the first burst a side in a session is bought.' : ''}` +
     `${s.sizeByTime?.length ? ` Lots by time: ${sizeWords(s.sizeByTime)}.` : ''}`;
 };
-/** Lots by time in words: "150% before 11:00, 100% before 14:00, 50% after". */
-export const sizeWords = (b: { until: string | null; pct: number }[]) =>
-  b.map((x, i) => (x.until === null ? `${x.pct}% ${i ? 'after' : 'always'}` : `${x.pct}% before ${x.until}`)).join(', ');
-
 const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', trail: 'Trailed stop', late: 'Late trail', time: 'Time held', end: 'Session end', desk: 'Closed on the desk' };
-const DAYS = [[1, 'Today'], [7, '7 days'], [30, '30 days']] as const;
-const input = 'm-0 h-9 w-full min-w-0 rounded-md border border-solid border-border bg-[var(--bg)] px-1.5 font-[inherit] text-[13px] tabular-nums text-foreground';
-
-function Field({ label, name = label, hint, value, onChange, step, type = 'number', who = 'Burst buy' }: { label: string; name?: string; hint?: string; value: string; onChange: (v: string) => void; step?: number; type?: 'number' | 'time'; who?: string }) {
-  return (
-    <label className="grid min-w-0 gap-0.5 text-[11px] text-muted-foreground">
-      <span>{label}</span>
-      <input
-        type={type} step={step ?? (type === 'time' ? 60 : 1)} inputMode={type === 'number' ? 'decimal' : undefined} aria-label={`${who} ${name.toLowerCase()}`}
-        value={value} placeholder={hint} onChange={(e) => onChange(e.target.value)} className={input}
-      />
-    </label>
-  );
-}
-
-/**
- * A row's accounts: All, or any of them (a click on a name adds or takes it off; none left is All again).
- */
-function AccountPick({ row, value, accounts, onChange }: { row: number; value: number[] | null; accounts: Names; onChange: (v: number[] | null) => void }) {
-  const chip = (on: boolean) => cn('h-7 rounded-full border border-solid px-2 font-[inherit] text-[11px] whitespace-nowrap', on ? 'border-foreground bg-foreground text-background' : 'border-border bg-transparent text-foreground');
-  const flip = (id: number) => {
-    const now = value ?? [];
-    const next = now.includes(id) ? now.filter((x) => x !== id) : [...now, id].sort((x, y) => x - y);
-    onChange(next.length ? next : null);
-  };
-  return (
-    <div role="group" aria-label={`Row ${row} accounts`} className="flex flex-wrap gap-1">
-      <button type="button" aria-pressed={value === null} onClick={() => onChange(null)} className={chip(value === null)}>All</button>
-      {accounts.map((a) => (
-        <button key={a.id} type="button" aria-pressed={value?.includes(a.id) ?? false} onClick={() => flip(a.id)} className={chip(value?.includes(a.id) ?? false)}>{a.name}</button>
-      ))}
-      {/* An account kept on the row that the desk no longer runs: shown, and can be taken off. */}
-      {(value ?? []).filter((id) => !accounts.some((a) => a.id === id)).map((id) => (
-        <button key={id} type="button" aria-pressed onClick={() => flip(id)} className={chip(true)}>#{id}</button>
-      ))}
-    </div>
-  );
-}
 
 /** The exit rows: each its lots, target, stop, time held, trail (move and step, points or %) and accounts; a row added or taken off. */
 function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names; onChange: (legs: LegDraft[]) => void }) {
+  const narrow = useNarrow();
   const set = (i: number, patch: Partial<LegDraft>) => onChange(legs.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   const total = legs.reduce((t, l) => t + (Number(l.lots) || 0), 0);
   // Each account's lots: the rows it is on (All, or chosen).
   const perAccount = accounts.map((a) => ({ name: a.name, lots: legs.filter((l) => !l.accounts || l.accounts.includes(a.id)).reduce((t, l) => t + (Number(l.lots) || 0), 0) }));
-  const cell = 'px-1 py-1 text-left font-normal';
+  const cell = 'px-1 py-1 text-left font-normal align-top';
   const box = (i: number, k: Exclude<keyof LegDraft, 'unit' | 'accounts'>, label: string, hint: string, step = 1) => (
     <input
       type="number" inputMode="decimal" step={step} aria-label={`Row ${i + 1} ${label}`} placeholder={hint}
-      value={legs[i]![k]} onChange={(e) => set(i, { [k]: e.target.value } as Partial<LegDraft>)} className={cn(input, 'h-8 min-w-[52px]')}
+      value={legs[i]![k]} onChange={(e) => set(i, { [k]: e.target.value } as Partial<LegDraft>)} className={cn(inputClass, 'min-w-[60px]')}
     />
   );
+  const trailIn = (i: number) => (
+    <select aria-label={`Row ${i + 1} trail in`} value={legs[i]!.unit} onChange={(e) => set(i, { unit: e.target.value as TrailUnit })} className={cn(inputClass, !narrow && 'w-auto')}>
+      <option value="pt">pt</option>
+      <option value="pct">%</option>
+      <option value="peak">% from peak</option>
+    </select>
+  );
+  const fields = (i: number) => {
+    const step = legs[i]!.unit === 'pt' ? 1 : 5;
+    return [
+      ['Lots', box(i, 'lots', 'lots', '')], ['Target %', box(i, 'targetPct', 'target %', 'none', 5)], ['Stop %', box(i, 'stopPct', 'stop %', 'none', 5)], ['Hold min', box(i, 'holdMin', 'hold min', 'to end')],
+      ['Trail in', trailIn(i)], ['Move', box(i, 'move', 'trail move', 'off', step)], ['Trail SL by', box(i, 'by', 'trail by', 'off', step)],
+    ] as const;
+  };
+  const remove = (i: number) => (
+    <button
+      type="button" aria-label={`Remove row ${i + 1}`} disabled={legs.length <= 1} onClick={() => onChange(legs.filter((_, k) => k !== i))}
+      className="h-9 w-9 rounded-md border border-solid border-border bg-transparent font-[inherit] text-[14px] text-foreground disabled:opacity-30"
+    >
+      ×
+    </button>
+  );
+  const pick = (i: number) => <AccountPick label={`Row ${i + 1} accounts`} value={legs[i]!.accounts} accounts={accounts} onChange={(v) => set(i, { accounts: v })} />;
   return (
-    <div className="grid gap-1">
-      <div className="overflow-x-auto">
-        <table aria-label="Burst buy exit rows" className="w-full border-collapse text-[12px]">
-          <thead>
-            <tr className="text-[11px] text-muted-foreground">
-              <th className={cell}>Row</th><th className={cell}>Lots</th><th className={cell}>Target %</th><th className={cell}>Stop %</th><th className={cell}>Hold min</th>
-              <th className={cell}>Trail in</th><th className={cell}>Move</th><th className={cell}>Trail SL by</th><th className={cell}>Accounts</th><th className={cell}><span className="sr-only">Remove</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {legs.map((l, i) => (
-              <tr key={i}>
-                <td className={cn(cell, 'tabular-nums text-muted-foreground')}>{i + 1}</td>
-                <td className={cell}>{box(i, 'lots', 'lots', '')}</td>
-                <td className={cell}>{box(i, 'targetPct', 'target %', 'none', 5)}</td>
-                <td className={cell}>{box(i, 'stopPct', 'stop %', 'none', 5)}</td>
-                <td className={cell}>{box(i, 'holdMin', 'hold min', 'to end')}</td>
-                <td className={cell}>
-                  <select aria-label={`Row ${i + 1} trail in`} value={l.unit} onChange={(e) => set(i, { unit: e.target.value as TrailUnit })} className={cn(input, 'h-8 w-auto')}>
-                    <option value="pt">pt</option>
-                    <option value="pct">%</option>
-                    <option value="peak">% from peak</option>
-                  </select>
-                </td>
-                <td className={cell}>{box(i, 'move', 'trail move', 'off', l.unit === 'pt' ? 1 : 5)}</td>
-                <td className={cell}>{box(i, 'by', 'trail by', 'off', l.unit === 'pt' ? 1 : 5)}</td>
-                <td className={cell}><AccountPick row={i + 1} value={l.accounts} accounts={accounts} onChange={(v) => set(i, { accounts: v })} /></td>
-                <td className={cell}>
-                  <button
-                    type="button" aria-label={`Remove row ${i + 1}`} disabled={legs.length <= 1} onClick={() => onChange(legs.filter((_, k) => k !== i))}
-                    className="h-8 w-8 rounded-md border border-solid border-border bg-transparent font-[inherit] text-[14px] text-foreground disabled:opacity-30"
-                  >
-                    ×
-                  </button>
-                </td>
+    <div className="grid min-w-0 gap-2">
+      {narrow ? (
+        <ul aria-label="Burst buy exit rows" className="m-0 grid list-none gap-2 p-0">
+          {legs.map((_, i) => (
+            <li key={i} className="grid gap-2 rounded-lg border border-solid border-border p-2">
+              <div className="flex items-center justify-between text-[12.5px] font-semibold"><span>Row {i + 1}</span>{remove(i)}</div>
+              <div className="grid grid-cols-2 gap-2 min-[480px]:grid-cols-4">
+                {fields(i).map(([k, f]) => <div key={k} className="grid min-w-0 gap-1 text-[11.5px] text-muted-foreground"><span aria-hidden="true">{k}</span>{f}</div>)}
+              </div>
+              {pick(i)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <div className="overflow-x-auto">
+          <table aria-label="Burst buy exit rows" className="w-full border-collapse text-[12px]">
+            <thead>
+              <tr className="text-[11.5px] text-muted-foreground">
+                <th className={cell}>Row</th>{fields(0).map(([k]) => <th key={k} className={cell}>{k}</th>)}<th className={cell}>Accounts</th><th className={cell}><span className="sr-only">Remove</span></th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="flex items-center gap-2 text-[12px]">
+            </thead>
+            <tbody>
+              {legs.map((_, i) => (
+                <tr key={i}>
+                  <td className={cn(cell, 'pt-3 tabular-nums text-muted-foreground')}>{i + 1}</td>
+                  {fields(i).map(([k, f]) => <td key={k} className={cell}>{f}</td>)}
+                  <td className={cell}>{pick(i)}</td>
+                  <td className={cell}>{remove(i)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 text-[12px]">
         <button
           type="button" disabled={legs.length >= ROWS_MAX} onClick={() => onChange([...legs, { ...NEW_ROW }])}
-          className="h-8 rounded-md border border-solid border-border bg-transparent px-2.5 font-[inherit] text-[12px] text-foreground disabled:opacity-30"
+          className="h-9 rounded-md border border-solid border-border bg-transparent px-3 font-[inherit] text-[12.5px] text-foreground disabled:opacity-30"
         >
           + Add row
         </button>
@@ -260,92 +230,106 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
           {perAccount.length > 0 && <> · each trigger: {perAccount.map((a) => `${a.name} ${a.lots}`).join(', ')}</>}
         </span>
       </div>
-      <p className="m-0 text-[11px] text-muted-foreground">Blank: none. Trail: for every “move” the price goes up from the buy, the stop goes up by “trail SL by” (both in points or both in %). Accounts: All, or the ones chosen buy that row.</p>
     </div>
   );
 }
 
-function Now({ v }: { v: BurstBuyView }) {
+function Now({ v, rule }: { v: BurstBuyView; rule?: 1 | 2 }) {
   const s = v.setting, r = v.reading;
-  const side = (k: 'CE' | 'PE') => `${k} ${r.hits[k]}/${s.hits}${r.lastTrigger[k] ? ` (last ${clock(r.lastTrigger[k])})` : ''}`;
+  return <HitsNow label="Burst buy now" title={rule === 2 ? 'Rule 2' : undefined} need={s.hits} windowMin={s.windowMin} hits={r.hits} last={r.lastTrigger} watching={r.watching} note={s.on ? undefined : 'rule off'} />;
+}
+
+/** What the buys came to: the net, what is open, how many won, how many bursts were not bought. */
+function Totals({ v }: { v: BurstBuyView }) {
+  const t = v.totals;
   return (
-    <p aria-label="Burst buy now" className="m-0 text-[12px] text-muted-foreground">
-      {!r.watching ? 'Not watching on this process.' : `Hits in the last ${s.windowMin} min, all accounts together: ${side('CE')} · ${side('PE')}${s.on ? '' : ' · rule off'}`}
-    </p>
+    <Tiles label="Burst buy totals" items={[
+      { name: v.days === 1 ? 'Net today' : `Net, ${v.days} days`, value: money(t.net), note: `${t.closed} closed (${t.wins} won)` },
+      { name: 'Open now', value: t.open, note: t.open ? <>{money(t.openNet)} at the bid</> : 'none held' },
+      { name: 'Bought', value: t.bought, note: `${t.rows} row${t.rows === 1 ? '' : 's'}` },
+      { name: 'Skipped', value: t.skipped, note: 'a check said no' },
+    ]} />
   );
 }
 
-const money = (n: number | null | undefined) => <span className={cn('tabular-nums', n != null && n > 0 && 'text-[var(--up)]', n != null && n < 0 && 'text-[var(--down)]')}>{n == null ? '—' : signedInr(n)}</span>;
+const pctOr = (n: number | null | undefined, d: number) => (n == null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(d)}%`);
+const outWords = (b: BurstBuyRow) =>
+  b.status === 'open' ? 'Open' : b.status === 'closing' ? `Closing (${EXIT_WORDS[b.exitWhy ?? ''] ?? b.exitWhy ?? '—'})` : EXIT_WORDS[b.exitWhy ?? ''] ?? b.exitWhy ?? '—';
 
 function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
-  const nameOf = (id: number) => accounts.find((a) => a.id === id)?.name ?? `#${id}`;
-  const t = v.totals;
+  const narrow = useNarrow();
+  const nameOf = nameIn(accounts);
   if (!v.buys.length) return <p className="m-0 text-[12px] text-muted-foreground">No trigger {v.days === 1 ? 'today' : `in the last ${v.days} days`}.</p>;
-  const cell = 'px-1.5 py-1 text-left font-normal';
-  return (
-    <div className="grid gap-1">
-      <p aria-label="Burst buy totals" className="m-0 text-[12px] tabular-nums">
-        {t.bought} bought ({t.rows} rows) · {t.closed} closed ({t.wins} won) · {t.open} open · {t.skipped} skipped · net {signedInr(t.net)}{t.open ? ` · open ${signedInr(t.openNet)} at the bid` : ''}
-      </p>
-      <div className="overflow-x-auto">
-        <table aria-label="Burst buys" className="w-full border-collapse text-[12px]">
-          <thead>
-            <tr className="border-b border-solid border-border text-[11px] text-muted-foreground">
-              <th className={cell}>Trigger</th><th className={cell}>Account</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell} title="The side's 07:00 delta-0.14 strike, up since 07:00">07:00 Δ0.14</th><th className={cell} title="BTC's move toward the side over the 4 hours before the buy">BTC 4h</th><th className={cell} title="The last 15 minutes' volume per minute against the 4 hours before">Vol ×</th><th className={cell}>Strike</th>
-              <th className={cell}>Lots</th><th className={cell}>Bought</th><th className={cell}>Stop now</th><th className={cell}>Sold</th><th className={cell}>Out by</th><th className={cn(cell, 'text-right')}>Net ₹</th>
-            </tr>
-          </thead>
-          <tbody>
-            {v.buys.map((b: BurstBuyRow) => (
-              <tr key={b.id} className="border-b border-solid border-[var(--line-soft)] tabular-nums">
-                <td className={cell}>
-                  {clock(b.triggerAt)}
-                  {v.days > 1 && <span className="text-muted-foreground"> {new Date(b.triggerAt + 19_800_000).toISOString().slice(5, 10)}</span>}
-                  {b.mode === 'live' && <span className="ml-1 rounded bg-[var(--down)] px-1 text-[10px] font-semibold text-background">LIVE</span>}
-                  {b.ruleNo === 2 && <span title="The second rule" className="ml-1 rounded border border-solid border-border px-1 text-[10px] font-semibold">R2</span>}
-                </td>
-                <td className={cell}>{nameOf(b.account)}</td>
-                <td className={cell}>{b.side}</td>
-                <td className={cell} title={b.rule ? legWords(b.rule, accounts) : undefined}>{b.leg !== null ? `${b.leg}/${b.legs ?? b.leg}` : '—'}</td>
-                <td className={cell}>{b.hits}</td>
-                <td className={cell}>{b.flow === null ? '—' : b.flow.toFixed(2)}</td>
-                <td className={cell}>{b.blow == null ? '—' : `${b.blow > 0 ? '+' : ''}${b.blow.toFixed(0)}%`}</td>
-                <td className={cell}>{b.move4h == null ? '—' : `${b.move4h > 0 ? '+' : ''}${b.move4h.toFixed(2)}%`}</td>
-                <td className={cell}>{b.vol == null ? '—' : b.vol.toFixed(2)}</td>
-                {b.status === 'skipped' ? (
-                  <td className={cn(cell, 'text-muted-foreground')} colSpan={7}>Skipped: {b.skipWhy ?? '—'}</td>
-                ) : (
-                  <>
-                    <td className={cell}>{b.strike === null ? '—' : strikeWords(b.strike)}{b.delta !== null && <span className="text-muted-foreground"> Δ{Math.abs(b.delta).toFixed(2)}</span>}</td>
-                    <td className={cell}>{b.lots ?? '—'}</td>
-                    <td className={cell}>{b.entry?.toFixed(1) ?? '—'} <span className="text-muted-foreground">{clock(b.entryAt)}</span></td>
-                    <td className={cell}>{b.status === 'closed' || b.stopNow === null ? '—' : b.stopNow.toFixed(1)}</td>
-                    <td className={cell}>{b.status === 'open' ? <span className="text-muted-foreground">bid {b.bidNow?.toFixed(1) ?? '—'}</span> : <>{b.exit?.toFixed(1) ?? '—'} <span className="text-muted-foreground">{clock(b.exitAt)}</span></>}</td>
-                    <td className={cell}>{b.status === 'open' ? 'Open' : b.status === 'closing' ? `Closing (${EXIT_WORDS[b.exitWhy ?? ''] ?? b.exitWhy ?? '—'})` : EXIT_WORDS[b.exitWhy ?? ''] ?? b.exitWhy ?? '—'}</td>
-                    <td className={cn(cell, 'text-right')}>{money(b.status === 'closed' ? b.netInr : b.openNetInr)}</td>
-                  </>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
+  const cell = 'px-1.5 py-1.5 text-left font-normal';
+  const badges = (b: BurstBuyRow) => (
+    <>
+      {b.mode === 'live' && <span className="ml-1 rounded bg-[var(--down)] px-1 text-[10px] font-semibold text-background">LIVE</span>}
+      {b.ruleNo === 2 && <span title="The second rule" className="ml-1 rounded border border-solid border-border px-1 text-[10px] font-semibold">R2</span>}
+    </>
   );
-}
-
-/** Today / 7 days / 30 days. */
-function DayPick({ days, onDays }: { days: number; onDays: (d: number) => void }) {
+  const when = (b: BurstBuyRow) => <>{clock(b.triggerAt)}{v.days > 1 && <span className="text-muted-foreground"> {new Date(b.triggerAt + 19_800_000).toISOString().slice(5, 10)}</span>}</>;
+  if (narrow) {
+    return (
+      <ul aria-label="Burst buys" className="m-0 grid list-none gap-2 p-0">
+        {v.buys.map((b) => {
+          const head = <>{when(b)} · {nameOf(b.account)} · {b.side}{badges(b)}</>;
+          const checks = `Hits ${b.hits} · flow ${b.flow === null ? '—' : b.flow.toFixed(2)} · 07:00 Δ0.14 ${pctOr(b.blow, 0)} · BTC 4h ${pctOr(b.move4h, 2)} · vol × ${b.vol == null ? '—' : b.vol.toFixed(2)}`;
+          if (b.status === 'skipped') return <TradeCard key={b.id} head={head} right={<span className="text-muted-foreground">Skipped</span>} pairs={[]} foot={<>{b.skipWhy ?? '—'}<br />{checks}</>} />;
+          return (
+            <TradeCard
+              key={b.id} head={head} right={money(b.status === 'closed' ? b.netInr : b.openNetInr)} foot={checks}
+              pairs={[
+                ['Strike', <>{b.strike === null ? '—' : strikeWords(b.strike)}{b.delta !== null && ` Δ${Math.abs(b.delta).toFixed(2)}`}</>],
+                ['Lots', <>{b.lots ?? '—'}{b.leg !== null && ` (row ${b.leg}/${b.legs ?? b.leg})`}</>],
+                ['Bought', `${b.entry?.toFixed(1) ?? '—'} at ${clock(b.entryAt)}`],
+                b.status === 'open' ? ['Bid now', b.bidNow?.toFixed(1) ?? '—'] : ['Sold', `${b.exit?.toFixed(1) ?? '—'} at ${clock(b.exitAt)}`],
+                ['Out by', outWords(b)],
+                ...(b.status !== 'closed' && b.stopNow !== null ? [['Stop now', b.stopNow.toFixed(1)] as const] : []),
+              ]}
+            />
+          );
+        })}
+      </ul>
+    );
+  }
   return (
-    <div role="group" aria-label="Burst buys over" className="flex gap-1">
-      {DAYS.map(([d, w]) => (
-        <button
-          key={d} type="button" aria-pressed={days === d} onClick={() => onDays(d)}
-          className={cn('h-7 rounded-full border border-solid px-2.5 font-[inherit] text-[12px]', days === d ? 'border-foreground bg-foreground text-background' : 'border-border bg-transparent text-foreground')}
-        >
-          {w}
-        </button>
-      ))}
+    <div className="overflow-x-auto">
+      <table aria-label="Burst buys" className="w-full border-collapse text-[12px]">
+        <thead>
+          <tr className="border-b border-solid border-border text-[11px] text-muted-foreground">
+            <th className={cell}>Trigger</th><th className={cell}>Account</th><th className={cell}>Side</th><th className={cell}>Row</th><th className={cell}>Hits</th><th className={cell}>Flow</th><th className={cell} title="The side's 07:00 delta-0.14 strike, up since 07:00">07:00 Δ0.14</th><th className={cell} title="BTC's move toward the side over the 4 hours before the buy">BTC 4h</th><th className={cell} title="The last 15 minutes' volume per minute against the 4 hours before">Vol ×</th><th className={cell}>Strike</th>
+            <th className={cell}>Lots</th><th className={cell}>Bought</th><th className={cell}>Stop now</th><th className={cell}>Sold</th><th className={cell}>Out by</th><th className={cn(cell, 'text-right')}>Net ₹</th>
+          </tr>
+        </thead>
+        <tbody>
+          {v.buys.map((b: BurstBuyRow) => (
+            <tr key={b.id} className="border-b border-solid border-[var(--line-soft)] tabular-nums">
+              <td className={cn(cell, 'whitespace-nowrap')}>{when(b)}{badges(b)}</td>
+              <td className={cell}>{nameOf(b.account)}</td>
+              <td className={cell}>{b.side}</td>
+              <td className={cell} title={b.rule ? legWords(b.rule, accounts) : undefined}>{b.leg !== null ? `${b.leg}/${b.legs ?? b.leg}` : '—'}</td>
+              <td className={cell}>{b.hits}</td>
+              <td className={cell}>{b.flow === null ? '—' : b.flow.toFixed(2)}</td>
+              <td className={cell}>{pctOr(b.blow, 0)}</td>
+              <td className={cell}>{pctOr(b.move4h, 2)}</td>
+              <td className={cell}>{b.vol == null ? '—' : b.vol.toFixed(2)}</td>
+              {b.status === 'skipped' ? (
+                <td className={cn(cell, 'text-muted-foreground')} colSpan={7}>Skipped: {b.skipWhy ?? '—'}</td>
+              ) : (
+                <>
+                  <td className={cell}>{b.strike === null ? '—' : strikeWords(b.strike)}{b.delta !== null && <span className="text-muted-foreground"> Δ{Math.abs(b.delta).toFixed(2)}</span>}</td>
+                  <td className={cell}>{b.lots ?? '—'}</td>
+                  <td className={cell}>{b.entry?.toFixed(1) ?? '—'} <span className="text-muted-foreground">{clock(b.entryAt)}</span></td>
+                  <td className={cell}>{b.status === 'closed' || b.stopNow === null ? '—' : b.stopNow.toFixed(1)}</td>
+                  <td className={cell}>{b.status === 'open' ? <span className="text-muted-foreground">bid {b.bidNow?.toFixed(1) ?? '—'}</span> : <>{b.exit?.toFixed(1) ?? '—'} <span className="text-muted-foreground">{clock(b.exitAt)}</span></>}</td>
+                  <td className={cell}>{outWords(b)}</td>
+                  <td className={cn(cell, 'text-right')}>{money(b.status === 'closed' ? b.netInr : b.openNetInr)}</td>
+                </>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -362,15 +346,14 @@ export function BurstBuyStatus({ accounts = [] }: { accounts?: Names }) {
   if (!data.setting || !Array.isArray(data.buys) || !data.reading) return <p className="m-0 text-[12px] text-muted-foreground">Burst buy: not on this server yet.</p>;
   const s = data.setting;
   return (
-    <section aria-label="Burst buy status" className="grid min-w-0 gap-2">
-      <p className="m-0 text-[12px]">
-        {!s.on ? <span className="text-muted-foreground">Off</span> : s.mode === 'live'
-          ? <span className="rounded bg-[var(--down)] px-1 text-[11px] font-semibold text-background">LIVE</span>
-          : <span className="font-semibold">Paper</span>}
+    <section aria-label="Burst buy status" className="grid min-w-0 gap-2.5">
+      <p className="m-0 text-[12.5px] leading-relaxed">
+        <ModeBadge on={s.on} mode={s.mode} />
         {s.on && <span className="text-muted-foreground"> · {s.hits} hits in {s.windowMin} min · {s.legs.map((l) => legWords(l, accounts)).join(' | ')}</span>}
       </p>
       <Now v={data} />
-      <DayPick days={days} onDays={setDays} />
+      <Totals v={data} />
+      <ListHead title="Buys" label="Burst buys over" days={days} onDays={setDays} />
       <Buys v={data} accounts={accounts} />
     </section>
   );
@@ -411,150 +394,110 @@ export function BurstBuyCard({ accounts = [], rule = 1 }: { accounts?: Names; ru
   const live = draft.mode === 'live';
 
   return (
-    <section aria-label={who} className="grid min-w-0 gap-2">
+    <section aria-label={who} className="grid min-w-0 gap-2.5">
       <Switch
-        label={`${rule === 2 ? 'Burst buy — rule 2' : 'Burst buy'} (${live ? 'LIVE' : 'paper'})`} checked={draft.on} onCheckedChange={(v) => set({ on: v })}
-        description={draft.on && read.setting ? burstBuyWords(read.setting) : draft.on ? 'On, once every figure reads.' : 'Off: nothing is bought or written down.'}
+        label={`${rule === 2 ? 'Burst buy — rule 2' : 'Burst buy'} (${live ? 'LIVE' : 'paper'})`} checked={draft.on} onCheckedChange={(v) => set({ on: v })} className="py-0"
+        description={!draft.on ? 'Off: nothing is bought or written down.' : 'On: when the desk\'s sales on one side are stopped out together, that side is bought.'}
       />
-      <div role="radiogroup" aria-label="Burst buy mode" className="flex gap-1">
-        {(['paper', 'live'] as const).map((m) => (
-          <button
-            key={m} type="button" role="radio" aria-checked={draft.mode === m} onClick={() => set({ mode: m })}
-            className={cn(
-              'h-8 rounded-md border border-solid px-3 font-[inherit] text-[12px] font-semibold',
-              draft.mode === m ? (m === 'live' ? 'border-[var(--down)] bg-[var(--down)] text-background' : 'border-foreground bg-foreground text-background') : 'border-border bg-transparent text-foreground',
-            )}
-          >
-            {m === 'paper' ? 'Paper' : 'Live'}
-          </button>
-        ))}
+      <div className="flex flex-wrap items-center gap-2">
+        <Segments label="Burst buy mode" value={draft.mode} options={[['paper', 'Paper'], ['live', 'Live', true]]} onChange={(m) => set({ mode: m })} />
+        <p className={cn('m-0 min-w-[220px] flex-1 rounded-md px-2.5 py-1.5 text-[11.5px] leading-snug', live ? 'bg-[var(--down-bg)] text-[var(--down)]' : 'bg-[var(--line-soft)] text-muted-foreground')}>
+          {live
+            ? 'Live: each row is a real buy order on Delta at the offer (+2%, 30 s to fill), sold at the market at its exit. Real money.'
+            : 'Paper: each buy is priced on the 10-second book and followed to its exit. No order is sent to Delta.'}
+        </p>
       </div>
-      <p aria-label="Burst buy accounts" className="m-0 text-[12px] text-muted-foreground">
-        One setting for the whole desk: {accounts.length ? `every account (${accounts.map((a) => a.name).join(', ')})` : 'every account'} buys the rows&apos; lots.
-      </p>
-      <p className={cn('m-0 rounded-md px-2 py-1 text-[11px]', live ? 'bg-[var(--down)]/15 text-[var(--down)]' : 'bg-[var(--line-soft)] text-muted-foreground')}>
-        {live
-          ? 'Live: each row is a real buy order on Delta at the offer (+2%, 30 s to fill), sold at the market at its exit. Real money.'
-          : 'Paper: each buy is priced on the 10-second book and followed to its exit. No order is sent to Delta.'}
-      </p>
-      {draft.on && rule === 2 && (
-        <Switch
-          label="Also buy on rule 1's bursts" checked={draft.alsoRule1 === true} onCheckedChange={(v) => set({ alsoRule1: v })}
-          description={draft.alsoRule1
-            ? 'On: when rule 1 has bought a side, rule 2 buys it too (its own checks still apply). More lots on those bursts.'
-            : 'Off: rule 2 skips a side rule 1 has bought within its “again after” minutes.'}
-        />
-      )}
+      <Now v={data} rule={rule} />
+      {rule === 1 && <Totals v={data} />}
       {draft.on && (
         <>
-          <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-10">
-            <Field who={who} label="Hits (all accounts)" name="Hits" value={draft.hits} onChange={(v) => set({ hits: v })} />
-            <Field who={who} label="Within min" value={draft.windowMin} onChange={(v) => set({ windowMin: v })} />
-            <Field who={who} label="Again after min" value={draft.rearmMin} onChange={(v) => set({ rearmMin: v })} />
-            <Field who={who} label="Flow under" hint="off" step={0.1} value={draft.flowMax} onChange={(v) => set({ flowMax: v })} />
-            <Field who={who} label="Blown up over %" name="Blown up" hint="off" step={5} value={draft.blowMax} onChange={(v) => set({ blowMax: v })} />
-            <Field who={who} label="BTC 4h move over %" name="4h move" hint="off" step={0.1} value={draft.moveMax} onChange={(v) => set({ moveMax: v })} />
-            <Field who={who} label="Volume over ×" name="Volume" hint="off" step={0.1} value={draft.volMax} onChange={(v) => set({ volMax: v })} />
-            <Field who={who} label="Delta" step={0.05} value={draft.delta} onChange={(v) => set({ delta: v })} />
-            <Field who={who} label="First buy" type="time" value={draft.firstEntry ?? ''} onChange={(v) => set({ firstEntry: v })} />
-            <Field who={who} label="Last buy" type="time" value={draft.lastEntry} onChange={(v) => set({ lastEntry: v })} />
-          </div>
-          <Rows legs={draft.legs} accounts={accounts} onChange={(legs) => set({ legs })} />
-          <Switch
-            label="Late trail (before expiry)" checked={draft.late?.on === true}
-            onCheckedChange={(v) => set({ late: { at: draft.late?.at ?? LATE_AT, pct: draft.late?.pct ?? String(LATE_PCT), on: v } })}
-            description={draft.late?.on
-              ? `On: from ${draft.late.at}, every row still held is sold once its bid falls ${draft.late.pct || '…'}% under its best bid since then. Reaches rows already bought.`
-              : 'Off: rows with no target are held to 17:29. (Replay 13 Oct – 16 Dec, 16:30 / 30%: −₹267 net, ₹1.3k less loss.)'}
-          />
-          {draft.late?.on && (
-            <div className="grid grid-cols-2 gap-1.5 sm:w-1/2">
-              <Field who={who} label="Late trail from" name="Late trail from" type="time" value={draft.late.at} onChange={(v) => set({ late: { ...draft.late!, at: v } })} />
-              <Field who={who} label="% under the best" name="Late trail %" step={5} value={draft.late.pct} onChange={(v) => set({ late: { ...draft.late!, pct: v } })} />
-            </div>
+          {rule === 2 && (
+            <Switch
+              label="Also buy on rule 1's bursts" checked={draft.alsoRule1 === true} onCheckedChange={(v) => set({ alsoRule1: v })} className="py-0"
+              description={draft.alsoRule1
+                ? 'On: when rule 1 has bought a side, rule 2 buys it too (its own checks still apply). More lots on those bursts.'
+                : 'Off: rule 2 skips a side rule 1 has bought within its “again after” minutes.'}
+            />
           )}
-          <SizeBands who={who} size={draft.size ?? { on: false, bands: SIZE_BANDS }} lots={draft.legs.reduce((t, l) => t + (Number(l.lots) || 0), 0)} onChange={(size) => set({ size })} />
-          <Switch
-            label="First burst a side only" checked={draft.firstOnly === true} onCheckedChange={(v) => set({ firstOnly: v })}
-            description={draft.firstOnly
-              ? `On: a side's second ${rule === 2 ? 'rule 2' : 'rule 1'} burst in the same session is skipped (like 16 Dec 12:37).`
-              : rule === 2
-                ? 'Off: every burst bought. (Replay, rule 2: on = −₹280 net, ₹2.0k less loss; only 2 such bursts so far.)'
-                : 'Off: every burst bought. (Replay, rule 1: on = −₹7.5k: 4 Nov\'s second burst made +₹9.5k.)'}
-          />
+          <div className="grid gap-2.5 lg:grid-cols-2">
+            <Section title="When to buy" hint="How many of the desk's stops on one side make a burst, and between which times it is bought.">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <Field who={who} label="Hits (all accounts)" name="Hits" value={draft.hits} onChange={(v) => set({ hits: v })} />
+                <Field who={who} label="Within min" unit="min" value={draft.windowMin} onChange={(v) => set({ windowMin: v })} />
+                <Field who={who} label="Again after min" unit="min" value={draft.rearmMin} onChange={(v) => set({ rearmMin: v })} />
+                <Field who={who} label="First buy" type="time" value={draft.firstEntry ?? ''} onChange={(v) => set({ firstEntry: v })} />
+                <Field who={who} label="Last buy" type="time" value={draft.lastEntry} onChange={(v) => set({ lastEntry: v })} />
+                <Field who={who} label="Delta bought" name="Delta" step={0.05} value={draft.delta} onChange={(v) => set({ delta: v })} />
+              </div>
+            </Section>
+            <Section title="Skip the burst when" hint="The move is already too far gone. Blank: not checked.">
+              <div className="grid grid-cols-2 gap-2">
+                <Field who={who} label="Flow at or over" name="Flow under" hint="off" step={0.1} value={draft.flowMax} onChange={(v) => set({ flowMax: v })} />
+                <Field who={who} label="Blown up over" name="Blown up" hint="off" step={5} unit="%" value={draft.blowMax} onChange={(v) => set({ blowMax: v })} />
+                <Field who={who} label="BTC 4h move over" name="4h move" hint="off" step={0.1} unit="%" value={draft.moveMax} onChange={(v) => set({ moveMax: v })} />
+                <Field who={who} label="Volume over" name="Volume" hint="off" step={0.1} unit="×" value={draft.volMax} onChange={(v) => set({ volMax: v })} />
+              </div>
+            </Section>
+          </div>
+          <Section title="Exit rows" hint="Each row is sold on its own. Blank: none. Trail: for every “move” the price goes up from the buy, the stop goes up by “trail SL by”. Accounts: the ones chosen buy that row.">
+            <Rows legs={draft.legs} accounts={accounts} onChange={(legs) => set({ legs })} />
+          </Section>
+          <div className="grid gap-2.5 lg:grid-cols-3">
+            <Section title="Lots">
+              <SizeBands
+                who={who} size={draft.size ?? { on: false, bands: SIZE_BANDS }} lots={draft.legs.reduce((t, l) => t + (Number(l.lots) || 0), 0)} onChange={(size) => set({ size })}
+                on={'On: each row\'s lots × its time band\'s % at the buy (a morning burst has more time to run before expiry).'}
+                off="Off: the rows' lots at any time. (Replay 13 Oct – 16 Dec, 150% before 11:00, 100% to 14:00, 50% after: +₹31.4k, ₹1.3k less loss; 8 morning buys.)"
+              />
+            </Section>
+            <Section title="Before expiry">
+              <Switch
+                label="Late trail (before expiry)" checked={draft.late?.on === true} className="py-0"
+                onCheckedChange={(v) => set({ late: { at: draft.late?.at ?? LATE_AT, pct: draft.late?.pct ?? String(LATE_PCT), on: v } })}
+                description={draft.late?.on
+                  ? `On: from ${draft.late.at}, every row still held is sold once its bid falls ${draft.late.pct || '…'}% under its best bid since then. Reaches rows already bought.`
+                  : 'Off: rows with no target are held to 17:29. (Replay 13 Oct – 16 Dec, 16:30 / 30%: −₹267 net, ₹1.3k less loss.)'}
+              />
+              {draft.late?.on && (
+                <div className="grid grid-cols-2 gap-2">
+                  <Field who={who} label="From" name="Late trail from" type="time" value={draft.late.at} onChange={(v) => set({ late: { ...draft.late!, at: v } })} />
+                  <Field who={who} label="Under the best" name="Late trail %" step={5} unit="%" value={draft.late.pct} onChange={(v) => set({ late: { ...draft.late!, pct: v } })} />
+                </div>
+              )}
+            </Section>
+            <Section title="Repeats">
+              <Switch
+                label="First burst a side only" checked={draft.firstOnly === true} onCheckedChange={(v) => set({ firstOnly: v })} className="py-0"
+                description={draft.firstOnly
+                  ? `On: a side's second ${rule === 2 ? 'rule 2' : 'rule 1'} burst in the same session is skipped (like 16 Dec 12:37).`
+                  : rule === 2
+                    ? 'Off: every burst bought. (Replay, rule 2: on = −₹280 net, ₹2.0k less loss; only 2 such bursts so far.)'
+                    : 'Off: every burst bought. (Replay, rule 1: on = −₹7.5k: 4 Nov\'s second burst made +₹9.5k.)'}
+              />
+            </Section>
+          </div>
+          {read.setting && <InWords>{burstBuyWords(read.setting)}</InWords>}
         </>
       )}
-      {read.why && <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{read.why}</p>}
-      {refusal && <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{refusal}</p>}
-      {!sameDraft(draft, kept) && (
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button" disabled={busy || !read.setting} onClick={() => void save()}
-            className={cn('h-10 rounded-md border-0 font-[inherit] text-[14px] font-semibold text-background disabled:opacity-40', goingLive ? 'bg-[var(--down)]' : 'bg-foreground')}
-          >
-            {busy ? 'Saving…' : goingLive ? 'Save — live orders' : 'Save'}
-          </button>
-          <button type="button" onClick={() => { setDraft(kept); setRefusal(null); }} className="h-10 rounded-md border border-solid border-border bg-transparent font-[inherit] text-[14px] text-foreground">
-            Cancel
-          </button>
-        </div>
-      )}
-      <Now v={data} />
+      <p aria-label="Burst buy accounts" className="m-0 text-[11.5px] text-muted-foreground">
+        One setting for the whole desk: {accounts.length ? `every account (${accounts.map((a) => a.name).join(', ')})` : 'every account'} buys the rows&apos; lots.
+      </p>
+      <SaveBar
+        why={read.why} refusal={refusal} dirty={!sameDraft(draft, kept)} busy={busy} can={read.setting !== null} danger={goingLive} saveLabel={goingLive ? 'Save — live orders' : 'Save'}
+        onSave={() => void save()} onCancel={() => { setDraft(kept); setRefusal(null); }}
+      />
       {rule === 2 ? (
-        <p className="m-0 text-[11px] text-muted-foreground">
+        <p className="m-0 text-[11.5px] text-muted-foreground">
           {kept.alsoRule1
             ? 'Rule 2 also buys on bursts rule 1 has bought, on top of rule 1\'s buy (its own checks still apply).'
             : 'Rule 2 buys a side only where rule 1 has not bought that side within rule 1\'s “again after” minutes.'} Its buys are listed under rule 1, marked R2.
         </p>
       ) : (
         <>
-          <DayPick days={days} onDays={setDays} />
+          <ListHead title="Buys, every account" label="Burst buys over" days={days} onDays={setDays} />
           <Buys v={data} accounts={accounts} />
         </>
       )}
     </section>
-  );
-}
-
-/**
- * Lots by time of day (16 Dec 2026): a switch, and its bands -- until a time, the rows' lots at a % -- the last one to the
- * session's end; up to four. Each band says what the rows' lots come to.
- */
-function SizeBands({ who, size, lots, onChange }: { who: string; size: NonNullable<Draft['size']>; lots: number; onChange: (s: NonNullable<Draft['size']>) => void }) {
-  const band = (i: number, b: Partial<{ until: string; pct: string }>) => onChange({ ...size, bands: size.bands.map((x, j) => (j === i ? { ...x, ...b } : x)) });
-  return (
-    <div className="grid gap-1.5">
-      <Switch
-        label="Lots by time of day" checked={size.on} onCheckedChange={(on) => onChange({ ...size, on })}
-        description={size.on
-          ? 'On: each row\'s lots × its time band\'s % at the buy (a morning burst has more time to run before expiry).'
-          : 'Off: the rows\' lots at any time. (Replay 13 Oct – 16 Dec, 150% before 11:00, 100% to 14:00, 50% after: +₹31.4k, ₹1.3k less loss; 8 morning buys.)'}
-      />
-      {size.on && size.bands.map((b, i) => {
-        const last = i === size.bands.length - 1;
-        const pct = Number(b.pct);
-        return (
-          <div key={i} aria-label={`${who} lots band ${i + 1}`} className="grid grid-cols-[1fr_1fr_auto] items-end gap-1.5 sm:w-2/3">
-            {last
-              ? <span className="pb-2 text-[12px] text-muted-foreground">{i ? `after ${size.bands[i - 1]!.until || '…'}` : 'all day'}</span>
-              : <Field who={who} label="Before" name={`Lots band ${i + 1} before`} type="time" value={b.until} onChange={(v) => band(i, { until: v })} />}
-            <Field who={who} label="% of the lots" name={`Lots band ${i + 1} %`} step={10} value={b.pct} onChange={(v) => band(i, { pct: v })} />
-            <span className="flex items-center gap-1 pb-2 text-[12px] tabular-nums text-muted-foreground">
-              {Number.isFinite(pct) ? `${Math.floor(lots * pct / 100 + 0.5)} lots` : '…'}
-              {size.bands.length > 1 && (
-                <button type="button" aria-label={`Remove lots band ${i + 1}`} onClick={() => onChange({ ...size, bands: size.bands.filter((_, j) => j !== i) })}
-                  className="rounded border-0 bg-transparent px-1 font-[inherit] text-[12px] text-muted-foreground">✕</button>
-              )}
-            </span>
-          </div>
-        );
-      })}
-      {size.on && size.bands.length < SIZE_BANDS_MAX && (
-        <button type="button" onClick={() => onChange({ ...size, bands: [...size.bands.slice(0, -1), { until: '', pct: '100' }, size.bands[size.bands.length - 1]!] })}
-          className="h-8 w-fit rounded-md border border-solid border-border bg-transparent px-2 font-[inherit] text-[12px] text-foreground">
-          + Band
-        </button>
-      )}
-    </div>
   );
 }
