@@ -418,14 +418,14 @@ export const saveBurstBuy = (setting: BurstBuySetting, rule: 1 | 2 = 1) => post<
  * server refuses a live setting. `accounts` in the answer: each running account's free balance as its desk last read it.
  */
 export type BurstSellSetting = {
-  on: boolean; mode: 'paper'; bursts: 1 | 2 | 'both'; rearmMin: number; delta: number; leverage: number; lots: number; accounts?: number[] | null;
+  on: boolean; mode: 'paper' | 'live'; bursts: 1 | 2 | 'both'; rearmMin: number; delta: number; leverage: number; lots: number; accounts?: number[] | null;
   stopPct: number; costAfterPct: number | null; trail: { afterPct: number; overLowPct: number } | null; targetPct: number | null;
   sizeByTime?: { until: string | null; pct: number }[] | null; firstEntry?: string | null; lastEntry: string;
 };
 export type BurstSellRow = {
-  id: number; account: number | null; ruleNo: 1 | 2; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number;
+  id: number; mode: 'paper' | 'live'; tradeId: string | null; account: number | null; ruleNo: 1 | 2; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number;
   flow: number | null; blow: number | null; move4h: number | null; vol: number | null;
-  status: 'open' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
+  status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
   leverage: number | null; marginInr: number | null; entryAt: number | null; entry: number | null; liq: number | null; low: number | null; stopNow: number | null;
   exitAt: number | null; exit: number | null; exitWhy: string | null; grossInr: number | null; chargesInr: number | null; netInr: number | null;
   askNow: number | null; openNetInr: number | null;

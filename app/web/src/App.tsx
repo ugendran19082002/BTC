@@ -126,7 +126,7 @@ function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | nu
 // In the menu's own order. Strategy is first (4 Oct 2026): the signal strategies are what the desk trades.
 // Replay (15 Dec 2026): each day's real trades beside the same day replayed with that day's settings.
 // Burst buy (15 Dec 2026, owner: "thaniya buy burst menu"): one setting for the whole desk, every account's buys.
-// Burst sell (17 Dec 2026, owner: "burst buy maari burst Sell menu"): the other side's deep option sold at a burst, on paper.
+// Burst sell (17 Dec 2026, owner: "burst buy maari burst Sell menu"): the other side's deep option sold at a burst, on paper or live.
 export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'replay', 'burst', 'burst-sell', 'errors'];
 /** The screen a browser that remembers none opens on. */
 export const FIRST_TAB: Tab = 'strategy';

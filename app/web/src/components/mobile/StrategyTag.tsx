@@ -17,22 +17,23 @@ import { GroupTag } from '@/components/strategy/GroupTag';
 type Plan = NonNullable<Trade['plan']>;
 
 /** Who placed it, in the words the tag shows: the strategy's name (its id for a trade from before names were kept), "By hand", "Best pick". */
-export function placedBy(plan: Pick<Plan, 'origin' | 'strategyId' | 'strategyName'> | null | undefined): { kind: 'strategy' | 'manual' | 'best-pick' | 'burst'; label: string } {
+export function placedBy(plan: Pick<Plan, 'origin' | 'strategyId' | 'strategyName'> | null | undefined): { kind: 'strategy' | 'manual' | 'best-pick' | 'burst' | 'burst-sell'; label: string } {
   const named = plan?.strategyName ?? plan?.strategyId ?? null;
   // A record from before the origin was written: a strategy if it carries one, by hand if not.
   const kind = plan?.origin ?? (named ? 'strategy' : 'manual');
   if (kind === 'best-pick') return { kind, label: 'Best pick' };
   if (kind === 'burst') return { kind, label: named ?? 'Burst buy' };
+  if (kind === 'burst-sell') return { kind, label: named ?? 'Burst sell' };
   if (kind === 'strategy') return { kind, label: named ?? 'Strategy' };
   return { kind: 'manual', label: 'By hand' };
 }
 
 export function StrategyTag({ plan, className }: { plan: Pick<Plan, 'origin' | 'strategyId' | 'strategyName'> | null | undefined; className?: string }) {
   const { kind, label } = placedBy(plan);
-  const Icon = kind === 'strategy' ? CalendarClock : kind === 'best-pick' || kind === 'burst' ? Bot : Hand;
+  const Icon = kind === 'strategy' ? CalendarClock : kind === 'best-pick' || kind === 'burst' || kind === 'burst-sell' ? Bot : Hand;
   return (
     <span
-      aria-label={kind === 'strategy' ? `Strategy: ${label}` : kind === 'best-pick' ? 'Placed by best pick' : kind === 'burst' ? `Burst buy: ${label}` : 'Placed by hand'}
+      aria-label={kind === 'strategy' ? `Strategy: ${label}` : kind === 'best-pick' ? 'Placed by best pick' : kind === 'burst' ? `Burst buy: ${label}` : kind === 'burst-sell' ? `Burst sell: ${label}` : 'Placed by hand'}
       title={label}
       className={cn(
         'inline-flex min-w-0 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-[11.5px] font-semibold leading-tight',

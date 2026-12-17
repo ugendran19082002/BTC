@@ -4,7 +4,7 @@ import { BurstSellStatus } from '@/components/trade/BurstSellCard';
 
 /**
  * The burst sell on the phone (17 Dec 2026), as the burst buy's screen is: to read only -- on or off, the hits now, the
- * margin each account needs, and every account's paper sales. The setting is changed on the desktop's Burst sell menu.
+ * margin each account needs, and every account's sales. The setting is changed on the desktop's Burst sell menu.
  */
 export function BurstSellScreen() {
   const p = usePhone();

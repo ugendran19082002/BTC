@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 /**
- * The burst sell's screen (owner, 17 Dec 2026): paper only, off until set; the margin each account needs at the leverage and
+ * The burst sell's screen (owner, 17 Dec 2026): paper or live, off until set; the margin each account needs at the leverage and
  * the lots typed, beside its free balance; where Delta would close the sale; the sales of every account.
  */
 const getBurstSell = vi.fn();
@@ -21,7 +21,7 @@ const SET = {
 const T = Date.parse('2026-12-15T10:03:00+05:30');
 const NAMES = [{ id: 1, name: 'High' }, { id: 2, name: 'Medium' }];
 const row = (x: object) => ({
-  id: 1, account: 1, ruleNo: 1, burst: 'PE', side: 'CE', triggerAt: T - 30_000, hits: 104, flow: 2.1, blow: 30, move4h: 0.6, vol: 1.4, status: 'closed', skipWhy: null, symbol: 'C-BTC-42000-151226', strike: 42_000, delta: 0.98,
+  id: 1, mode: 'paper', tradeId: null, account: 1, ruleNo: 1, burst: 'PE', side: 'CE', triggerAt: T - 30_000, hits: 104, flow: 2.1, blow: 30, move4h: 0.6, vol: 1.4, status: 'closed', skipWhy: null, symbol: 'C-BTC-42000-151226', strike: 42_000, delta: 0.98,
   lots: 15, leverage: 20, marginInr: 2_806, entryAt: T, entry: 1_300, liq: 2_400, low: 600, stopNow: null, exitAt: T + 600_000, exit: 905, exitWhy: 'trail', grossInr: 503, chargesInr: 60, netInr: 443, askNow: null, openNetInr: null, ...x,
 });
 const view = (setting: object = SET, sales: object[] = [], x: object = {}) => ({
@@ -36,16 +36,40 @@ beforeEach(() => {
 });
 
 describe('Burst sell', () => {
-  it('[critical] off until switched on, paper only -- no live to choose -- and the whole setting saved as it was', async () => {
+  it('[critical] off until switched on, on paper until live is chosen, and the whole setting saved as it was', async () => {
     render(<BurstSellCard accounts={NAMES} />);
     const sw = await screen.findByRole('switch', { name: /^Burst sell \(paper\)/ });
     expect(sw).toHaveAttribute('aria-checked', 'false');
     expect(screen.getByText(/No order is sent to Delta/)).toBeInTheDocument();
-    expect(screen.queryByRole('radio', { name: 'Live' })).toBeNull();
+    expect(screen.getByRole('radio', { name: 'Paper' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     fireEvent.click(sw);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveBurstSell).toHaveBeenCalledWith({ ...SET, on: true }));
+  });
+
+  it('[critical] live (17 Dec 2026, "add paper tab live"): chosen on the Paper / Live buttons, said to be real money, saved by a button that says so; a live sale tagged and its totals live', async () => {
+    render(<BurstSellCard accounts={NAMES} />);
+    fireEvent.click(await screen.findByRole('radio', { name: 'Live' }));
+    expect(screen.getByText(/a real sale on Delta on each account.*Real money/)).toBeInTheDocument();
+    expect(saveBurstSell).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Burst sell (LIVE)' }));
+    getBurstSell.mockResolvedValue(view({ ...SET, on: true, mode: 'live' }, [
+      row({ mode: 'live', tradeId: 'T1', status: 'closing', exit: null, exitAt: null, netInr: null, askNow: 910, openNetInr: 430 }), row({ id: 2, mode: 'live', account: 2, exitWhy: 'desk' }), row({ id: 3 }),
+      row({ id: 4, mode: 'live', account: 2, status: 'skipped', skipWhy: 'Not sold: Needs $33.98 at 20x, have $10.00.' }),
+    ]));
+    fireEvent.click(screen.getByRole('button', { name: 'Save — live orders' }));
+    await waitFor(() => expect(saveBurstSell).toHaveBeenCalledWith({ ...SET, on: true, mode: 'live' }));
+    const [, a, b, c, d] = within(await screen.findByRole('table', { name: 'Burst sales' })).getAllByRole('row');
+    expect(a).toHaveTextContent(/High\s*LIVE.*offer 910\.0\s*Closing…\s*\+₹430/);
+    expect(b).toHaveTextContent(/Medium\s*LIVE.*Closed by the desk/);
+    expect(c).not.toHaveTextContent('LIVE');
+    expect(d).toHaveTextContent(/Medium\s*LIVE.*Skipped: Not sold: Needs \$33\.98/);
+    expect(screen.getByLabelText('Burst sell totals')).toHaveTextContent('Net today (live)');
+    // Live already: an ordinary save.
+    fireEvent.change(screen.getByLabelText('Burst sell lots'), { target: { value: '5' } });
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
   it('[critical] the margin each account needs: BTC ÷ leverage a lot, at each time band\'s lots, beside its free balance -- enough, short, or not read', async () => {
@@ -91,7 +115,7 @@ describe('Burst sell', () => {
       fireEvent.change(screen.getByLabelText(`Burst sell ${box}`), { target: { value: good } });
       expect(screen.queryByRole('alert')).toBeNull();
     }
-    saveBurstSell.mockRejectedValueOnce(new Error('Burst sell is paper only for now.'));
+    saveBurstSell.mockRejectedValueOnce(new Error('Refused by the server.'));
     fireEvent.change(screen.getByLabelText('Burst sell stop'), { target: { value: '50' } });
     fireEvent.change(screen.getByLabelText('Burst sell trail after'), { target: { value: '' } });
     fireEvent.change(screen.getByLabelText('Burst sell trail over low'), { target: { value: '' } });
@@ -99,7 +123,7 @@ describe('Burst sell', () => {
     fireEvent.change(screen.getByLabelText('Burst sell target'), { target: { value: '40' } });
     fireEvent.click(screen.getByRole('radio', { name: 'Rule 2' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Burst sell is paper only for now.')).toBeInTheDocument();
+    expect(await screen.findByText('Refused by the server.')).toBeInTheDocument();
     expect(saveBurstSell.mock.calls[0]![0]).toEqual({ ...SET, bursts: 2, stopPct: 50, costAfterPct: null, trail: null, targetPct: 40 });
   });
 
@@ -146,5 +170,6 @@ describe('Burst sell', () => {
 
   it('the rule in words', () => {
     expect(burstSellWords({ ...SET, accounts: [1], bursts: 2, targetPct: 50, firstEntry: '07:00' })).toMatch(/rule 2, with that rule's own checks.*10 lots on each account chosen at 20×.*150% before 11:00, 100% after.*50% over the lowest offer; or at 50% under.*no sale before 07:00 or from 14:00\. Paper/s);
+    expect(burstSellWords({ ...SET, mode: 'live' })).toMatch(/Live: a real sale on Delta.*session loss limit/);
   });
 });

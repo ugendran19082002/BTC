@@ -9,13 +9,14 @@ import { cn } from '@/lib/utils';
 /**
  * The burst sell (owner, 17 Dec 2026: "burst buy maari burst Sell menu vachu build panu, add Leverage 20×"; "sell burst la
  * margin amount needs account wise mention panu"): at the burst buy's bursts the OTHER side's deep option is sold. One
- * setting for the whole desk, on paper only: each sale is priced and followed on the 10-second book, nothing is sent.
+ * setting for the whole desk. Paper: each sale is priced and followed on the 10-second book, nothing is sent. Live ("sell
+ * burst live now podu ... add paper tab live"): a real sale on Delta on each account, its stop resting there.
  *
  * The margin is worked out from what is typed, before it is saved: BTC ÷ leverage for each lot, at each time band's lots,
  * for each account, beside the account's free balance.
  */
 type Text = Record<'rearmMin' | 'delta' | 'leverage' | 'lots' | 'stopPct' | 'costAfterPct' | 'trailAfter' | 'trailOver' | 'targetPct' | 'firstEntry' | 'lastEntry', string>;
-type Draft = Text & { on: boolean; bursts: BurstSellSetting['bursts']; accounts: number[] | null; size: SizeDraft };
+type Draft = Text & { on: boolean; mode: BurstSellSetting['mode']; bursts: BurstSellSetting['bursts']; accounts: number[] | null; size: SizeDraft };
 /** Lots by time as the replay found it: 150% before 11:00, then 100%. */
 const SIZE_BANDS = [{ until: '11:00', pct: '150' }, { until: '', pct: '100' }];
 /** BTC in a contract, and how far the option may rise before Delta closes the sale: half of BTC ÷ leverage (server trading/margin.ts). */
@@ -28,7 +29,7 @@ const DEEP_PRICE = 0.046;
 
 const str = (n: number | null | undefined) => (n == null ? '' : String(n));
 const toDraft = (s: BurstSellSetting): Draft => ({
-  on: s.on, bursts: s.bursts, rearmMin: String(s.rearmMin), delta: String(s.delta), leverage: String(s.leverage), lots: String(s.lots), accounts: s.accounts?.length ? [...s.accounts] : null,
+  on: s.on, mode: s.mode, bursts: s.bursts, rearmMin: String(s.rearmMin), delta: String(s.delta), leverage: String(s.leverage), lots: String(s.lots), accounts: s.accounts?.length ? [...s.accounts] : null,
   stopPct: String(s.stopPct), costAfterPct: str(s.costAfterPct), trailAfter: str(s.trail?.afterPct), trailOver: str(s.trail?.overLowPct), targetPct: str(s.targetPct),
   size: sizeDraftOf(s.sizeByTime, SIZE_BANDS), firstEntry: s.firstEntry ?? '', lastEntry: s.lastEntry,
 });
@@ -58,7 +59,7 @@ export function fromSellDraft(d: Draft): { setting: BurstSellSetting | null; why
   if (size?.why) return no(size.why);
   return {
     setting: {
-      on: d.on, mode: 'paper', bursts: d.bursts, rearmMin: n(d.rearmMin), delta: n(d.delta), leverage: n(d.leverage), lots: n(d.lots), ...(d.accounts?.length ? { accounts: [...d.accounts].sort((x, y) => x - y) } : {}),
+      on: d.on, mode: d.mode, bursts: d.bursts, rearmMin: n(d.rearmMin), delta: n(d.delta), leverage: n(d.leverage), lots: n(d.lots), ...(d.accounts?.length ? { accounts: [...d.accounts].sort((x, y) => x - y) } : {}),
       stopPct: n(d.stopPct), costAfterPct: blank(d.costAfterPct) ? null : n(d.costAfterPct), trail: trail ? { afterPct: n(d.trailAfter), overLowPct: n(d.trailOver) } : null, targetPct: blank(d.targetPct) ? null : n(d.targetPct),
       ...(size?.bands ? { sizeByTime: size.bands } : {}), ...(blank(d.firstEntry) ? {} : { firstEntry: d.firstEntry }), lastEntry: d.lastEntry,
     },
@@ -76,7 +77,10 @@ export const burstSellWords = (s: BurstSellSetting) =>
   `When the desk's sales on one side are stopped out together (the burst buy's ${s.bursts === 'both' ? 'rule 1 or rule 2, whichever passes first' : `rule ${s.bursts}`}, with that rule's own checks), the OTHER side's option nearest delta ${s.delta} is sold: puts stopped, a call; calls stopped, a put. ` +
   `${s.lots} lots on ${s.accounts?.length ? 'each account chosen' : 'every account'} at ${s.leverage}×, at the bid${s.sizeByTime?.length ? ` (lots by time: ${sizeWords(s.sizeByTime)})` : ''}. ` +
   `Bought back at the stop, ${s.stopPct}% over the price sold${s.costAfterPct === null ? '' : `; once the offer is ${s.costAfterPct}% under it, the stop goes to the price sold`}${s.trail === null ? '' : `; from ${s.trail.afterPct}% under it, the stop stays ${s.trail.overLowPct}% over the lowest offer`}${s.targetPct === null ? '' : `; or at ${s.targetPct}% under the price sold`}; else at the session's end. ` +
-  `The stop is always kept inside the price where Delta would close the sale. One sale a burst; the same side again after ${s.rearmMin} min; ${s.firstEntry ? `no sale before ${s.firstEntry} or ` : 'no sale '}from ${s.lastEntry}. Paper: nothing is sent to Delta.`;
+  `The stop is always kept inside the price where Delta would close the sale. One sale a burst; the same side again after ${s.rearmMin} min; ${s.firstEntry ? `no sale before ${s.firstEntry} or ` : 'no sale '}from ${s.lastEntry}. ` +
+  (s.mode === 'live'
+    ? 'Live: a real sale on Delta on each account, 2% under the bid with 30 s to fill (sent again up to twice, never more than 10% under the first bid), its stop resting at Delta from the fill. It counts in the session loss limit, as every sale does.'
+    : 'Paper: nothing is sent to Delta.');
 
 /** The margin of `lots` at a leverage, in dollars: BTC ÷ leverage for each lot. */
 export const marginUsd = (spot: number, leverage: number, lots: number) => spot / leverage * CONTRACT_BTC * lots;
@@ -169,10 +173,10 @@ function Now({ v }: { v: BurstSellView }) {
 }
 
 function Totals({ v }: { v: BurstSellView }) {
-  const t = v.totals;
+  const t = v.totals, mode = v.setting.mode === 'live' ? 'live' : 'paper';
   return (
     <Tiles label="Burst sell totals" items={[
-      { name: v.days === 1 ? 'Net today (paper)' : `Net, ${v.days} days (paper)`, value: money(t.net), note: `${t.closed} closed (${t.wins} won)` },
+      { name: v.days === 1 ? `Net today (${mode})` : `Net, ${v.days} days (${mode})`, value: money(t.net), note: `${t.closed} closed (${t.wins} won)` },
       { name: 'Open now', value: t.open, note: t.open ? <>{money(t.openNet)} at the offer</> : 'none held' },
       { name: 'Bursts sold', value: t.bursts, note: `${t.sales} sale${t.sales === 1 ? '' : 's'} · ${t.skipped} skipped` },
       { name: 'Margin held', value: inr(t.marginInr), note: 'by the open sales' },
@@ -180,7 +184,9 @@ function Totals({ v }: { v: BurstSellView }) {
   );
 }
 
-const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', cost: 'Stop at cost', trail: 'Trailed stop', liquidation: 'Liquidation', end: 'Session end' };
+const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', cost: 'Stop at cost', trail: 'Trailed stop', liquidation: 'Liquidation', end: 'Session end', desk: 'Closed by the desk' };
+const held = (b: BurstSellRow) => b.status === 'open' || b.status === 'closing';
+const LiveTag = ({ b }: { b: BurstSellRow }) => (b.mode === 'live' ? <span className="ml-1 rounded bg-[var(--down)] px-1 text-[10px] font-semibold text-background">LIVE</span> : null);
 const pct = (n: number | null, d: number) => (n === null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(d)}%`);
 
 function Sales({ v, accounts }: { v: BurstSellView; accounts: Names }) {
@@ -189,20 +195,20 @@ function Sales({ v, accounts }: { v: BurstSellView; accounts: Names }) {
   if (!v.sales.length) return <p className="m-0 text-[12px] text-muted-foreground">No burst {v.days === 1 ? 'today' : `in the last ${v.days} days`}.</p>;
   const when = (b: BurstSellRow) => <>{clock(b.triggerAt)}{v.days > 1 && <span className="text-muted-foreground"> {new Date(b.triggerAt + 19_800_000).toISOString().slice(5, 10)}</span>}</>;
   const checks = (b: BurstSellRow) => `Hits ${b.hits} · flow ${b.flow === null ? '—' : b.flow.toFixed(2)} · 07:00 Δ0.14 ${pct(b.blow, 0)} · BTC 4h ${pct(b.move4h, 2)} · vol × ${b.vol === null ? '—' : b.vol.toFixed(2)}`;
-  const out = (b: BurstSellRow) => (b.status === 'open' ? 'Open' : EXIT_WORDS[b.exitWhy ?? ''] ?? b.exitWhy ?? '—');
+  const out = (b: BurstSellRow) => (b.status === 'open' ? 'Open' : b.status === 'closing' ? 'Closing…' : EXIT_WORDS[b.exitWhy ?? ''] ?? b.exitWhy ?? '—');
   if (narrow) {
     return (
       <ul aria-label="Burst sales" className="m-0 grid list-none gap-2 p-0">
         {v.sales.map((b) => (b.status === 'skipped'
-          ? <TradeCard key={b.id} head={<>{when(b)} · {b.burst} burst · R{b.ruleNo}</>} right={<span className="text-muted-foreground">Skipped</span>} pairs={[]} foot={<>{b.skipWhy ?? '—'}<br />{checks(b)}</>} />
+          ? <TradeCard key={b.id} head={<>{when(b)}{b.account === null ? '' : ` · ${nameOf(b.account)}`} · {b.burst} burst · R{b.ruleNo}<LiveTag b={b} /></>} right={<span className="text-muted-foreground">Skipped</span>} pairs={[]} foot={<>{b.skipWhy ?? '—'}<br />{checks(b)}</>} />
           : (
             <TradeCard
-              key={b.id} head={<>{when(b)} · {b.account === null ? '—' : nameOf(b.account)} · {b.side} sold</>} right={money(b.status === 'closed' ? b.netInr : b.openNetInr)} foot={`${b.burst} burst, rule ${b.ruleNo} · ${checks(b)}`}
+              key={b.id} head={<>{when(b)} · {b.account === null ? '—' : nameOf(b.account)} · {b.side} sold<LiveTag b={b} /></>} right={money(b.status === 'closed' ? b.netInr : b.openNetInr)} foot={`${b.burst} burst, rule ${b.ruleNo} · ${checks(b)}`}
               pairs={[
                 ['Strike', <>{b.strike === null ? '—' : strikeWords(b.strike)}{b.delta !== null && ` Δ${Math.abs(b.delta).toFixed(2)}`}</>],
                 ['Lots', b.lots ?? '—'],
                 ['Sold', `${b.entry?.toFixed(1) ?? '—'} at ${clock(b.entryAt)}`],
-                b.status === 'open' ? ['Offer now', b.askNow?.toFixed(1) ?? '—'] : ['Back', `${b.exit?.toFixed(1) ?? '—'} at ${clock(b.exitAt)}`],
+                held(b) ? ['Offer now', b.askNow?.toFixed(1) ?? '—'] : ['Back', `${b.exit?.toFixed(1) ?? '—'} at ${clock(b.exitAt)}`],
                 [b.status === 'open' ? 'Stop now' : 'Out by', b.status === 'open' ? b.stopNow?.toFixed(1) ?? '—' : out(b)],
                 ['Margin', `${inr(b.marginInr)} at ${b.leverage ?? '—'}×`],
               ]}
@@ -225,7 +231,7 @@ function Sales({ v, accounts }: { v: BurstSellView; accounts: Names }) {
           {v.sales.map((b) => (
             <tr key={b.id} className="border-b border-solid border-[var(--line-soft)] tabular-nums">
               <td className={cn(cell, 'whitespace-nowrap')}>{when(b)}</td>
-              <td className={cell}>{b.account === null ? 'All' : nameOf(b.account)}</td>
+              <td className={cell}>{b.account === null ? 'All' : nameOf(b.account)}<LiveTag b={b} /></td>
               <td className={cell} title={checks(b)}>{b.burst} <span className="text-muted-foreground">R{b.ruleNo}</span></td>
               <td className={cell}>{b.hits}</td>
               {b.status === 'skipped' ? (
@@ -237,7 +243,7 @@ function Sales({ v, accounts }: { v: BurstSellView; accounts: Names }) {
                   <td className={cell}>{inr(b.marginInr)} <span className="text-muted-foreground">{b.leverage ?? '—'}×</span></td>
                   <td className={cell}>{b.entry?.toFixed(1) ?? '—'} <span className="text-muted-foreground">{clock(b.entryAt)}</span></td>
                   <td className={cell}>{b.stopNow?.toFixed(1) ?? '—'}</td>
-                  <td className={cell}>{b.status === 'open' ? <span className="text-muted-foreground">offer {b.askNow?.toFixed(1) ?? '—'}</span> : <>{b.exit?.toFixed(1) ?? '—'} <span className="text-muted-foreground">{clock(b.exitAt)}</span></>}</td>
+                  <td className={cell}>{held(b) ? <span className="text-muted-foreground">offer {b.askNow?.toFixed(1) ?? '—'}</span> : <>{b.exit?.toFixed(1) ?? '—'} <span className="text-muted-foreground">{clock(b.exitAt)}</span></>}</td>
                   <td className={cell}>{out(b)}</td>
                   <td className={cn(cell, 'text-right')}>{money(b.status === 'closed' ? b.netInr : b.openNetInr)}</td>
                 </>
@@ -263,7 +269,7 @@ export function BurstSellStatus({ accounts = [] }: { accounts?: Names }) {
   return (
     <section aria-label="Burst sell status" className="grid min-w-0 gap-2.5">
       <p className="m-0 text-[12.5px] leading-relaxed">
-        <ModeBadge on={s.on} mode="paper" /> <span className="text-muted-foreground">Δ{s.delta} · {s.leverage}× · {s.lots} lots an account · {exitWords(s)}</span>
+        <ModeBadge on={s.on} mode={s.mode} /> <span className="text-muted-foreground">Δ{s.delta} · {s.leverage}× · {s.lots} lots an account · {exitWords(s)}</span>
       </p>
       <Now v={data} />
       <Totals v={data} />
@@ -292,6 +298,8 @@ export function BurstSellCard({ accounts = [] }: { accounts?: Names }) {
   const set = (patch: Partial<Draft>) => setDraft((d) => d && ({ ...d, ...patch }));
   const text = (k: keyof Text) => ({ who, value: draft[k], onChange: (v: string) => set({ [k]: v } as Partial<Draft>) });
   const read = fromSellDraft(draft);
+  const live = draft.mode === 'live';
+  const goingLive = draft.on && live && !(kept.on && kept.mode === 'live');
   const shown = read.setting ?? data.setting;
   const save = async () => {
     if (!read.setting) return;
@@ -310,15 +318,20 @@ export function BurstSellCard({ accounts = [] }: { accounts?: Names }) {
   return (
     <section aria-label={who} className="grid min-w-0 gap-2.5">
       <Switch
-        label="Burst sell (paper)" checked={draft.on} onCheckedChange={(v) => set({ on: v })} className="py-0"
+        label={`Burst sell (${live ? 'LIVE' : 'paper'})`} checked={draft.on} onCheckedChange={(v) => set({ on: v })} className="py-0"
         description={draft.on ? 'On: when the desk\'s sales on one side are stopped out together, the other side\'s deep option is sold.' : 'Off: nothing is sold or written down.'}
       />
-      <p className="m-0 rounded-md bg-[var(--line-soft)] px-2.5 py-1.5 text-[11.5px] leading-snug text-muted-foreground">
-        Paper only: each sale is priced on the 10-second book and followed to its exit. No order is sent to Delta and no margin is used. Live selling is not built.
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <Segments label="Burst sell mode" value={draft.mode} options={[['paper', 'Paper'], ['live', 'Live', true]]} onChange={(m) => set({ mode: m })} />
+        <p className={cn('m-0 min-w-[220px] flex-1 rounded-md px-2.5 py-1.5 text-[11.5px] leading-snug', live ? 'bg-[var(--down-bg)] text-[var(--down)]' : 'bg-[var(--line-soft)] text-muted-foreground')}>
+          {live
+            ? 'Live: a real sale on Delta on each account, at the leverage below, its stop resting at Delta from the fill. An account short of margin is skipped. Real money; a loss counts in the session loss limit.'
+            : 'Paper: each sale is priced on the 10-second book and followed to its exit. No order is sent to Delta and no margin is used.'}
+        </p>
+      </div>
       <Now v={data} />
       <Totals v={data} />
-      <Section title="Margin each account needs" hint="If the sale were real, at the lots and leverage below.">
+      <Section title="Margin each account needs" hint={live ? 'Held by Delta while the sale is open, at the lots and leverage below.' : 'If the sale were real, at the lots and leverage below.'}>
         <Margin v={data} setting={shown} accounts={accounts} />
         <CloseOut spot={data.reading.spot} setting={shown} />
       </Section>
@@ -354,7 +367,7 @@ export function BurstSellCard({ accounts = [] }: { accounts?: Names }) {
         </div>
       </Section>
       <InWords>{burstSellWords(shown)}</InWords>
-      <SaveBar why={read.why} refusal={refusal} dirty={JSON.stringify(draft) !== JSON.stringify(kept)} busy={busy} can={read.setting !== null} onSave={() => void save()} onCancel={() => { setDraft(kept); setRefusal(null); }} />
+      <SaveBar why={read.why} refusal={refusal} dirty={JSON.stringify(draft) !== JSON.stringify(kept)} busy={busy} can={read.setting !== null} danger={goingLive} saveLabel={goingLive ? 'Save — live orders' : 'Save'} onSave={() => void save()} onCancel={() => { setDraft(kept); setRefusal(null); }} />
       <ListHead title="Sales, every account" label="Burst sales over" days={days} onDays={setDays} />
       <Sales v={data} accounts={accounts} />
     </section>

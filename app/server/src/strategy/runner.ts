@@ -857,7 +857,7 @@ export class StrategyRunner {
      */
     const wipe = parseWipeSkip(accountSetting(svc.settings, WIPE_SKIP_KEY, svc.accountId));
     if (wipe.on && sells !== null && wipeSkipHours(wipe, istMinutes(now))) {
-      const openOnSide = openNow.filter((t) => t.plan.optionSide === sells).length;
+      const openOnSide = openNow.filter((t) => t.plan.optionSide === sells && !ownExits(t.plan)).length;
       if (openOnSide <= wipe.maxOpen) {
         const [fr, ivNowW, ivBeforeW] = await Promise.all([
           flowReading(now), this.atmIv(now).catch(() => null), this.atmIv(now - wipe.ivMinutes * 60_000).catch(() => null),
@@ -1229,6 +1229,7 @@ export class StrategyRunner {
     for (const t of openNow) {
       const st = t.state;
       if (st.position >= 0 || st.entrySize < st.requestedSize || st.closing || this.swapping.has(st.tradeId)) continue;
+      if (ownExits(t.plan)) continue;   // a burst sale: its own exits (below)
       if (st.phase !== 'protected' && st.phase !== 'position_open' && st.phase !== 'unprotected') continue;
       if (st.entryAvgPrice === null || !(st.entryAvgPrice > 0)) continue;
       if (side !== null && t.plan.optionSide !== side) continue;
@@ -1269,6 +1270,8 @@ export class StrategyRunner {
       for (const t of await desk.openTrades()) {
         const st = t.state;
         if (st.position >= 0 || st.entrySize < st.requestedSize || st.closing || this.swapping.has(st.tradeId)) continue;
+        // A burst sale keeps to its own exits (17 Dec 2026): deep in profit is where its trail is holding on, not a place to make.
+        if (ownExits(t.plan)) continue;
         if (st.phase !== 'protected' && st.phase !== 'position_open' && st.phase !== 'unprotected') continue;
         if (st.entryAvgPrice === null || !(st.entryAvgPrice > 0)) continue;
         if (!priced.has(t.plan.symbol)) {
@@ -1348,6 +1351,8 @@ export class StrategyRunner {
 }
 
 
+/** A sale with exits of its own that the strategies leave alone: the burst sell's (17 Dec 2026, trading/burst-sell.ts). Not swapped, and not one of a side's trades. */
+export const ownExits = (plan: { origin?: string }): boolean => plan.origin === 'burst-sell';
 /** An open trade as the swaps weigh it (`makeRoom`, `swapPick`). */
 /** An open sale on any account's desk, as "swap on every signal" weighs it across the desk (27 Nov 2026). */
 type DeskSwapCandidate = SwapCandidate & { desk: TradingService; symbol: string };

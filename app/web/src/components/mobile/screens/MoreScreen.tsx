@@ -16,7 +16,7 @@ const ITEMS: { sub: Sub; label: string; hint: string; icon: typeof Bell }[] = [
   { sub: 'market', label: 'Market', hint: 'BTC perp, funding, the next expiry', icon: LineChart },
   { sub: 'strategies', label: 'Strategies', hint: 'Today\'s runs and signals', icon: Bot },
   { sub: 'burst', label: 'Burst buy', hint: 'Hits now and every account\'s buys (to read; set on the desktop)', icon: Zap },
-  { sub: 'burst-sell', label: 'Burst sell', hint: 'Paper sales at a burst, and the margin each account needs (to read; set on the desktop)', icon: TrendingDown },
+  { sub: 'burst-sell', label: 'Burst sell', hint: 'Sales at a burst, and the margin each account needs (to read; set on the desktop)', icon: TrendingDown },
   { sub: 'method-log', label: 'Method updates', hint: 'Each change to a strategy\'s methods: daily or by hand', icon: ListChecks },
   { sub: 'alerts', label: 'Alerts', hint: 'What needs a look, Telegram\'s log', icon: Bell },
   { sub: 'settings', label: 'Status & settings', hint: 'Desk health, sign-in, build', icon: Settings },

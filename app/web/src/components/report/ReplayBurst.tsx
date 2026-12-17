@@ -140,7 +140,7 @@ export function SellSummary({ sell, replayNet, realNet, error }: { sell: BurstSe
         {replayNet !== null && <span>Replay + burst sells <b className={cn('tabular-nums', tone(replayNet + t.net))}>{signedInr(replayNet + t.net)}</b>{realNet !== null && <> (real {signedInr(realNet)})</>}</span>}
       </div>
       <span className="text-muted-foreground">
-        With today&apos;s burst-sell setting (Δ{s.delta}, {s.leverage}×, {s.lots} lots an account{s.on ? '' : '; its switch is off on the desk'}), on the {counted} day{counted === 1 ? '' : 's'} replayed. Every sale is taken as filled at the bid. On the desk it is paper only.
+        With today&apos;s burst-sell setting (Δ{s.delta}, {s.leverage}×, {s.lots} lots an account{s.on ? '' : '; its switch is off on the desk'}), on the {counted} day{counted === 1 ? '' : 's'} replayed. Every sale is taken as filled at the bid.
       </span>
     </div>
   );
