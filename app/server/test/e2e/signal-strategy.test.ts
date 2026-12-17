@@ -2557,6 +2557,56 @@ async function swapCase(name: string, own: Record<string, unknown>, cap: number,
 }
 const SHORT = { dir: 'short' as const, plan: { entryLo: 85_000, entryHi: 85_050, stop: 85_400, tp1: 84_500, tp2: null, tp3: null, tpWhy: [], rr: 1.25 } };
 
+test('[critical] a burst sale is never bought back to make way: 75% kept, neither "make room at the cap" nor "swap on every signal" takes it -- the same trade as an ordinary sale is taken (17 Dec 2026)', async () => {
+  const c = await swapCase('Sig burst kept', {}, 1, { on: true, pct: 70, perMin: 20 });
+  const restoreStrikes = extraStrikes(3);
+  // As the burst sell writes it: its own exits, so its own origin (trading/burst-sell.ts).
+  const origin = (tid: string, o: string) => query(`UPDATE trades SET plan = jsonb_set(plan, '{origin}', to_jsonb($2::text)) WHERE trade_id = $1`, [tid, o]);
+  try {
+    quoteBoard();
+    await runner.onSignal(signal());
+    const first = await c.last();
+    assert.equal(first.status, 'placed', first.detail);
+    const sold = (await c.filled(first.trade_id, 1))!;
+    const was = sold.plan.origin as string;
+    const soldAt = sold.state.entryAvgPrice as number;
+
+    // At the cap, "make room" on: skipped, and the burst sale stays.
+    await origin(first.trade_id!, 'burst-sell');
+    quoteBoard(); c.keep(sold.symbol, soldAt, 0.75);
+    await runner.onSignal(signal());
+    const held = await c.last();
+    assert.equal(held.status, 'skipped', held.detail);
+    assert.match(held.detail, /no open PE sale has kept 70% of its premium to make room/);
+    assert.equal((await c.trade(first.trade_id))!.position, -1, 'the burst sale stays');
+
+    // Under the cap, "swap on every signal" on: the signal is sold, and the burst sale stays.
+    assert.equal((await api('POST', '/api/strategies/max-open', { max: 10 })).status, 200);
+    assert.equal((await api('POST', '/api/strategies/signal-swap', { swap: { on: true, pct: 70, perMin: 20 } })).status, 200);
+    await origin(first.trade_id!, 'burst-sell');
+    quoteBoard(); c.keep(sold.symbol, soldAt, 0.75);
+    await runner.onSignal(signal());
+    const second = await c.last();
+    assert.equal(second.status, 'placed', second.detail);
+    assert.doesNotMatch(second.detail, /swapped/);
+    assert.equal((await c.trade(first.trade_id))!.position, -1, 'the burst sale stays');
+    await c.filled(second.trade_id, 1);
+
+    // The same trade as an ordinary sale is bought back: it was its origin that kept it.
+    await origin(first.trade_id!, was);
+    quoteBoard(); c.keep(sold.symbol, soldAt, 0.75);
+    await runner.onSignal(signal());
+    const third = await c.last();
+    assert.equal(third.status, 'placed', third.detail);
+    assert.match(third.detail, /swapped: bought back/);
+    await until(() => c.trade(first.trade_id), (t) => t?.position === 0, 'the ordinary sale bought back');
+  } finally {
+    restoreStrikes();
+    await api('POST', '/api/strategies/signal-swap', { swap: null });
+    await c.done();
+  }
+});
+
 test('[critical] swap, 2 lots: both lots of the old sale are bought back, and the new signal is sold at the strategy\'s 2 lots', async () => {
   const restoreStrikes = extraStrikes(3);
   const c = await swapCase('Sig swap two', { lots: 2 }, 1, { on: true, pct: 70, perMin: 20 });

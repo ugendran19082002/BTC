@@ -54,7 +54,7 @@ describe('Burst sell', () => {
     expect(screen.getByText(/a real sale on Delta on each account.*Real money/)).toBeInTheDocument();
     expect(saveBurstSell).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('switch', { name: 'Burst sell (LIVE)' }));
+    fireEvent.click(screen.getByRole('switch', { name: /^Burst sell \(LIVE\)/ }));
     getBurstSell.mockResolvedValue(view({ ...SET, on: true, mode: 'live' }, [
       row({ mode: 'live', tradeId: 'T1', status: 'closing', exit: null, exitAt: null, netInr: null, askNow: 910, openNetInr: 430 }), row({ id: 2, mode: 'live', account: 2, exitWhy: 'desk' }), row({ id: 3 }),
       row({ id: 4, mode: 'live', account: 2, status: 'skipped', skipWhy: 'Not sold: Needs $33.98 at 20x, have $10.00.' }),

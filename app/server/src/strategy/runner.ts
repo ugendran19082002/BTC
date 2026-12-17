@@ -1353,7 +1353,6 @@ export class StrategyRunner {
 
 /** A sale with exits of its own that the strategies leave alone: the burst sell's (17 Dec 2026, trading/burst-sell.ts). Not swapped, and not one of a side's trades. */
 export const ownExits = (plan: { origin?: string }): boolean => plan.origin === 'burst-sell';
-/** An open trade as the swaps weigh it (`makeRoom`, `swapPick`). */
 /** An open sale on any account's desk, as "swap on every signal" weighs it across the desk (27 Nov 2026). */
 type DeskSwapCandidate = SwapCandidate & { desk: TradingService; symbol: string };
 /**
@@ -1368,7 +1367,8 @@ export function pickDeskSwap<C extends SwapCandidate>(cands: readonly C[], pct: 
   return { ...free.find((c) => c.tradeId === pick.tradeId)!, kept: pick.kept };
 }
 
-type SwapTrade = { plan: { symbol: string; optionSide: 'CE' | 'PE' }; state: { tradeId: string; phase: string; position: number; entryAvgPrice: number | null; entrySize: number; requestedSize: number; closing?: unknown } };
+/** An open trade as the swaps weigh it (`makeRoom`, `swapPick`). */
+type SwapTrade = { plan: { symbol: string; optionSide: 'CE' | 'PE'; origin?: string }; state: { tradeId: string; phase: string; position: number; entryAvgPrice: number | null; entrySize: number; requestedSize: number; closing?: unknown } };
 
 /** Place one leg through the same service the order ticket uses. */
 async function svcPlace(
