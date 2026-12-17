@@ -761,6 +761,30 @@ export function registerDeskRoutes(app: FastifyInstance) {
   });
 
   /*
+   * The leverage by option price of the account asked for (17 Dec 2026, strategy/leverage-price.ts): off until set. `POST`
+   * `{ on, rows: [{ from, leverage }], below }`, checked, then kept; refused (400) with the reason. `GET` with it: BTC's spot
+   * (for the margin a lot takes at each leverage and the room its stop has), the account's free balance as last read (no
+   * call to Delta here), its open sales by the leverage they are held at, and whether each account has it on.
+   */
+  app.get('/api/desk/leverage-by-price', async () => {
+    const svc = tradingService();
+    const at = Date.now();
+    const open = (await svc.openTrades().catch(() => [])).filter((t) => t.plan.action !== 'buy' && t.plan.origin !== 'burst-sell' && t.state.position !== 0);
+    const held = new Map<number, number>();
+    for (const t of open) held.set(t.plan.leverage, (held.get(t.plan.leverage) ?? 0) + 1);
+    return {
+      setting: svc.leveragePriceSetting, usdInr: USDINR,
+      reading: { at, spot: await spotNow(at).catch(() => null), freeUsd: svc.lastBalanceUsd, held: [...held].map(([leverage, trades]) => ({ leverage, trades })).sort((a, b) => b.leverage - a.leverage) },
+      accounts: tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, on: d.leveragePriceSetting.on })),
+    };
+  });
+  app.post('/api/desk/leverage-by-price', async (req, reply) => {
+    const res = await tradingService().setLeveragePrice(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.leveragePrice };
+  });
+
+  /*
    * The weekend delta of the account asked for (14 Dec 2026, strategy/weekend-delta.ts): off until set. `POST` `{ on, am, pm }`,
    * checked, then kept; refused (400) with the reason. `GET` says whether it is a weekend now (IST) and the delta a sale
    * takes by this rule at this minute (null: the strategy's own).

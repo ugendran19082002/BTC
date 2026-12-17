@@ -17,6 +17,7 @@ import { ZoneFresh } from '@/components/strategy/ZoneFresh';
 import { MomentumGuard } from '@/components/strategy/MomentumGuard';
 import { DistanceRuleChip } from '@/components/strategy/DistanceRuleChip';
 import { CapSwap, SignalSwap } from '@/components/strategy/CapSwap';
+import { LeveragePrice } from '@/components/strategy/LeveragePrice';
 import { Reentry } from '@/components/strategy/Reentry';
 import type { AccountLimits } from '@/components/strategy/GroupLimits';
 import { refreshGroupIndex } from '@/hooks/useGroupOf';
@@ -437,7 +438,10 @@ export function signalLine(s: Strategy): string {
   ].join(' · ');
 }
 
-export function SignalStrategiesCard() {
+export function SignalStrategiesCard({ accounts = [] }: {
+  /** The trading accounts' names, for a setting listed by account. */
+  accounts?: readonly { id: number; name: string }[];
+} = {}) {
   const { data, refresh } = usePoll<StrategyStatus>(getStrategies, 5_000);
   const [open, setOpen] = useFold('signal-strategies');
   const [editing, setEditing] = useState<Strategy | null>(null);
@@ -781,6 +785,8 @@ export function SignalStrategiesCard() {
           {data?.signalSwap && accountScope() !== null && (
             <SignalSwap swap={data.signalSwap} busy={busy === 'signal-swap'} onSave={(w) => act('signal-swap', () => setSignalSwap(w))} />
           )}
+          {/* The leverage each sale goes out at, by the option's price, this account's (17 Dec 2026); on all accounts, which have it on. */}
+          {data && <LeveragePrice several={accountScope() === null} accounts={accounts} />}
           {/* The distance rule, this account's (30 Nov 2026): the 0.14 strike's distance now and what the rule does with it. */}
           {data && accountScope() !== null && <DistanceRuleChip />}
           {data && (

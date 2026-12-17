@@ -30,6 +30,7 @@ import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, keptMoveExit, moveExit
 import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type DistanceDelta } from '../strategy/distance-delta.js';
 import { DISTANCE_SKIP_KEY, distanceSkipProblems, keptDistanceSkip, parseDistanceSkip, type DistanceSkip } from '../strategy/distance-skip.js';
 import { TREND_GUARD_KEY, trendGuardProblems, keptTrendGuard, parseTrendGuard, type TrendGuard } from '../strategy/trend-guard.js';
+import { LEVERAGE_PRICE_KEY, keptLeveragePrice, leveragePriceProblems, parseLeveragePrice, saleLeverage, type LeverageByPrice } from '../strategy/leverage-price.js';
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
@@ -590,6 +591,28 @@ export class TradingService {
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(accountKey(WIPE_SKIP_KEY, this.currentAccountId), JSON.stringify(keptWipeSkip(x as WipeSkip)));
     return { ok: true, wipeSkip: this.wipeSkipSetting };
+  }
+
+  /** This account's leverage by option price as kept (strategy/leverage-price.ts, 17 Dec 2026); off until it is set. */
+  get leveragePriceSetting(): LeverageByPrice {
+    return parseLeveragePrice(accountSetting(this.settings, LEVERAGE_PRICE_KEY, this.currentAccountId));
+  }
+
+  /** Change this account's leverage by option price. Checked first; nothing kept that will not read. */
+  async setLeveragePrice(x: unknown): Promise<{ ok: true; leveragePrice: LeverageByPrice } | { ok: false; reason: string }> {
+    const bad = leveragePriceProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(accountKey(LEVERAGE_PRICE_KEY, this.currentAccountId), JSON.stringify(keptLeveragePrice(x as LeverageByPrice)));
+    return { ok: true, leveragePrice: this.leveragePriceSetting };
+  }
+
+  /**
+   * The leverage a strategy's sale of this contract goes out at: the contract's own where the account already has a sale on
+   * it, else by its price with the rule on, else 200x. `open`: the account's open trades, where the caller has just read them.
+   */
+  async saleLeverageFor(symbol: string, price: number | null, open?: readonly TradeRecord[]): Promise<ReturnType<typeof saleLeverage>> {
+    const held = (open ?? await this.openTrades()).filter((t) => t.plan.symbol === symbol).map((t) => ({ origin: t.plan.origin, leverage: t.plan.leverage }));
+    return saleLeverage(this.leveragePriceSetting, price, held);
   }
 
   /** This account's afternoon flow skip as kept (strategy/flow-skip.ts, 11 Dec 2026); on until it is switched off. */
@@ -1252,8 +1275,10 @@ export class TradingService {
    * Make a contract ready to be sold before its order is due (the engine's `warm`): product looked up,
    * leverage set. Sends no order. A signal strategy calls it when a signal appears and it will enter at the zone.
    */
-  warmEntry(symbol: string): Promise<boolean> {
-    return this.engine.warm(symbol, DEFAULT_LEVERAGE);
+  async warmEntry(symbol: string, price: number | null = null): Promise<boolean> {
+    // At the leverage the sale would go at (17 Dec 2026): a contract already sold on is never set to another.
+    const at = await this.saleLeverageFor(symbol, price).catch(() => null);
+    return at === null ? false : this.engine.warm(symbol, at.leverage);
   }
 
   /** Whether that order would be taken, without sending it. */

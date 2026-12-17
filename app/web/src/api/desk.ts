@@ -331,6 +331,15 @@ export type TrendGuardSetting = { on: boolean; pct: number; minutes: number };
 export type TrendGuardReading = { at: number; perp: number | null; before: number | null; movePct: number | null; skipCe: boolean; skipPe: boolean };
 export const getTrendGuard = () => json<{ setting: TrendGuardSetting; reading?: TrendGuardReading }>(withAccount('/api/desk/trend-guard'));
 export const saveTrendGuard = (setting: TrendGuardSetting) => post<{ ok: true; setting: TrendGuardSetting }>(withAccount('/api/desk/trend-guard'), setting);
+/** The leverage by option price (17 Dec 2026, server strategy/leverage-price.ts; off by default): a price at or over a row's `from` sells at its leverage; cheaper, at `below`. */
+export type LeveragePriceSetting = { on: boolean; rows: { from: number; leverage: number }[]; below: number };
+export type LeveragePriceView = {
+  setting: LeveragePriceSetting; usdInr: number;
+  reading: { at: number; spot: number | null; freeUsd: number | null; held: { leverage: number; trades: number }[] };
+  accounts: { id: number; on: boolean }[];
+};
+export const getLeveragePrice = () => json<LeveragePriceView>(withAccount('/api/desk/leverage-by-price'));
+export const saveLeveragePrice = (setting: LeveragePriceSetting) => post<{ ok: true; setting: LeveragePriceSetting }>(withAccount('/api/desk/leverage-by-price'), setting);
 /** The wipe-out re-entry skip (12 Dec 2026, server strategy/wipe-skip.ts; off by default): side nearly empty AND quiet volume or IV still jumping → no sale. */
 export type WipeSkipSetting = { on: boolean; maxOpen: number; volRatio: number; ivPts: number; ivMinutes: number; from: string; to: string };
 export type WipeSkipReading = { at: number; ce: number; pe: number; volRatio: number | null; ivUp: number | null; inHours: boolean; skipCe: boolean; skipPe: boolean };

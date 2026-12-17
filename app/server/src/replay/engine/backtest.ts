@@ -470,7 +470,7 @@ export type BtTrade = {
   chargesUsd: number;
   /** How volatile the market was when its signal filled; null where that could not be said. */
   vol: VolLevel | null;
-  /** The margin it held while open, dollars: the desk's own estimate at 200x (`fundsRequiredPerContract`), as the Signal Strategies card prices it. */
+  /** The margin it held while open, dollars: the desk's own estimate at its leverage (200x but for leverage by price) (`fundsRequiredPerContract`), as the Signal Strategies card prices it. */
   marginUsd: number;
   /** What the same trade made on the perp, in points: to the level reached, or to the perp's price at the window's end. */
   perpPts: number;
@@ -527,6 +527,11 @@ export type DayPlan = {
   stopConfirmN?: number;
   /** The stop held inside the close-out as the live runner holds it (0.9 of spot x 0.5 / 200x over the entry). */
   stopCap?: boolean;
+  /**
+   * The leverage a sale goes out at, from its price and the leverages of the account's sales open on its contract
+   * (strategy/leverage-price.ts, 17 Dec 2026): the room its stop has and the margin it locks. Absent: 200x for all.
+   */
+  leverage?: (price: number, held: readonly number[]) => number;
   /** Added to the target's share (and each of its steps) for a sale made at this moment: the distance rule's TGT. */
   tgtShift?: (entryAt: number) => number;
   /**
@@ -967,7 +972,7 @@ export function simulateTogether(o: {
   // The 1m ATR at each minute's close, worked out once for every book that widens the perp's levels.
   const minuteAtrs = o.books.some((b) => b.plan.perpWiden) ? minuteAtr(o.bars) : null;
   /** When each trade still open ends, its side and whose it is: what "at most N open" and each side's limit count. */
-  let open: { until: number; side: 'CE' | 'PE'; book: number; cp: 'C' | 'P'; strike: number; trade: BtTrade }[] = [];
+  let open: { until: number; side: 'CE' | 'PE'; book: number; cp: 'C' | 'P'; strike: number; trade: BtTrade; leverage: number }[] = [];
   const shared = o.shared ?? null;
   // A replay's: swaps and the session loss limit (`AccountExtras`).
   const ex = o.extras ?? null;
@@ -1189,9 +1194,10 @@ export function simulateTogether(o: {
     const sessStop = sess >= 0 ? plan.bySession!.stopPct[sess] ?? null : null;
     const volStop = sessStop ?? (plan.stopPctByVol && vol ? plan.stopPctByVol[vol] : null);
     const tgtAtFn = plan.targetPctAt, stopAtFn = volStop === null ? plan.stopPctAt : undefined;
+    const lev = plan.leverage ? plan.leverage(entry, open.filter((x) => x.until > entryAt && x.cp === cp && x.strike === pick.strike).map((x) => x.leverage)) : 200;
     // The stop held inside the close-out as the live runner holds it (strategy/runner.ts `stopMaxPoints` = order-plan
     // `stopRoomInside(liquidationRoom)`: 0.9 of spot x 0.5 / 200x over the entry), where the plan asks (`stopCap`).
-    const capPts = plan.stopCap && pick.spot ? Math.floor(((pick.spot * 0.5) / 200) * 0.9 * 10) / 10 : null;
+    const capPts = plan.stopCap && pick.spot ? Math.floor(((pick.spot * 0.5) / lev) * 0.9 * 10) / 10 : null;
     // The distance rule's target: its shift for this sale, on the target's share and each of its steps (kept under 99%).
     const tShift = plan.tgtShift ? plan.tgtShift(entryAt) : 0;
     const level = (pc: number, sign: 1 | -1) => (pc > 0
@@ -1260,7 +1266,7 @@ export function simulateTogether(o: {
           const before = prevOffer; prevOffer = offer;
           const info = (how: string) => ({ how, stop: stopAt, limit: trigLimit, trigAt, trigMark, trigOffer, prevOffer: before, fillMark: mk, fillOffer: offer, waitMs: trigAt !== null ? t - trigAt : 0 });
           // The close-out backstop the desk never lets the stop pass, and the fallback's guard: twice the stop, inside it.
-          const room = pick.spot ? (pick.spot * 0.5) / 200 : null;
+          const room = pick.spot ? (pick.spot * 0.5) / lev : null;
           const back = stopAt === null ? null : Math.max(stopAt, Math.min(stopAt + Math.max(stopAt - entry, stopAt * 0.25), room !== null ? entry + room * 0.95 : Number.POSITIVE_INFINITY));
           const guard = stopAt === null || back === null ? null : Math.min(stopAt * 2, back);
           if (trigLimit === null && stopAt !== null) {
@@ -1321,7 +1327,7 @@ export function simulateTogether(o: {
     const tradeObj = {
       signal: sig, cp, strike: pick.strike, lots, entryAt, entry, exitAt, exit, by, ...(fwdFrom !== undefined ? { fwdFrom } : {}),
       netUsd: (entry - exit) * lots * CONTRACT_VALUE - charges, chargesUsd: charges, vol,
-      marginUsd: fundsRequiredPerContract({ spot: pick.spot ?? sig.fillPrice, premium: entry, leverage: 200, contractValue: CONTRACT_VALUE }) * lots,
+      marginUsd: fundsRequiredPerContract({ spot: pick.spot ?? sig.fillPrice, premium: entry, leverage: lev, contractValue: CONTRACT_VALUE }) * lots,
       perpPts: (perpPx - sig.fillPrice) * sig.dir,
       optTgt: tgtAtEntry, optStop: stopAtEntry, perpTgt: target, ...(slInfo ? { slInfo } : {}),
       // Where a trailing stop had brought the stop by the exit: said beside the stop it started from.
@@ -1332,7 +1338,7 @@ export function simulateTogether(o: {
     } as BtTrade;
     trades.push(tradeObj);
     entryCharge.set(tradeObj, inCharge);
-    open.push({ until: exitAt, side: cp === 'P' ? 'PE' : 'CE', book, cp, strike: pick.strike, trade: tradeObj });
+    open.push({ until: exitAt, side: cp === 'P' ? 'PE' : 'CE', book, cp, strike: pick.strike, trade: tradeObj, leverage: lev });
   }
   // After the day's last signal: the session walked on to its end, for a hit that comes with no signal after it.
   if (ex) walkTo(Number.POSITIVE_INFINITY);
@@ -2713,6 +2719,8 @@ export type LiveCheckAsk = {
   stopMode?: 'offer' | 'exchange';
   stopConfirmN?: number;
   stopCap?: boolean;
+  /** The leverage by price (`DayPlan.leverage`). */
+  leverage?: (price: number, held: readonly number[]) => number;
   /** The target's shift by the moment of the sale (`DayPlan.tgtShift`). */
   tgtShift?: (entryAt: number) => number;
   /** The tables are known to be there (a read-only session): no migration is tried. */
@@ -2969,7 +2977,7 @@ async function liveCheckNow(o: LiveCheckAsk): Promise<LiveCheck> {
       const guarded = (plan0: DayPlan): DayPlan => {
         const plan: DayPlan = {
           ...plan0, ...(o.moveExit ? { moveExit: o.moveExit } : {}), ...(o.pickGuard ? { pickGuard: o.pickGuard } : {}), ...(o.relocate ? { relocate: o.relocate } : {}),
-          ...(o.stopMode ? { stopMode: o.stopMode } : {}), ...(o.stopConfirmN ? { stopConfirmN: o.stopConfirmN } : {}), ...(o.stopCap ? { stopCap: true } : {}), ...(o.tgtShift ? { tgtShift: o.tgtShift } : {}),
+          ...(o.stopMode ? { stopMode: o.stopMode } : {}), ...(o.stopConfirmN ? { stopConfirmN: o.stopConfirmN } : {}), ...(o.stopCap ? { stopCap: true } : {}), ...(o.leverage ? { leverage: o.leverage } : {}), ...(o.tgtShift ? { tgtShift: o.tgtShift } : {}),
         };
         return o.guard ? { ...plan, refuses: (sig) => plan.refuses(sig) ?? (o.guard!(sig.filledAt, sig.dir === 1 ? 'PE' : 'CE') ? 'guard' : null) } : plan;
       };

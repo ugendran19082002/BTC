@@ -1,7 +1,7 @@
 import type {
   AddWorking, ExchangeOrder, OptionSide, OrderRole, PlaceOrderRequest, ProductSpec, Quote, TradeEvent, TradeState,
 } from './types.js';
-import { CHASE_STEPS, exitPriceProblem, protectionFor, type ExitAsk } from './order-plan.js';
+import { CHASE_STEPS, DEFAULT_LEVERAGE, exitPriceProblem, protectionFor, type ExitAsk } from './order-plan.js';
 import type { Candle } from '../market/delta.js';
 import { applyEvent, initialTrade, isDone, protectionSize } from './machine.js';
 import {
@@ -1090,6 +1090,22 @@ export class TradeEngine {
     return false;
   }
 
+  /**
+   * Leverage by price (17 Dec 2026, strategy/leverage-price.ts): why this sale would move the leverage of a contract a
+   * strategy already holds, or null. The strategies ask for the contract's own (`saleLeverageFor`), so for them this is
+   * only the last check; a ticket is refused where its leverage is over the one held -- that would bring the close-out of
+   * the sale already open nearer than its stop. With every sale at 200x, as without the rule, nothing is ever refused, and
+   * a strategy's own 200x entry reads nothing.
+   */
+  private async leverageClash(plan: TradePlan): Promise<string | null> {
+    const asked = clampLeverage(plan.leverage);
+    const strategy = plan.origin === 'strategy';
+    if (strategy && asked === DEFAULT_LEVERAGE) return null;
+    const held = (await this.d.store.open()).find((t) => t.plan.symbol === plan.symbol && t.plan.origin === 'strategy' && t.state.tradeId !== plan.tradeId && !isDone(t.state)
+      && (strategy ? clampLeverage(t.plan.leverage) !== asked : clampLeverage(t.plan.leverage) < asked));
+    return held ? `This contract is already sold at ${clampLeverage(held.plan.leverage)}x on this account: a sale at ${asked}x would change that position's leverage.` : null;
+  }
+
   private withTrade<T>(tradeId: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.queue.get(tradeId) ?? Promise.resolve();
     const next = previous.then(fn, fn);
@@ -1288,11 +1304,12 @@ export class TradeEngine {
       return judged.ok ? { ok: false, failures: [failure] } : { ok: false, failures: [...judged.failures, failure] };
     }
     // One contract, one leverage (`heldAtOwnLeverage`): a burst sale's contract is its own, and it takes no other trade's.
-    const shared = plan.origin === 'burst-sell'
+    const ownLev = plan.origin === 'burst-sell'
       ? (await this.d.store.open()).some((t) => t.plan.symbol === plan.symbol && t.state.tradeId !== plan.tradeId && !isDone(t.state))
         ? `This account already has a trade on this contract: the burst sale's ${clampLeverage(plan.leverage)}x would change its leverage.` : null
       : await this.heldAtOwnLeverage(plan.symbol, plan.tradeId)
         ? 'A burst sale is open on this contract at a leverage of its own: another sale would change it.' : null;
+    const shared = ownLev ?? (add || plan.origin === 'burst-sell' ? null : await this.leverageClash(plan));
     if (shared) {
       const failure = { code: 'DUPLICATE_POSITION' as const, message: shared };
       return judged.ok ? { ok: false, failures: [failure] } : { ok: false, failures: [...judged.failures, failure] };

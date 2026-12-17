@@ -425,6 +425,7 @@ test('[critical] every switch the replay reads: on is applied, off is not (15 De
     set('signal_wipe_skip', { on: true, maxOpen: 19, volRatio: 0.67, ivPts: 2.9, ivMinutes: 30, from: '07:00', to: '17:30' }),
     set('signal_distance_delta', { on: true, ref: 0.14, zoneLo: 0, zoneHi: 0.8, near: 1.1, fall: 0.1, zoneDelta: 0.08, fallDelta: 0.1 }),
     set('signal_weekend_delta', { on: true, am: 0.09, pm: 0.09 }),
+    set('signal_leverage_by_price', { on: true, rows: [{ from: 50, leverage: 100 }], below: 200 }),
     set('signal_reentry', { sl: { on: true, from: '07:00', to: '16:29', entries: 2 }, tgt: { on: false, from: '07:00', to: '16:29', entries: 2 } }),
     set('daily_loss_limit_on', '1'),
   ];
@@ -447,6 +448,8 @@ test('[critical] every switch the replay reads: on is applied, off is not (15 De
   // The rest, both ways.
   assert.equal(fri.flow.on, true); assert.equal(none.flow.on, false);
   assert.equal(fri.wipe.on, true); assert.equal(none.wipe.on, false);
+  assert.deepEqual((fri.settings.accounts[0] as any).leverage, { on: true, rows: [{ from: 50, leverage: 100 }], below: 200 });
+  assert.equal((none.settings.accounts[0] as any).leverage.on, false);
   assert.notEqual(fri.rule.rule, null); assert.equal(none.rule.rule, null);
   assert.ok(E.envOf(vOn, false).NSKIP); assert.equal(E.envOf(vOff, false).NSKIP, undefined);
   // What the engine cannot replay is said while on, and not while off.

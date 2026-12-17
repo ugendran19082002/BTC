@@ -5,6 +5,7 @@ import { BTC_LEVEL_DELTA_KEY, btcHighAt, btcLevelPick, parseBtcLevelDelta } from
 import { WEEKEND_DELTA_KEY, parseWeekendDelta, weekendDeltaAt } from './weekend-delta.js';
 import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
 import { TREND_GUARD_KEY, parseTrendGuard, trendGuardWhy } from './trend-guard.js';
+import { saleLeverageWords } from './leverage-price.js';
 import { WIPE_SKIP_KEY, parseWipeSkip, wipeSkipHours, wipeSkipWhy } from './wipe-skip.js';
 import { scoreLegs } from '../domain/score.js';
 import { wallWithinEm } from '../http/routes/desk.routes.js';
@@ -657,7 +658,7 @@ export class StrategyRunner {
     const pick = wkd && at.pick.strikeRule === 'delta' ? { ...at.pick, delta: { ...(at.pick.delta ?? {}), max: wkd.delta } } : at.pick;
     const sel = selectLegs({ ...s, config: { ...s.config, ...pick, legs: leg } }, sellable(snap.expiry, snap.candidates, this.now()), { wallWithinEm: wallWithinEm(), spot: snap.spot, hoursToExpiry: hoursLeft(snap.expiryTs, this.now()) });
     const chosen = sel.legs[0];
-    if (chosen) await svc.warmEntry(`${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`);
+    if (chosen) await svc.warmEntry(`${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`, chosen.price);
   }
 
   /** A group's name and its strategies' ids (`members`). One no longer there is a group of none: nothing of its own counts. */
@@ -1081,12 +1082,14 @@ export class StrategyRunner {
     const boardDelta = board.find((c) => c.cp === chosen!.cp && c.strike === chosen!.strike)?.delta;
     const deltaNow = chosen.delta ?? (typeof boardDelta === 'number' && Number.isFinite(boardDelta) ? Math.abs(boardDelta) : null);
     const pickedDelta = deltaNow === null ? null : Math.round(deltaNow * 1000) / 1000;
+    // Its leverage (17 Dec 2026, strategy/leverage-price.ts): the contract's, already sold on; else by its price where the account has that on; else 200x.
+    const lev = await svc.saleLeverageFor(`${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`, chosen.price, openNow);
     const args = {
       // Its SL by volatility rides in here: the exits it enters with are the level's (`exitsNow`).
       ...placeArgs(vol.s, {
         symbol: `${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`,
         optionSide: leg, strike: chosen.strike, expiryTs: snap.expiryTs,
-        lots: chosen.lots, ask: chosen.ask, spot: snap.spot, cancelAfterMs: SIGNAL_ENTRY_MS,
+        lots: chosen.lots, ask: chosen.ask, spot: snap.spot, cancelAfterMs: SIGNAL_ENTRY_MS, leverage: lev.leverage,
       }),
       // The signal's own levels, on the perp: the trade's real exits. The premium stop stays at Delta as the backstop.
       // A level the strategy skips (18 Oct 2026) goes as none: the engine and the fast watch then judge only the other.
@@ -1101,6 +1104,7 @@ export class StrategyRunner {
       + elseWords(chosen)
       + ruleWords(chosen)
       + forwarded
+      + saleLeverageWords(lev)
       // A stop held inside the close-out is said beside the strike it was held for.
       + (args.limitPrice !== undefined ? stopHeldWords(args.limitPrice, args) : '')
       + `${perpIn ? ` · perp ${fill ? 'filled' : 'at'} ${Math.round(perpIn)}` : ''} · ${perpLevels}${block}`;
@@ -1380,9 +1384,12 @@ async function svcPlace(
     spot: number | null;
     /** How long an order may rest before what is left is cancelled: to the close of the entry window. */
     cancelAfterMs: number;
+    /** The leverage it goes out at (`saleLeverageFor`); absent, worked out here. */
+    leverage?: number;
   },
 ): Promise<string> {
-  const res = await tradingService().place(placeArgs(s, o));
+  const svc = tradingService();
+  const res = await svc.place(placeArgs(s, { ...o, leverage: o.leverage ?? (await svc.saleLeverageFor(o.symbol, o.ask)).leverage }));
   if (!res.ok) throw new Error(res.precheck ? failureText(res.precheck) : 'refused');
   return `${o.optionSide} ${o.strike} x${o.lots}`;
 }
@@ -1436,11 +1443,11 @@ function placeArgs(s: Strategy, o: Parameters<typeof svcPlace>[1]) {
     ...exitsNow(s, Date.now()),
     /*
      * A stop asked for as a share or a distance is held inside the close-out (8 Oct 2026). Every strategy order
-     * goes out at the desk's default leverage, where the exchange closes a short out about 0.25% of BTC over what
-     * it was sold for: "300%" of a $70 premium is past that, and the gate refused every such order. Without BTC's
+     * goes out at its own leverage -- the desk's 200x unless the account has leverage by price on (17 Dec 2026) -- and at
+     * 200x the exchange closes a short out about 0.25% of BTC over what it was sold for: "300%" of a $70 premium is past that, and the gate refused every such order. Without BTC's
      * price there is no room to work out, and the gate judges the stop as asked, as before.
      */
-    ...(spot !== null && spot > 0 ? { stopMaxPoints: stopRoomInside(liquidationRoom({ spot, premium: 0, leverage: DEFAULT_LEVERAGE })) } : {}),
+    ...(spot !== null && spot > 0 ? { stopMaxPoints: stopRoomInside(liquidationRoom({ spot, premium: 0, leverage: o.leverage ?? DEFAULT_LEVERAGE })) } : {}),
   };
 }
 

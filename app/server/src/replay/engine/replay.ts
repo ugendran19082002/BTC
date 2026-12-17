@@ -5,6 +5,7 @@ import { liveCheckHere, noteSkip, setStudyFlip, setStudySlMin, studySlMinStats, 
 import type { ExitStep, MomentumGuard, Strategy } from '../../strategy/types.js';
 import { fundsRequiredPerContract } from '../../trading/margin.js';
 import { DEFAULT_LEVERAGE } from '../../trading/order-plan.js';
+import { saleLeverage, type LeverageByPrice } from '../../strategy/leverage-price.js';
 import { USDINR } from '../../domain/score.js';
 import { writeFileSync, readFileSync } from 'node:fs';
 // STUDY (11 Dec): XBLOCK = file of 'minute|side' keys to skip (precomputed, past data only).
@@ -64,6 +65,8 @@ export type ReplayAccount = {
   /** The entry guards as the account keeps them (`MomentumGuard`). */
   guard: MomentumGuard;
   moveExit: { on: boolean; pct: number; minutes: number; nearPct: number; from: string | null; to: string | null };
+  /** The leverage by option price (strategy/leverage-price.ts, 17 Dec 2026); null or off: 200x for all. */
+  leverage?: LeverageByPrice | null;
 };
 export type DistanceCat = { delta: number | null; swap: number | null; tgtShift: number | null; strikeMax: number | null };
 export type ReplaySettings = {
@@ -1087,6 +1090,7 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
         return true;
       }) } : {}),
       stopMode: s.stopMode, stopConfirmN: s.stopConfirmN, stopCap: true,
+      ...(a.leverage?.on ? { leverage: (price: number, held: readonly number[]) => saleLeverage(a.leverage!, price, held.map((leverage) => ({ origin: 'strategy', leverage }))).leverage } : {}),
       ...(cats ? { tgtShift: (t: number) => { const c = catAt(t); return ((c ? cats[c].tgtShift : null) ?? 0) / 100; } } : {}),
       extrasOut: (_n, day, st) => { hits.set(day, st.hitAt); },
       tradesOut: (_n, day, ts) => { for (const t of ts) trades.push({ day, t }); },

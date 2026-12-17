@@ -914,7 +914,7 @@ export default function App() {
         // screen (4 Oct 2026); they sat under Entry setups on Live. Placement only: the card is the same card.
         // Only the signal strategies: the time-of-day strategies and their run log left this screen the same day.
         <ErrorBoundary where="Signal strategies">
-          <SignalStrategiesCard key={`strategies-${shown}`} />
+          <SignalStrategiesCard key={`strategies-${shown}`} accounts={accountNames} />
         </ErrorBoundary>
       ) : tab === 'pnl' ? (
         <ErrorBoundary where="Profit and loss">

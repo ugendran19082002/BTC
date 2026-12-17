@@ -1792,6 +1792,47 @@ test('[critical] the limits under load: a ticket trade takes a place, a burst of
   restorePuts();
 });
 
+test('[critical] leverage by option price (17 Dec 2026, off by default): off, 200x; on, the sale goes at its price\'s leverage with its stop held to that close-out; the next on the contract keeps it', async () => {
+  await freshDesk();
+  const { LEVERAGE_PRICE_DEFAULT } = await import('../../src/strategy/leverage-price.js');
+  const id = 'sig-lev';
+  assert.equal((await api('POST', '/api/strategies', { id, name: 'Sig lev', config: { ...config, liveOrders: true, stopLossPct: 9, signal: { ...config.signal, maxOpen: 9 } } })).status, 200);
+  await api('POST', `/api/strategies/${id}/enabled`, { enabled: true });
+  await tradingService().settings.set('scheduler_enabled', '1');
+  clock = TEN;
+  const svc = tradingService();
+  const planOf = async () => { const run = (await runsOf(id)).at(-1)!; assert.equal(run.status, 'placed', run.detail); return { run, plan: (await svc.trade(run.trade_id))!.plan }; };
+  const rowsAt = (leverage: number) => ({ ...LEVERAGE_PRICE_DEFAULT, on: true, rows: [{ from: 1, leverage }] });
+  const path = '/api/desk/leverage-by-price';
+  try {
+    const got = (await api('GET', path)).body;
+    assert.deepEqual(got.setting, LEVERAGE_PRICE_DEFAULT);
+    assert.ok(Array.isArray(got.accounts) && Array.isArray(got.reading.held));
+    assert.equal((await api('POST', path, { ...LEVERAGE_PRICE_DEFAULT, below: 900 })).status, 400);
+    // On: the put at its price's 50x, four times the room for its stop.
+    assert.deepEqual((await api('POST', path, rowsAt(50))).body.setting, rowsAt(50));
+    quoteBoard(); await runner.onSignal(signal());
+    const at50 = await planOf();
+    assert.equal(at50.plan.leverage, 50); assert.match(at50.run.detail, / · 50x by its price/);
+    // The rows changed, then off: the contract is still held at 50x, so the next sale on it is too.
+    await api('POST', path, rowsAt(25));
+    quoteBoard(); await runner.onSignal(signal());
+    const same = await planOf();
+    assert.equal(same.plan.symbol, at50.plan.symbol); assert.equal(same.plan.leverage, 50); assert.match(same.run.detail, /50x \(the contract's: already sold on it\)/);
+    await api('POST', path, LEVERAGE_PRICE_DEFAULT);
+    const short = signal({ dir: 'short', plan: { entryLo: 85_000, entryHi: 85_050, stop: 85_400, tp1: 84_500, tp2: 84_100, tp3: null, tpWhy: [], rr: 1.25 } });
+    quoteBoard(); await runner.onSignal(short);
+    const call = await planOf();
+    assert.equal(call.plan.leverage, 200); assert.doesNotMatch(call.run.detail, /by its price|the contract's/);
+    const room = (p: typeof call.plan) => p.exitAsk?.stopMaxPoints ?? 0;
+    assert.ok(Math.abs(room(at50.plan) / room(call.plan) - 4) < 0.02, `${room(at50.plan)} against ${room(call.plan)}`);
+  } finally {
+    await api('POST', path, LEVERAGE_PRICE_DEFAULT);
+    await api('POST', `/api/strategies/${id}/enabled`, { enabled: false });
+    await query('DELETE FROM strategy_signal_runs WHERE strategy_id = $1', [id]);
+  }
+});
+
 test('[critical] a zone-entry signal makes its contract ready and nothing else: no claim, no order, no trade -- and only with live orders on', async () => {
   for (const sym of [`P-BTC-${PUT}-${EXPIRY}`, `C-BTC-${CALL}-${EXPIRY}`]) {
     paper().setQuote({ symbol: sym, bid: 18, ask: 18.5, bidSize: 5_000, askSize: 5_000, mark: 18.2, ts: Date.now() });

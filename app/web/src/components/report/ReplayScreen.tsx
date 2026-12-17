@@ -422,7 +422,7 @@ const FIELD_WORDS: Record<string, string> = {
 };
 const SETTING_WORDS: Record<string, string> = {
   signal_move_exit: 'BTC move exit', signal_distance_delta: 'Distance rule', signal_distance_skip: 'Distance skip', signal_flow_skip: 'Flow skip',
-  signal_trend_guard: 'Trend guard', signal_wipe_skip: 'Wipe-out skip', signal_every_swap: 'Every swap', signal_cap_swap: 'Cap swap',
+  signal_trend_guard: 'Trend guard', signal_wipe_skip: 'Wipe-out skip', signal_leverage_by_price: 'Leverage by price', signal_every_swap: 'Every swap', signal_cap_swap: 'Cap swap',
   signal_momentum_guard: 'Momentum guard', signal_reentry: 'Re-entry', signal_zone_fresh_s: 'Zone fresh', signal_max_open: 'Max open',
   signal_strike_max_pct: 'Strike max %', signal_strike_max_fixed: 'Strike max (fixed)', session_loss_limit: 'Session loss limit',
   daily_loss_limit_on: 'Daily loss limit', signal_weekend_delta: 'Weekend delta', signal_btc_level_delta: 'BTC-level delta',

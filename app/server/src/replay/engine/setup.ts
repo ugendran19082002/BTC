@@ -6,6 +6,7 @@ import { MOVE_EXIT_KEY, parseMoveExit } from '../../trading/move-exit.js';
 import { TREND_GUARD_KEY, parseTrendGuard } from '../../strategy/trend-guard.js';
 import { WEEKEND_DELTA_KEY, parseWeekendDelta } from '../../strategy/weekend-delta.js';
 import { FLOW_SKIP_KEY, parseFlowSkip, type FlowSkip } from '../../strategy/flow-skip.js';
+import { LEVERAGE_PRICE_KEY, parseLeveragePrice } from '../../strategy/leverage-price.js';
 import { WIPE_SKIP_KEY, parseWipeSkip, type WipeSkip } from '../../strategy/wipe-skip.js';
 import { BTC_LEVEL_DELTA_KEY, parseBtcLevelDelta } from '../../strategy/btc-level-delta.js';
 // Types only: the engine reads its switches when it loads, so it is loaded after they are set (run-one.ts), never by this file.
@@ -98,6 +99,7 @@ export function accountOf(v: AccountValue, account: number, day: string, strateg
     session: s0 ? { from: s0.from, to: s0.to, limit: s0.limit, unit: s0.unit } : null, soft: sess.on ? sess.soft ?? null : null,
     dskip: parseDistanceSkip(setting(DISTANCE_SKIP_KEY)), guard: momentumGuardOf(setting(MOMENTUM_GUARD_KEY)),
     moveExit: { ...mv, sessions, on: mv.on, pct: mv.pct, minutes: mv.minutes, nearPct: mv.nearPct, from: mv.from ?? null, to: mv.to ?? null, src: 'vwap' },
+    leverage: parseLeveragePrice(setting(LEVERAGE_PRICE_KEY)),
   } as unknown as ReplayAccount;
 }
 
