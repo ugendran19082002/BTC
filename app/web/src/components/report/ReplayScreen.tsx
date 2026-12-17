@@ -269,9 +269,9 @@ function SideCells({ t }: { t: ReplayTrade | null }) {
   if (!t) return <td colSpan={4} className="py-1 text-center text-muted-foreground">not taken</td>;
   return (
     <>
-      <td className="py-1 pr-1 whitespace-nowrap"><When>{clock(t.entryAt)}</When>→<When>{clock(t.exitAt)}</When> <span className="text-muted-foreground">{held(t)}</span></td>
+      <td className="py-1 pr-1 whitespace-nowrap text-left"><When>{clock(t.entryAt)}</When>→<When>{clock(t.exitAt)}</When> <span className="text-muted-foreground">{held(t)}</span></td>
       <td className="py-1 pr-1 text-right whitespace-nowrap">{t.entry.toFixed(1)}→{t.exit === null ? '—' : t.exit.toFixed(1)}</td>
-      <td className="py-1 pr-1 whitespace-nowrap" title={t.reason}>{shortWhy(t.by)}</td>
+      <td className="py-1 pr-1 whitespace-nowrap text-left" title={t.reason}>{shortWhy(t.by)}</td>
       <td className={cn('py-1 pr-2 text-right whitespace-nowrap font-medium', toneCls(t.netInr))}>{signedInr(t.netInr)}</td>
     </>
   );
@@ -379,7 +379,7 @@ function TradesOpened({ opened, account, names, onClose, onKind, w }: {
                     const t = (p.real ?? p.replay)!;
                     return (
                       <tr key={i} className="border-t border-border/40 [&>td:nth-child(2)]:border-l [&>td:nth-child(2)]:pl-2 [&>td:nth-child(6)]:border-l [&>td:nth-child(6)]:pl-2 [&>td]:border-border">
-                        <td className="py-1 pr-2 whitespace-nowrap">
+                        <td className="py-1 pr-2 whitespace-nowrap text-left">
                           <b>{t.strike.toLocaleString('en-US')} {t.side}</b>{t.lots !== 1 ? ` ×${t.lots}` : ''}
                           <div className="text-[11px] text-muted-foreground">{opened.from !== opened.to ? `${dayName(t.day)} · ` : ''}{many ? `${names.get(t.account) ?? `#${t.account}`} · ` : ''}{t.method ?? ''}{t.tf ? ` ${t.tf}` : ''}</div>
                         </td>
@@ -391,7 +391,7 @@ function TradesOpened({ opened, account, names, onClose, onKind, w }: {
                 </tbody>
                 <tfoot>
                   <tr className="border-t border-border font-semibold">
-                    <td className="py-1">{count(shown.length)} lines</td>
+                    <td className="py-1 text-left">{count(shown.length)} lines</td>
                     <td colSpan={3} className="border-l border-border py-1 pl-2 text-right text-muted-foreground">real net</td>
                     <td className={cn('py-1 pr-2 text-right', toneCls(sum('real')))}>{signedInr(sum('real'))}</td>
                     <td colSpan={3} className="border-l border-border py-1 pl-2 text-right text-muted-foreground">replay net</td>
@@ -664,18 +664,18 @@ function Runs({ data, onCancel, names }: { data: RunsAnswer | null; onCancel: (i
                 const left = timeLeft(r, now, secondsPerDay);
                 return (
                   <tr key={r.id} className={cn('hover:bg-muted/25', r.status === 'running' && 'bg-[var(--accent)]/5')}>
-                    <td className="whitespace-nowrap">
+                    <td className="whitespace-nowrap text-left">
                       <span className="inline-flex items-center gap-2">
                         <Badge tone={RUN_TONE[r.status]}>{RUN_WORDS[r.status]}</Badge>
                         {r.fresh && <Badge tone="dim">from the start</Badge>}
                         {live && <button type="button" className="inline-flex items-center gap-1 text-[var(--accent)]" onClick={() => onCancel(r.id)}><Square size={11} aria-hidden /> Stop</button>}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap font-medium">{r.from === r.to ? dayName(r.from) : `${dayName(r.from)} – ${dayName(r.to)}`}</td>
-                    <td className="whitespace-nowrap">{who}</td>
-                    <td className="text-muted-foreground">{r.mode === 'then' ? "Each day's own" : 'At the time asked'}</td>
+                    <td className="whitespace-nowrap font-medium text-left">{r.from === r.to ? dayName(r.from) : `${dayName(r.from)} – ${dayName(r.to)}`}</td>
+                    <td className="whitespace-nowrap text-left">{who}</td>
+                    <td className="text-muted-foreground text-left">{r.mode === 'then' ? "Each day's own" : 'At the time asked'}</td>
                     <td className="whitespace-nowrap text-right">{r.totalDays}{r.reused ? <span className="text-muted-foreground"> + {r.reused} reused</span> : null}</td>
-                    <td className="whitespace-nowrap">
+                    <td className="whitespace-nowrap text-left">
                       <span className="flex items-center gap-1.5">
                         <span className="inline-block h-[6px] w-[70px] overflow-hidden rounded bg-muted">
                           <span className={cn('block h-full', r.status === 'failed' ? 'bg-[var(--down)]' : r.status === 'done' ? 'bg-[var(--up)]' : 'bg-[var(--accent)]')} style={{ width: `${pct}%` }} />
@@ -822,7 +822,7 @@ function SavedLog({ saved, names, shown, onShow, onLabel }: {
               const first = g[0];
               return [
                 <tr key={s.hash} className={cn('hover:bg-muted/25', shown === s.hash && 'bg-[var(--accent)]/10')}>
-                  <td className="whitespace-nowrap">
+                  <td className="whitespace-nowrap text-left">
                     <span className="inline-flex items-center gap-2">
                       {s.current ? <Badge tone="up">current settings</Badge> : <Badge tone="dim">older settings</Badge>}
                       {editing?.hash === s.hash ? (
@@ -838,12 +838,12 @@ function SavedLog({ saved, names, shown, onShow, onLabel }: {
                       )}
                     </span>
                   </td>
-                  <td className="whitespace-nowrap">{names.get(s.account) ?? `#${s.account}`}</td>
-                  <td className="whitespace-nowrap"><When>{clock(s.firstSeen)}</When></td>
+                  <td className="whitespace-nowrap text-left">{names.get(s.account) ?? `#${s.account}`}</td>
+                  <td className="whitespace-nowrap text-left"><When>{clock(s.firstSeen)}</When></td>
                   <td className="text-right">{s.days > 0 ? s.days : <span className="text-muted-foreground">—</span>}</td>
                   <td className="text-right">{s.days > 0 ? <b className={toneCls(s.net)}>{signedInr(s.net)}</b> : <span className="text-muted-foreground">—</span>}</td>
                   <td className="text-right">{s.days > 0 ? count(s.trades) : <span className="text-muted-foreground">—</span>}</td>
-                  <td className="max-w-[320px]">
+                  <td className="max-w-[320px] text-left">
                     {s.current ? <span className="text-muted-foreground">— (in use now)</span> : s.changesToNowCount === 0 ? <span className="text-muted-foreground">nothing</span> : (
                       <span className="flex min-w-0 items-center gap-1.5">
                         {first && <span className="truncate" title={`${first.what} ${first.how}`}><b>{first.what}</b> {first.how}</span>}
@@ -1097,13 +1097,13 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
           <div className="flex flex-wrap gap-2 min-[761px]:ml-auto">
             <button type="button" onClick={() => void ask()} disabled={asking === 'Asking…' || button.disabled}
               title="Replays only the days missing or replayed with older settings; days already replayed with the current settings are reused (best practice)"
-              className={cn('inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold disabled:opacity-60 max-[760px]:flex-1',
+              className={cn('inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold disabled:opacity-60 max-[760px]:w-full',
                 button.disabled ? 'border border-[var(--up)] text-[var(--up)]' : 'bg-[var(--accent)] text-black')}>
               {button.disabled ? '✓' : <Play size={13} aria-hidden />} {button.text}
             </button>
             <button type="button" onClick={askFresh} disabled={asking === 'Asking…' || !allDays}
               title="Every day of this range replayed again from the start, the saved ones too"
-              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 text-[12.5px] hover:border-[var(--accent)] disabled:opacity-50 max-[760px]:flex-1">
+              className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-border px-2.5 text-[12.5px] hover:border-[var(--accent)] disabled:opacity-50 max-[760px]:w-full">
               <RotateCcw size={13} aria-hidden /> Replay all again{allDays ? ` (${allDays})` : ''}
             </button>
           </div>
@@ -1213,7 +1213,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                   return (
                     <tr key={d.day} className={cn('cursor-pointer odd:bg-muted/15 hover:bg-muted/40', day === d.day && '!bg-[var(--accent)]/10')}
                       onClick={() => { setDay(day === d.day ? null : d.day); setOpened(null); }}>
-                      <td className="py-2"><When>{dayName(d.day)}</When></td>
+                      <td className="py-2 text-left"><When>{dayName(d.day)}</When></td>
                       <td className="py-2 text-right"><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span> <span className="text-[11px] text-muted-foreground">{d.real.trades}</span></td>
                       <td className="py-2 text-right">{d.replay ? <><span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> <span className="text-[11px] text-muted-foreground">{d.replay.trades}</span></> : <span className="text-muted-foreground">—</span>}</td>
                       {burstOn && <td className="py-2 text-right">{(() => {
@@ -1228,7 +1228,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                       })()}</td>}
                       <td className="py-2 text-right"><DiffBadge real={(d.realOnReplayed ?? d.real).net} replay={d.replay ? d.replay.net + addedOn(d.day) : null} /></td>
                       <td className="py-2 text-right">{(d.realOnReplayed ?? d.real).byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
-                      <td className="py-2">
+                      <td className="py-2 text-left">
                         <span className="flex flex-wrap gap-1">
                           {partOf(d) ? <Badge tone="accent">{partOf(d)}</Badge> : (d.day < today || d.replay) && <Badge tone={st.tone}>{st.text}</Badge>}
                           {bookOf(d) && <Badge tone="dim">{bookOf(d)} book</Badge>}

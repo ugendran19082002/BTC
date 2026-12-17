@@ -103,15 +103,15 @@ export function BurstRows({ rows, names, showDay = false }: { rows: readonly Bur
           <tbody>
             {shown.map((r, i) => (
               <tr key={i} className={cn('odd:bg-muted/15', r.status === 'skipped' && 'text-muted-foreground')}>
-                {showDay && <td className="py-1.5">{DAY_OF.format(new Date(r.buyAt))}</td>}
-                <td className="py-1.5">R{r.ruleNo}{r.leg ? ` · row ${r.leg}/${r.legs}` : ''}</td>
-                <td className="py-1.5">{names.get(r.account) ?? `#${r.account}`}</td>
-                <td className="py-1.5">{r.side} {hm(r.triggerAt)} · {checks(r)}</td>
+                {showDay && <td className="py-1.5 text-left">{DAY_OF.format(new Date(r.buyAt))}</td>}
+                <td className="py-1.5 text-left">R{r.ruleNo}{r.leg ? ` · row ${r.leg}/${r.legs}` : ''}</td>
+                <td className="py-1.5 text-left">{names.get(r.account) ?? `#${r.account}`}</td>
+                <td className="py-1.5 text-left">{r.side} {hm(r.triggerAt)} · {checks(r)}</td>
                 {r.status === 'skipped'
-                  ? <td className="py-1.5" colSpan={3}>Skipped: {r.skipWhy}</td>
+                  ? <td className="py-1.5 text-left" colSpan={3}>Skipped: {r.skipWhy}</td>
                   : <>
-                    <td className="py-1.5">{r.strike} {r.side} · {r.lots} lot{r.lots === 1 ? '' : 's'} at {r.entry} · {hm(r.buyAt)}</td>
-                    <td className="py-1.5">{r.status === 'open' ? 'still open' : `${r.exit} · ${hm(r.exitAt)} · ${EXIT_WORDS[r.exitWhy ?? ''] ?? r.exitWhy}`}</td>
+                    <td className="py-1.5 text-left">{r.strike} {r.side} · {r.lots} lot{r.lots === 1 ? '' : 's'} at {r.entry} · {hm(r.buyAt)}</td>
+                    <td className="py-1.5 text-left">{r.status === 'open' ? 'still open' : `${r.exit} · ${hm(r.exitAt)} · ${EXIT_WORDS[r.exitWhy ?? ''] ?? r.exitWhy}`}</td>
                     <td className={cn('py-1.5 text-right', tone(r.netInr))}>{r.status === 'open' ? '—' : signedInr(r.netInr)}</td>
                   </>}
               </tr>
@@ -179,16 +179,16 @@ export function SellRows({ rows, names, showDay = false }: { rows: readonly Burs
             <tbody>
               {shown.map((r, i) => (
                 <tr key={i} className={cn('odd:bg-muted/15', r.status === 'skipped' && 'text-muted-foreground')}>
-                  {showDay && <td className="py-1.5">{DAY_OF.format(new Date(r.sellAt))}</td>}
-                  <td className="py-1.5">R{r.ruleNo}</td>
-                  <td className="py-1.5">{who(r)}</td>
-                  <td className="py-1.5">{r.burst} {hm(r.triggerAt)} · {r.hits} hits</td>
+                  {showDay && <td className="py-1.5 text-left">{DAY_OF.format(new Date(r.sellAt))}</td>}
+                  <td className="py-1.5 text-left">R{r.ruleNo}</td>
+                  <td className="py-1.5 text-left">{who(r)}</td>
+                  <td className="py-1.5 text-left">{r.burst} {hm(r.triggerAt)} · {r.hits} hits</td>
                   {r.status === 'skipped'
-                    ? <td className="py-1.5" colSpan={4}>Skipped: {r.skipWhy}</td>
+                    ? <td className="py-1.5 text-left" colSpan={4}>Skipped: {r.skipWhy}</td>
                     : <>
-                      <td className="py-1.5">{r.strike === null ? '—' : strikeWords(r.strike)} {r.side} · {r.lots} lot{r.lots === 1 ? '' : 's'} at {r.entry} · {hm(r.sellAt)}</td>
-                      <td className="py-1.5">{inr(r.marginInr)} at {r.leverage}×</td>
-                      <td className="py-1.5">{out(r)}</td>
+                      <td className="py-1.5 text-left">{r.strike === null ? '—' : strikeWords(r.strike)} {r.side} · {r.lots} lot{r.lots === 1 ? '' : 's'} at {r.entry} · {hm(r.sellAt)}</td>
+                      <td className="py-1.5 text-left">{inr(r.marginInr)} at {r.leverage}×</td>
+                      <td className="py-1.5 text-left">{out(r)}</td>
                       <td className="py-1.5 text-right">{net(r)}</td>
                     </>}
                 </tr>

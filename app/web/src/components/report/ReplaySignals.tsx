@@ -131,7 +131,7 @@ export function SignalsTable({ s, what }: { s: SignalCompare | undefined; what: 
               const d = diffOf(r);
               return (
                 <tr key={r.key} className={cn(r.head ? 'bg-muted/40 font-semibold' : 'hover:bg-muted/25')}>
-                  <td className={cn('py-1.5 text-left', !r.head && 'pl-3 text-muted-foreground min-[761px]:pl-6')}>
+                  <td className={cn('py-1.5 text-left max-[760px]:whitespace-normal', !r.head && 'pl-3 text-muted-foreground min-[761px]:pl-6')}>
                     {r.label}{r.note && <span className="ml-1.5 text-[11px] font-normal">({r.note})</span>}
                   </td>
                   <td className="py-1.5 text-right">{count(r.real)}</td>
