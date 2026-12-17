@@ -181,13 +181,13 @@ export function DateRangePicker(props: PickerProps) {
             }}
             {...(props.marks ? {
               modifiers: { markFull: marked.full, markPart: marked.part },
-              modifiersClassNames: { markFull: `${DOT} after:bg-[var(--up)] font-semibold`, markPart: `${DOT} after:bg-orange-400` },
+              modifiersClassNames: { markFull: `${DOT} after:bg-[var(--up)] font-semibold`, markPart: `${DOT} after:bg-[var(--warn)]` },
             } : {})}
           />
           {props.marks && (
             <div className="flex flex-wrap gap-x-3 gap-y-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground" data-testid="calendar-legend">
               <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-[6px] rounded-full bg-[var(--up)]" />{props.markWords?.full ?? 'Marked'}</span>
-              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-[6px] rounded-full bg-orange-400" />{props.markWords?.part ?? 'Partly'}</span>
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden className="size-[6px] rounded-full bg-[var(--warn)]" />{props.markWords?.part ?? 'Partly'}</span>
             </div>
           )}
         </div>

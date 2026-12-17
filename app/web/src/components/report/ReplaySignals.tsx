@@ -111,19 +111,19 @@ export function SignalsTable({ s, what }: { s: SignalCompare | undefined; what: 
             <input type="checkbox" checked={differ} onChange={(e) => setDiffer(e.target.checked)} /> Only rows that differ
           </label>
         )}
-        <span className="ml-auto text-[11.5px] text-muted-foreground">Tap a column to sort the rows under each heading</span>
+        <span className="text-[11.5px] text-muted-foreground min-[761px]:ml-auto">Tap a column to sort the rows under each heading</span>
       </div>
       <div className="max-h-[560px] overflow-auto rounded-xl border border-border">
-        <table className="w-full min-w-[640px] border-collapse text-[13px] tabular-nums [&_td]:border-t [&_td]:border-border/60 [&_td]:px-2.5" aria-label={`Signals taken and not taken: ${what}`}>
+        <table className="w-full border-collapse text-[13px] tabular-nums min-[761px]:min-w-[640px] [&_td]:border-t [&_td]:border-border/60 [&_td]:px-1.5 min-[761px]:[&_td]:px-2.5" aria-label={`Signals taken and not taken: ${what}`}>
           <thead className="sticky top-0 z-[1] bg-[var(--card)]">
-            <tr className="text-[10.5px] tracking-[0.5px] text-muted-foreground [&_th]:px-2.5">
+            <tr className="text-[10.5px] tracking-[0.5px] text-muted-foreground [&_th]:px-1.5 min-[761px]:[&_th]:px-2.5">
               <Th k="reason" className="text-left">Reason</Th>
               <Th k="real" className="text-right"><Dot c={REAL_C} />Real</Th>
-              <th className="py-2 text-right font-semibold uppercase">% of all</th>
+              <th className="py-2 text-right font-semibold uppercase max-[760px]:hidden">% of all</th>
               <Th k="replay" className="text-right"><Dot c={REPLAY_C} />Replay</Th>
-              <th className="py-2 text-right font-semibold uppercase">% of all</th>
+              <th className="py-2 text-right font-semibold uppercase max-[760px]:hidden">% of all</th>
               <Th k="diff" className="text-right">Replay − real</Th>
-              <th className="py-2" aria-label="Bars" />
+              <th className="py-2 max-[760px]:hidden" aria-label="Bars" />
             </tr>
           </thead>
           <tbody>
@@ -131,17 +131,17 @@ export function SignalsTable({ s, what }: { s: SignalCompare | undefined; what: 
               const d = diffOf(r);
               return (
                 <tr key={r.key} className={cn(r.head ? 'bg-muted/40 font-semibold' : 'hover:bg-muted/25')}>
-                  <td className={cn('py-1.5 text-left', !r.head && 'pl-6 text-muted-foreground')}>
+                  <td className={cn('py-1.5 text-left', !r.head && 'pl-3 text-muted-foreground min-[761px]:pl-6')}>
                     {r.label}{r.note && <span className="ml-1.5 text-[11px] font-normal">({r.note})</span>}
                   </td>
                   <td className="py-1.5 text-right">{count(r.real)}</td>
-                  <td className="py-1.5 text-right text-[12px] text-muted-foreground">{r.key === 'all' ? '' : pct(r.real, s.real.all)}</td>
+                  <td className="py-1.5 text-right text-[12px] text-muted-foreground max-[760px]:hidden">{r.key === 'all' ? '' : pct(r.real, s.real.all)}</td>
                   <td className="py-1.5 text-right">{r.replay === null ? <span className="text-muted-foreground">—</span> : count(r.replay)}</td>
-                  <td className="py-1.5 text-right text-[12px] text-muted-foreground">{r.replay === null || r.key === 'all' ? '' : pct(r.replay, rep?.all ?? 0)}</td>
+                  <td className="py-1.5 text-right text-[12px] text-muted-foreground max-[760px]:hidden">{r.replay === null || r.key === 'all' ? '' : pct(r.replay, rep?.all ?? 0)}</td>
                   <td className={cn('py-1.5 text-right', d !== null && d !== 0 && 'text-foreground')}>
                     {d === null ? <span className="text-muted-foreground">—</span> : d === 0 ? <span className="text-muted-foreground">same</span> : `${d > 0 ? '+' : '−'}${count(Math.abs(d))}`}
                   </td>
-                  <td className="py-1.5">{!r.head && <Bars real={r.real} replay={r.replay} top={top} />}</td>
+                  <td className="py-1.5 max-[760px]:hidden">{!r.head && <Bars real={r.real} replay={r.replay} top={top} />}</td>
                 </tr>
               );
             })}
