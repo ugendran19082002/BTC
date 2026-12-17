@@ -49,6 +49,31 @@ test('the strike: the other side\'s, of the session\'s contract, nearest the del
   assert.equal(S.pickSellStrike(book, 'CE', '151226', 0.7), null, 'nothing within 0.10');
 });
 
+test('[critical] the delta to take instead (17 Dec 2026, "0.9 if kedikala 0.8 edu"): only where no strike is near the delta; blank, skipped as before', () => {
+  const r = (symbol: string, delta: number, bid: number | null = 900) => ({ symbol, bid, ask: 910, delta, spot: 45300 });
+  const deep = r('C-BTC-44200-151226', 0.91), mid = r('C-BTC-44600-151226', 0.78), low = r('C-BTC-44800-151226', 0.66);
+  const pick = (book: ReturnType<typeof r>[], s: { delta: number; deltaElse?: number | null }) => S.pickSell(book, 'CE', '151226', s)?.symbol ?? null;
+  const both = { delta: 0.9, deltaElse: 0.8 };
+  assert.equal(pick([mid, low, deep], both), deep.symbol, 'there: the delta itself');
+  assert.equal(pick([mid, low, { ...deep, bid: null }], both), mid.symbol, 'no buyer on it: the one nearest 0.8');
+  assert.equal(pick([mid, low], { delta: 0.9 }), null, 'none set: skipped');
+  assert.equal(pick([mid, low], { delta: 0.9, deltaElse: null }), null);
+  assert.equal(pick([low], both), null, 'nothing within 0.10 of either');
+  assert.equal(S.sellDeltaWords(both), 'delta 0.9 or 0.8');
+  // Three in turn ("0.98, else 0.9 else 0.8"): each only where the one before has none.
+  const three = { delta: 0.98, deltaElse: 0.9, deltaElse2: 0.8 }, top = r('C-BTC-44000-151226', 0.97), nine = r('C-BTC-44400-151226', 0.85);
+  const pick3 = (book: ReturnType<typeof r>[]) => S.pickSell(book, 'CE', '151226', three)?.symbol ?? null;
+  assert.deepEqual([pick3([mid, nine, top]), pick3([mid, nine]), pick3([mid, low]), pick3([low])], [top.symbol, nine.symbol, mid.symbol, null]);
+  assert.equal(S.sellDeltaWords(three), 'delta 0.98 or 0.9 or 0.8');
+  assert.deepEqual(S.parseBurstSell(JSON.stringify({ ...S.BURST_SELL_DEFAULT, ...three })), { ...S.BURST_SELL_DEFAULT, ...three });
+  for (const bad of [{ deltaElse2: 0.9 }, { deltaElse2: 0.95 }, { deltaElse2: 0.3 }, { deltaElse: null }]) assert.match(S.burstSellProblems({ ...S.BURST_SELL_DEFAULT, ...three, ...bad }).join(' '), /last delta to take/, JSON.stringify(bad));
+  // Kept with the setting, checked, and missing in one saved before it.
+  const set = { ...S.BURST_SELL_DEFAULT, ...both };
+  assert.deepEqual(S.parseBurstSell(JSON.stringify(set)), set);
+  assert.equal('deltaElse' in S.parseBurstSell(JSON.stringify({ ...set, deltaElse: null })), false);
+  for (const bad of [0.9, 0.95, 0.4, '0.8']) assert.match(S.burstSellProblems({ ...set, deltaElse: bad }).join(' '), /delta to take instead/, String(bad));
+});
+
 test('[critical] the stop: 40% over the sale, the sale price once 30% under, then 50% over the lowest offer; only ever down', () => {
   const liq = S.sellLiquidation(1000, 45000, 20);
   near(liq!, 1000 + 45000 * 0.5 / 20);
@@ -187,7 +212,12 @@ test('[critical] not sold: the rule\'s own check failing, no strike, no account,
   assert.deepEqual([flow[0]![0], flow[0]![1]], [null, 'skipped']);
   assert.match(flow[0]![2]!, /flow rising/);
   assert.match((await one({ book: [BOOK[1]!] }))[0]![2]!, /no CE strike near delta 0\.98/);
+  assert.match((await one({ book: [BOOK[1]!], setting: { deltaElse: 0.8 } }))[0]![2]!, /no CE strike near delta 0\.98 or 0\.8 with/);
   assert.match((await one({ book: [{ ...BOOK[0]!, ask: 1900 }] }))[0]![2]!, /already at the stop/);
+  // The smaller delta's strike is the one sold, its own delta written down.
+  const other = await one({ book: [{ ...BOOK[0]!, delta: 0.79 }], setting: { deltaElse: 0.8 } });
+  assert.ok(other.length > 0 && other.every((x) => x[1] === 'open'), JSON.stringify(other));
+  assert.ok((await kept()).every((x) => Math.abs(Number((x as unknown as { delta: number }).delta) - 0.79) < 1e-9));
   assert.match((await one({ book: [{ ...BOOK[0]!, spot: null as never }] }))[0]![2]!, /no BTC price/);
   assert.match((await one({ setting: { accounts: [7] } }))[0]![2]!, /no account/);
   assert.deepEqual((await one({ setting: { accounts: [2] } })).map((x) => [Number(x[0]), x[1]]), [[2, 'open']]);

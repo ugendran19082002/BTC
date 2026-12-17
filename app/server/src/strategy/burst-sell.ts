@@ -32,6 +32,10 @@ export type BurstSell = {
   bursts: BurstRuleNo | 'both';
   rearmMin: number;
   delta: number;
+  /** Where no strike is near `delta`: the one nearest this smaller delta instead (owner, 17 Dec 2026). Missing or null: the burst is skipped. */
+  deltaElse?: number | null;
+  /** And where none is near that one either: a smaller one again ("0.98, else 0.9 else 0.8"). Only with `deltaElse`. */
+  deltaElse2?: number | null;
   leverage: number;
   /** Lots an account, before `sizeByTime`. */
   lots: number;
@@ -73,6 +77,8 @@ export function burstSellProblems(raw: unknown): string[] {
   if (v.bursts !== 1 && v.bursts !== 2 && v.bursts !== 'both') bad.push("The bursts are rule 1's, rule 2's or both.");
   if (!int(v.rearmMin, 0, 600)) bad.push('Again on the same side after 0 to 600 whole minutes.');
   if (!num(v.delta, 0.5, 0.99)) bad.push('The delta is 0.50 to 0.99.');
+  if (v.deltaElse !== undefined && v.deltaElse !== null && (!num(v.deltaElse, 0.5, 0.99) || !(v.deltaElse < (v.delta as number)))) bad.push('The delta to take instead is 0.50 or more and under the delta, or blank (skip).');
+  if (v.deltaElse2 !== undefined && v.deltaElse2 !== null && (!num(v.deltaElse2, 0.5, 0.99) || typeof v.deltaElse !== 'number' || !(v.deltaElse2 < v.deltaElse))) bad.push('The last delta to take is 0.50 or more and under the one before it, or blank (skip).');
   if (!int(v.leverage, 1, 200)) bad.push('The leverage is a whole number, 1 to 200.');
   if (!int(v.lots, 1, 500)) bad.push('The lots are a whole number, 1 to 500.');
   if (!num(v.stopPct, 5, 300)) bad.push('The stop is 5% to 300% over the price sold.');
@@ -96,7 +102,7 @@ export function burstSellProblems(raw: unknown): string[] {
 }
 /** Only the setting's own fields, as kept. */
 export const keptBurstSell = (v: BurstSell): BurstSell => ({
-  on: v.on, mode: v.mode, bursts: v.bursts, rearmMin: v.rearmMin, delta: v.delta, leverage: v.leverage, lots: v.lots,
+  on: v.on, mode: v.mode, bursts: v.bursts, rearmMin: v.rearmMin, delta: v.delta, ...(typeof v.deltaElse === 'number' ? { deltaElse: v.deltaElse } : {}), ...(typeof v.deltaElse2 === 'number' ? { deltaElse2: v.deltaElse2 } : {}), leverage: v.leverage, lots: v.lots,
   ...(Array.isArray(v.accounts) ? { accounts: [...v.accounts].sort((x, y) => x - y) } : {}),
   stopPct: v.stopPct, costAfterPct: v.costAfterPct, trail: v.trail ? { afterPct: v.trail.afterPct, overLowPct: v.trail.overLowPct } : null, targetPct: v.targetPct,
   ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}),
@@ -124,6 +130,16 @@ export function pickSellStrike(rows: readonly BookRow[], side: 'CE' | 'PE', cont
   }
   return best && Math.abs(Math.abs(best.delta!) - want) <= SELL_DELTA_OFF ? best : null;
 }
+type SellDeltas = Pick<BurstSell, 'delta' | 'deltaElse' | 'deltaElse2'>;
+/** The deltas looked for, in turn: the setting's own, then the ones to take instead where set. */
+const sellDeltas = (s: SellDeltas): number[] => [s.delta, s.deltaElse, s.deltaElse2].filter((d): d is number => typeof d === 'number');
+/** The strike a burst sells: near the first of the deltas that has one. */
+export function pickSell(rows: readonly BookRow[], side: 'CE' | 'PE', contract: string, s: SellDeltas): BookRow | null {
+  for (const d of sellDeltas(s)) { const k = pickSellStrike(rows, side, contract, d); if (k) return k; }
+  return null;
+}
+/** The deltas looked for, in words. */
+export const sellDeltaWords = (s: SellDeltas): string => `delta ${sellDeltas(s).join(' or ')}`;
 /** Where Delta closes a sale out: the option's price at the leverage, BTC's spot and the price sold (`trading/margin.ts`). */
 export const sellLiquidation = (entry: number, spot: number, leverage: number): number | null => liquidationPrice({ premium: entry, spot, leverage });
 

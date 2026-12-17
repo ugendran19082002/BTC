@@ -4,7 +4,7 @@ import { deskLockOk } from '../db/desk-lock.js';
 import { USDINR } from '../domain/score.js';
 import { kindOfTrade } from '../replay/real.js';
 import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots, type BookRow, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
-import { keptBurstSell, pickSellStrike, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, sellStopStart, SELL_STOP_ROOM, type BurstSell, type SellExitWhy } from '../strategy/burst-sell.js';
+import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, sellStopStart, SELL_STOP_ROOM, type BurstSell, type SellExitWhy } from '../strategy/burst-sell.js';
 import { BURST_CHASE_END_MS, BURST_CHASE_MAX, BURST_CHASE_MS, BURST_CHASE_TRIES, BURST_SLIP, burstMoney, dbDeps, expiryOf, measureBurst, type BurstDeps } from './burst-buy.js';
 import { initialMarginPerContract } from './margin.js';
 
@@ -208,8 +208,8 @@ export class BurstSellWatch {
     const skip = (skipWhy: string) => insert({ ...base, account: null, status: 'skipped', skipWhy });
     const failed = burstCheckFail(this.d.rules()[ruleNo], { side: burst, flow: m.flow, blown: m.blown, surged: m.surged, moved: m.moved });
     if (failed) return skip(failed);
-    const k = pickSellStrike(m.book, side, m.contract, s.delta);
-    if (!k) return skip(`no ${side} strike near delta ${s.delta} with a bid on the book`);
+    const k = pickSell(m.book, side, m.contract, s);
+    if (!k) return skip(`no ${side} strike near ${sellDeltaWords(s)} with a bid on the book`);
     if (k.spot === null || !(k.spot > 0)) return skip('no BTC price with the book: the close-out cannot be worked out');
     const entry = k.bid!, liq = sellLiquidation(entry, k.spot, s.leverage), endAt = sessionEndOf(m.contract);
     if (k.ask! >= sellStopAt(s, entry, liq, entry)) return skip(`the offer ${k.ask} is already at the stop for a sale at ${entry}`);

@@ -72,6 +72,24 @@ describe('Burst sell', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   });
 
+  it('[critical] the delta to take where none is near the first (17 Dec 2026): typed, saved, said; over the delta, refused; blank, not sent', async () => {
+    render(<BurstSellCard accounts={NAMES} />);
+    const other = await screen.findByLabelText('Burst sell delta else');
+    expect(other).toHaveValue(null);
+    fireEvent.change(other, { target: { value: '0.99' } });
+    expect(screen.getByText(/under the delta, or blank/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Burst sell delta'), { target: { value: '0.9' } });
+    fireEvent.change(other, { target: { value: '0.8' } });
+    expect(burstSellWords({ ...SET, delta: 0.9, deltaElse: 0.8 })).toMatch(/nearest delta 0\.9 is sold \(none within 0\.10 of it: the one nearest 0\.8\):/);
+    // A third, under the second.
+    fireEvent.change(screen.getByLabelText('Burst sell delta else 2'), { target: { value: '0.85' } });
+    expect(screen.getByText(/under the one before it/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Burst sell delta else 2'), { target: { value: '0.7' } });
+    expect(burstSellWords({ ...SET, delta: 0.98, deltaElse: 0.9, deltaElse2: 0.8 })).toMatch(/the one nearest 0\.9, else 0\.8\):/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstSell).toHaveBeenCalledWith({ ...SET, delta: 0.9, deltaElse: 0.8, deltaElse2: 0.7 }));
+  });
+
   it('[critical] the margin each account needs: BTC ÷ leverage a lot, at each time band\'s lots, beside its free balance -- enough, short, or not read', async () => {
     render(<BurstSellCard accounts={NAMES} />);
     const table = await screen.findByRole('table', { name: 'Burst sell margin' });

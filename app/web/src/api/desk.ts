@@ -418,7 +418,7 @@ export const saveBurstBuy = (setting: BurstBuySetting, rule: 1 | 2 = 1) => post<
  * server refuses a live setting. `accounts` in the answer: each running account's free balance as its desk last read it.
  */
 export type BurstSellSetting = {
-  on: boolean; mode: 'paper' | 'live'; bursts: 1 | 2 | 'both'; rearmMin: number; delta: number; leverage: number; lots: number; accounts?: number[] | null;
+  on: boolean; mode: 'paper' | 'live'; bursts: 1 | 2 | 'both'; rearmMin: number; delta: number; deltaElse?: number | null; deltaElse2?: number | null; leverage: number; lots: number; accounts?: number[] | null;
   stopPct: number; costAfterPct: number | null; trail: { afterPct: number; overLowPct: number } | null; targetPct: number | null;
   sizeByTime?: { until: string | null; pct: number }[] | null; firstEntry?: string | null; lastEntry: string;
 };

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { rows } from '../db/pool.js';
 import { USDINR } from '../domain/score.js';
 import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots, type BurstBuy, type BurstRuleNo } from '../strategy/burst-buy.js';
-import { keptBurstSell, pickSellStrike, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, type BurstSell } from '../strategy/burst-sell.js';
+import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, type BurstSell } from '../strategy/burst-sell.js';
 import { measureBurst } from '../trading/burst-buy.js';
 import { burstSellMoney } from '../trading/burst-sell.js';
 import { initialMarginPerContract } from '../trading/margin.js';
@@ -59,8 +59,8 @@ export async function replayBurstSellDay(hits: readonly BurstHit[], setting: Bur
     const skip = (skipWhy: string) => { out.push({ ...base, account: null, status: 'skipped', skipWhy }); };
     const failed = burstCheckFail(rules[ruleNo], { side: burst, flow: m.flow, blown: m.blown, surged: m.surged, moved: m.moved });
     if (failed) { skip(failed); continue; }
-    const k = pickSellStrike(m.book, side, m.contract, s.delta);
-    if (!k) { skip(`no ${side} strike near delta ${s.delta} with a bid on the book`); continue; }
+    const k = pickSell(m.book, side, m.contract, s);
+    if (!k) { skip(`no ${side} strike near ${sellDeltaWords(s)} with a bid on the book`); continue; }
     if (k.spot === null || !(k.spot > 0)) { skip('no BTC price with the book: the close-out cannot be worked out'); continue; }
     const entry = k.bid!, liq = sellLiquidation(entry, k.spot, s.leverage), endAt = sessionEndOf(m.contract);
     if (k.ask! >= sellStopAt(s, entry, liq, entry)) { skip(`the offer ${k.ask} is already at the stop for a sale at ${entry}`); continue; }

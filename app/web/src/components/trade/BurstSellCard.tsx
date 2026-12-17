@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
  * The margin is worked out from what is typed, before it is saved: BTC ÷ leverage for each lot, at each time band's lots,
  * for each account, beside the account's free balance.
  */
-type Text = Record<'rearmMin' | 'delta' | 'leverage' | 'lots' | 'stopPct' | 'costAfterPct' | 'trailAfter' | 'trailOver' | 'targetPct' | 'firstEntry' | 'lastEntry', string>;
+type Text = Record<'rearmMin' | 'delta' | 'deltaElse' | 'deltaElse2' | 'leverage' | 'lots' | 'stopPct' | 'costAfterPct' | 'trailAfter' | 'trailOver' | 'targetPct' | 'firstEntry' | 'lastEntry', string>;
 type Draft = Text & { on: boolean; mode: BurstSellSetting['mode']; bursts: BurstSellSetting['bursts']; accounts: number[] | null; size: SizeDraft };
 /** Lots by time as the replay found it: 150% before 11:00, then 100%. */
 const SIZE_BANDS = [{ until: '11:00', pct: '150' }, { until: '', pct: '100' }];
@@ -29,7 +29,7 @@ const DEEP_PRICE = 0.046;
 
 const str = (n: number | null | undefined) => (n == null ? '' : String(n));
 const toDraft = (s: BurstSellSetting): Draft => ({
-  on: s.on, mode: s.mode, bursts: s.bursts, rearmMin: String(s.rearmMin), delta: String(s.delta), leverage: String(s.leverage), lots: String(s.lots), accounts: s.accounts?.length ? [...s.accounts] : null,
+  on: s.on, mode: s.mode, bursts: s.bursts, rearmMin: String(s.rearmMin), delta: String(s.delta), deltaElse: str(s.deltaElse), deltaElse2: str(s.deltaElse2), leverage: String(s.leverage), lots: String(s.lots), accounts: s.accounts?.length ? [...s.accounts] : null,
   stopPct: String(s.stopPct), costAfterPct: str(s.costAfterPct), trailAfter: str(s.trail?.afterPct), trailOver: str(s.trail?.overLowPct), targetPct: str(s.targetPct),
   size: sizeDraftOf(s.sizeByTime, SIZE_BANDS), firstEntry: s.firstEntry ?? '', lastEntry: s.lastEntry,
 });
@@ -48,6 +48,8 @@ export function fromSellDraft(d: Draft): { setting: BurstSellSetting | null; why
     if (fromSessionStart(d.firstEntry) >= fromSessionStart(d.lastEntry)) return no('The first sale comes before the last sale (the session runs 17:30 to 17:29).');
   }
   if (!within(d.delta, 0.5, 0.99)) return no('The delta is 0.50 to 0.99.');
+  if (!blank(d.deltaElse) && !(within(d.deltaElse, 0.5, 0.99) && n(d.deltaElse) < n(d.delta))) return no('The delta to take instead is 0.50 or more and under the delta, or blank (skip).');
+  if (!blank(d.deltaElse2) && !(within(d.deltaElse2, 0.5, 0.99) && n(d.deltaElse2) < n(d.deltaElse))) return no('The last delta to take is 0.50 or more and under the one before it, or blank (skip).');
   if (!whole(d.leverage, 1, 200)) return no('The leverage is a whole number, 1 to 200.');
   if (!whole(d.lots, 1, 500)) return no('The lots are a whole number, 1 to 500.');
   if (!within(d.stopPct, 5, 300)) return no('The stop is 5% to 300% over the price sold.');
@@ -59,7 +61,7 @@ export function fromSellDraft(d: Draft): { setting: BurstSellSetting | null; why
   if (size?.why) return no(size.why);
   return {
     setting: {
-      on: d.on, mode: d.mode, bursts: d.bursts, rearmMin: n(d.rearmMin), delta: n(d.delta), leverage: n(d.leverage), lots: n(d.lots), ...(d.accounts?.length ? { accounts: [...d.accounts].sort((x, y) => x - y) } : {}),
+      on: d.on, mode: d.mode, bursts: d.bursts, rearmMin: n(d.rearmMin), delta: n(d.delta), ...(blank(d.deltaElse) ? {} : { deltaElse: n(d.deltaElse) }), ...(blank(d.deltaElse2) ? {} : { deltaElse2: n(d.deltaElse2) }), leverage: n(d.leverage), lots: n(d.lots), ...(d.accounts?.length ? { accounts: [...d.accounts].sort((x, y) => x - y) } : {}),
       stopPct: n(d.stopPct), costAfterPct: blank(d.costAfterPct) ? null : n(d.costAfterPct), trail: trail ? { afterPct: n(d.trailAfter), overLowPct: n(d.trailOver) } : null, targetPct: blank(d.targetPct) ? null : n(d.targetPct),
       ...(size?.bands ? { sizeByTime: size.bands } : {}), ...(blank(d.firstEntry) ? {} : { firstEntry: d.firstEntry }), lastEntry: d.lastEntry,
     },
@@ -74,7 +76,7 @@ const exitWords = (s: BurstSellSetting) => [
   ...(s.trail === null ? [] : [`then ${s.trail.overLowPct}% over the lowest from −${s.trail.afterPct}%`]),
 ].join(', ');
 export const burstSellWords = (s: BurstSellSetting) =>
-  `When the desk's sales on one side are stopped out together (the burst buy's ${s.bursts === 'both' ? 'rule 1 or rule 2, whichever passes first' : `rule ${s.bursts}`}, with that rule's own checks), the OTHER side's option nearest delta ${s.delta} is sold: puts stopped, a call; calls stopped, a put. ` +
+  `When the desk's sales on one side are stopped out together (the burst buy's ${s.bursts === 'both' ? 'rule 1 or rule 2, whichever passes first' : `rule ${s.bursts}`}, with that rule's own checks), the OTHER side's option nearest delta ${s.delta} is sold${s.deltaElse == null ? '' : ` (none within 0.10 of it: the one nearest ${s.deltaElse}${s.deltaElse2 == null ? '' : `, else ${s.deltaElse2}`})`}: puts stopped, a call; calls stopped, a put. ` +
   `${s.lots} lots on ${s.accounts?.length ? 'each account chosen' : 'every account'} at ${s.leverage}×, at the bid${s.sizeByTime?.length ? ` (lots by time: ${sizeWords(s.sizeByTime)})` : ''}. ` +
   `Bought back at the stop, ${s.stopPct}% over the price sold${s.costAfterPct === null ? '' : `; once the offer is ${s.costAfterPct}% under it, the stop goes to the price sold`}${s.trail === null ? '' : `; from ${s.trail.afterPct}% under it, the stop stays ${s.trail.overLowPct}% over the lowest offer`}${s.targetPct === null ? '' : `; or at ${s.targetPct}% under the price sold`}; else at the session's end. ` +
   `The stop is always kept inside the price where Delta would close the sale. One sale a burst; the same side again after ${s.rearmMin} min; ${s.firstEntry ? `no sale before ${s.firstEntry} or ` : 'no sale '}from ${s.lastEntry}. ` +
@@ -269,7 +271,7 @@ export function BurstSellStatus({ accounts = [] }: { accounts?: Names }) {
   return (
     <section aria-label="Burst sell status" className="grid min-w-0 gap-2.5">
       <p className="m-0 text-[12.5px] leading-relaxed">
-        <ModeBadge on={s.on} mode={s.mode} /> <span className="text-muted-foreground">Δ{s.delta} · {s.leverage}× · {s.lots} lots an account · {exitWords(s)}</span>
+        <ModeBadge on={s.on} mode={s.mode} /> <span className="text-muted-foreground">Δ{s.delta}{s.deltaElse != null && ` (else ${s.deltaElse}${s.deltaElse2 == null ? '' : `, else ${s.deltaElse2}`})`} · {s.leverage}× · {s.lots} lots an account · {exitWords(s)}</span>
       </p>
       <Now v={data} />
       <Totals v={data} />
@@ -337,10 +339,12 @@ export function BurstSellCard({ accounts = [] }: { accounts?: Names }) {
       </Section>
       <div className="grid gap-2.5 lg:grid-cols-2">
         <Section title="What is sold" hint="The other side of the burst, at the bid.">
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <Field {...text('leverage')} label="Leverage" unit="×" />
             <Field {...text('lots')} label="Lots an account" name="Lots" step={5} />
             <Field {...text('delta')} label="Delta" step={0.01} />
+            <Field {...text('deltaElse')} label="If none, delta" name="Delta else" hint="skip" step={0.01} />
+            <Field {...text('deltaElse2')} label="If none again" name="Delta else 2" hint="skip" step={0.01} />
           </div>
           <AccountPick label="Burst sell accounts" value={draft.accounts} accounts={accounts} onChange={(v) => set({ accounts: v })} />
           <SizeBands
