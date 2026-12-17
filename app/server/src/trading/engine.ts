@@ -8,7 +8,7 @@ import {
   priceFor, lotsToContracts, slippageOf, stopFillLimit, stopPriceFor, targetTickFor, SLIPPAGE_ALERT_PCT, STOP_LIMIT_MIN_TICKS, STOP_LIMIT_SLACK,
 } from './money.js';
 import { DEFAULT_LIMITS, precheck, type Failure, type PrecheckResult, type RiskLimits } from './precheck.js';
-import { clampLeverage, fundsRequiredPerContract, liquidationRoom, premiumUsd } from './margin.js';
+import { LEVERAGE_STEPS, clampLeverage, fundsRequiredPerContract, liquidationRoom, premiumUsd } from './margin.js';
 import { fillChargesUsd } from './charges.js';
 import { closeEligibility, closePreview, type ClosePreview } from './close-preview.js';
 import { ExchangeUnavailable, OrderGone, OrderRejected, SubmitTimeout, VenueRestricted, isRateLimited, rateLimitedWaitMs, type ExchangePort } from './exchange/port.js';
@@ -1106,6 +1106,19 @@ export class TradeEngine {
     return held ? `This contract is already sold at ${clampLeverage(held.plan.leverage)}x on this account: a sale at ${asked}x would change that position's leverage.` : null;
   }
 
+  /**
+   * A leverage by price Delta will not have (17 Dec 2026; the desk had only ever sold at 200x): the next of the app's own
+   * steps under it, tried once -- lower, so the stop asked for still sits inside the close-out. Null, and the sale is refused
+   * as ever: not a strategy's, the desk's own 200x, not a refusal of the number (a rate limit, the venue shut, no answer),
+   * or a contract already sold on.
+   */
+  private async lowerLeverageFor(plan: TradePlan, e: unknown): Promise<number | null> {
+    const asked = clampLeverage(plan.leverage);
+    if (plan.origin !== 'strategy' || asked === DEFAULT_LEVERAGE || !(e instanceof OrderRejected) || e instanceof VenueRestricted || isRateLimited(e)) return null;
+    if ((await this.d.store.open()).some((t) => t.plan.symbol === plan.symbol && t.state.tradeId !== plan.tradeId && !isDone(t.state))) return null;
+    return [...LEVERAGE_STEPS].reverse().find((x) => x < asked) ?? null;
+  }
+
   private withTrade<T>(tradeId: string, fn: () => Promise<T>): Promise<T> {
     const previous = this.queue.get(tradeId) ?? Promise.resolve();
     const next = previous.then(fn, fn);
@@ -1398,7 +1411,17 @@ export class TradeEngine {
     // A bought option is paid for in full: there is no leverage to set for it.
     if (product && plan.action !== 'buy') {
       try {
-        leverageRemembered = await this.ensureLeverage(product.productId, clampLeverage(plan.leverage));
+        const asked = clampLeverage(plan.leverage);
+        leverageRemembered = await this.ensureLeverage(product.productId, asked).catch(async (e: unknown) => {
+          const lower = await this.lowerLeverageFor(plan, e);
+          if (lower === null) throw e;
+          await this.ensureLeverage(product.productId, lower);
+          this.note('leverage', { orderId: `leverage:${product.productId}`, symbol: plan.symbol }, new Error(`${asked}x refused, sold at ${lower}x: ${(e as Error).message}`));
+          // The trade's own from here: its margin, its close-out, and what the next sale on the contract goes at.
+          plan = { ...plan, leverage: lower };
+          rec = { ...rec, plan };
+          return false;
+        });
       } catch (e) {
         rec = await this.commit(rec, {
           t: 'precheck_failed',

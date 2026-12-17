@@ -82,6 +82,33 @@ test('[critical] at the exchange: the contract set to the sale\'s leverage befor
   assert.equal(r.ex.leverage.get(id), 50);
 });
 
+test('[critical] a leverage Delta refuses: sold at the next lower of the app\'s steps, kept on the trade; a rate limit, the desk\'s 200x or a held contract is refused as ever', async () => {
+  const { OrderRejected } = await import('../../src/trading/exchange/port.js');
+  const id = ceProduct().productId;
+  const made = (no: (lev: number) => Error | null) => {
+    const r = rig({ stopAt: 'exchange', quotes: [quote(CE, 60, 61, { mark: 60.5 })] });
+    const real = r.ex.setLeverage.bind(r.ex); const asked: number[] = [];
+    r.ex.setLeverage = async (p: number, lev: number) => { asked.push(lev); const e = no(lev); if (e) throw e; return real(p, lev); };
+    return { r, asked };
+  };
+  const a = made((lev) => (lev === 175 ? new OrderRejected('invalid_leverage') : null));
+  const x = await a.r.engine.open(sale('t-a', 175));
+  assert.ok(x.ok, said(x));
+  assert.equal(a.r.ex.leverage.get(id), 150);
+  assert.equal((await a.r.store.get('t-a'))!.plan.leverage, 150, 'kept: the next sale on the contract goes at it');
+  assert.deepEqual(a.asked.slice(0, 2), [175, 150]);
+  await new Promise((res) => setImmediate(res));
+  assert.ok(!a.asked.slice(1).includes(175), 'never put back behind the order');
+  // Asked once lower, not all the way down; and not at all where it is not the number that was refused.
+  const b = made((lev) => (lev < 200 ? new OrderRejected('invalid_leverage') : null));
+  const y = await b.r.engine.open(sale('t-b', 175));
+  assert.equal(y.ok, false); assert.deepEqual(b.asked, [175, 150]); assert.match(said(y), /could not set 175x leverage: invalid_leverage/);
+  const c = made(() => new OrderRejected('Delta rate limit reached; 5s until it resets.'));
+  assert.equal((await c.r.engine.open(sale('t-c', 175))).ok, false); assert.deepEqual(c.asked, [175]);
+  const d = made(() => new OrderRejected('invalid_leverage'));
+  assert.equal((await d.r.engine.open(sale('t-d', 200))).ok, false); assert.deepEqual(d.asked, [200]);
+});
+
 test('[critical] the desk keeps it per account, and a sale takes the contract\'s leverage, its price\'s, or 200x', async () => {
   const { TradingService } = await import('../../src/trading/service.js');
   const { MemoryTradeStore } = await import('../../src/trading/engine.js');
