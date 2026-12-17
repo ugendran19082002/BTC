@@ -9,6 +9,8 @@ import { sumReal, sumReplay, type ReplaySkips, type SignalCompare } from '../../
 import type { SignalCounts } from '../../strategy/signal-reasons.js';
 import { BURST_BUY_2_KEY, BURST_BUY_KEY, parseBurstBuy } from '../../strategy/burst-buy.js';
 import { burstOfDay, type BurstAccount, type BurstReplayRow } from '../../replay/burst.js';
+import { BURST_SELL_KEY, parseBurstSell } from '../../strategy/burst-sell.js';
+import { burstSellOfDay, burstSellSum, type BurstSellReplayRow } from '../../replay/burst-sell.js';
 import { changesBetween } from '../../replay/changes.js';
 import { planOf, secondsPerDay, settingsDiff, settingsNow, workerState, type DayState, type PlanCell } from '../../replay/plan.js';
 import {
@@ -224,6 +226,36 @@ export function registerReplayRoutes(app: FastifyInstance): void {
       rules: { 1: accs[0]?.rule ?? null, 2: accs[0]?.rule2 ?? null },
       days, totals: burstSum(days.flatMap((d) => d.rows)),
     };
+  });
+
+  /*
+   * Burst sells in the replay (owner, 17 Dec 2026: "replay screen add sell burst enable button"): as the burst buys above,
+   * from the same replayed closes, with the burst-sell setting as it is now -- switched on for the desk or not
+   * (`replay/burst-sell.ts`). For one account: its own sales and the bursts not sold. Read-only.
+   */
+  app.get('/api/replay/burst-sell', async (req, reply) => {
+    const range = rangeOf(req.query, reply);
+    if ('error' in range) return range;
+    const account = accountOf(req.query);
+    const all = accountsOf(null);
+    const p = await pickOf(req.query, all);
+    if ('error' in p) return refuse(reply, 404, p);
+    const [trades, saved, st] = await Promise.all([
+      replayTrades(range.from, range.to, null, p.pick), replayDays(range.from, range.to, null, p.pick),
+      rows<{ key: string; value: string }>('SELECT key, value FROM settings WHERE key = ANY($1)', [[BURST_SELL_KEY, BURST_BUY_KEY, BURST_BUY_2_KEY]]),
+    ]);
+    const kept = (key: string) => st.find((r) => r.key === key)?.value ?? null;
+    const setting = parseBurstSell(kept(BURST_SELL_KEY)), rules = { 1: parseBurstBuy(kept(BURST_BUY_KEY)), 2: parseBurstBuy(kept(BURST_BUY_2_KEY)) };
+    const now = Date.now();
+    const days = [];
+    for (const d of daysOf(range.from, range.to)) {
+      const counted = [...new Set(saved.filter((x) => x.day === d).map((x) => x.account))].sort((a, b) => a - b);
+      if (!counted.length) { days.push({ day: d, counted, book: null, rows: [] as BurstSellReplayRow[], ...burstSellSum([]) }); continue; }
+      const r = await burstSellOfDay(d, trades.filter((t) => t.day === d).map((t) => ({ at: t.exitAt, side: t.side, by: t.by })), setting, rules, all, now);
+      const shown = account === null ? r.rows : r.rows.filter((x) => x.account === null || x.account === account);
+      days.push({ day: d, counted, book: r.book10s ? '10s' as const : '1m' as const, rows: shown, ...burstSellSum(shown) });
+    }
+    return { from: range.from, to: range.to, account, with: p.with, accounts: all, setting, days, totals: burstSellSum(days.flatMap((d) => d.rows)) };
   });
 
   app.get('/api/replay/trades', async (req, reply) => {
