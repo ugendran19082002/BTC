@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DeltaTag } from '@/components/trade/DeltaTag';
+import { LeverageTag } from '@/components/trade/LeverageTag';
 import { SlidersHorizontal, X } from 'lucide-react';
 import { usePersisted } from '@/hooks/usePersisted';
 import { rangeMs, timeQuickPicks, timeRangeProblem, timeRangeWords, type DateTimeRange } from '@/lib/date-time-range';
@@ -552,6 +553,7 @@ const ClosedRow = memo(function ClosedRow({ o, today, openTrade, showAccount }: 
           <span className={cn('shrink-0 text-[12px] font-bold', long ? 'text-[var(--buy)]' : 'text-[var(--down)]')}>{long ? 'BUY' : 'SELL'}</span>
           <span className="truncate text-[14.5px] font-semibold">{contractLabel(o.symbol)}</span>
           <DeltaTag delta={o.plan?.signal?.delta} approx={o.plan?.signal?.deltaApprox} />
+          <LeverageTag leverage={o.plan?.leverage} long={long} />
         </span>
         <span className={cn('shrink-0 text-[15px] font-semibold tabular-nums', net > 0 ? 'text-[var(--up)]' : net < 0 ? 'text-[var(--down)]' : '')}>{signedInr(usdToInr(net))}</span>
       </span>

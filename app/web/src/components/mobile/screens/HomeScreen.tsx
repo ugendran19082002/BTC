@@ -21,6 +21,7 @@ import { PressureStrip } from '@/components/mobile/PressureStrip';
 import { MiniRail } from '@/components/mobile/MiniRail';
 import { GuardStrip } from '@/components/mobile/GuardStrip';
 import { DeltaTag } from '@/components/trade/DeltaTag';
+import { LeverageTag } from '@/components/trade/LeverageTag';
 
 /** When a position was sold: its first entry fill; null before one. */
 const soldAt = (t: Trade): number | null => {
@@ -196,6 +197,8 @@ export function HomeScreen() {
                         <SidePill long={r.long} />
                         {/* The delta it was sold at and the time it was sold (owner, 1 Dec 2026), as on the Positions card. */}
                         <DeltaTag delta={t.plan?.signal?.delta} approx={t.plan?.signal?.deltaApprox} />
+                        {/* The leverage only where the line has room: a narrow phone keeps the contract whole (it is on the Positions card). */}
+                        <span className="hidden min-[400px]:inline-flex"><LeverageTag leverage={t.plan?.leverage} long={r.long} /></span>
                         {soldAt(t) !== null && <span className="shrink-0 rounded bg-muted px-1 py-px text-[11px] tabular-nums text-muted-foreground" aria-label={`sold at ${clock(soldAt(t))}`}>in {clock(soldAt(t))}</span>}
                         {/* The account, on the first line now the second is the rail; it gives way first on a narrow phone. */}
                         {t.account && p.shown === 'all' && <span className="min-w-0 truncate text-[11.5px] text-muted-foreground">{t.account.name}</span>}

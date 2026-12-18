@@ -1054,6 +1054,8 @@ export function registerTradeRoutes(app: FastifyInstance) {
         fills: r.state.fills.map((f) => ({ role: f.role, side: f.side, ts: f.ts })),
         plan: {
           origin: v.plan.origin, action: v.plan.action, strategyId: v.plan.strategyId, strategyName: v.plan.strategyName,
+          // The leverage it was sold at (18 Dec 2026), for its tag.
+          leverage: v.plan.leverage,
           // The delta it was sold at (30 Nov 2026): kept, or read off the minute record (`deltaApprox`); null with neither.
           signal: sig ? { n: sig.n, name: sig.name, mode: sig.mode, tf: sig.tf, delta: sig.delta ?? null, ...(sig.deltaApprox ? { deltaApprox: true } : {}) } : null,
         },

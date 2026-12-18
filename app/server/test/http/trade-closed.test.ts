@@ -60,7 +60,7 @@ async function trade(at: number, o: { exit?: number; account: number; strategy?:
   ] : [];
   const plan = {
     tradeId: id, symbol: 'P-BTC-84000-291026', origin: 'strategy', strategyId: o.strategy ?? '15m-time', strategyName: o.strategy ?? '15m time',
-    accountId: o.account, lots: 5, entry: { type: 'limit', limitPrice: 40, timeoutMs: 5000, marketFallback: false }, takeProfitPrice: 4, stopPrice: 140,
+    accountId: o.account, lots: 5, entry: { type: 'limit', limitPrice: 40, timeoutMs: 5000, marketFallback: false }, takeProfitPrice: 4, stopPrice: 140, leverage: 150,
     signal: { method: 'breakout', n: 1, name: 'Breakout', mode: 'single', tf: '15m', dir: -1, triggerTime: 1 },
   };
   const state = {
@@ -117,7 +117,7 @@ test('[critical] each trade\'s money is the order row\'s own: the net after char
   }
   assert.deepEqual(Object.keys(lean[0]).sort(), ['account', 'entryAvgPrice', 'exitAvgPrice', 'exitBy', 'exitSize', 'fills', 'netRealisedUsd', 'optionSide', 'plan', 'position', 'realisedPnl', 'symbol', 'tradeId', 'updatedAt']);
   assert.deepEqual(Object.keys(lean[0].fills[0]).sort(), ['role', 'side', 'ts']);
-  assert.deepEqual(lean[0].plan, { origin: 'strategy', action: 'sell', strategyId: '5m time', strategyName: '5m time', signal: { n: 1, name: 'Breakout', mode: 'single', tf: '15m', delta: null } }, 'no delta kept and none in the record: null (30 Nov 2026)');
+  assert.deepEqual(lean[0].plan, { origin: 'strategy', action: 'sell', strategyId: '5m time', strategyName: '5m time', leverage: 150, signal: { n: 1, name: 'Breakout', mode: 'single', tf: '15m', delta: null } }, 'no delta kept and none in the record: null (30 Nov 2026)');
 });
 
 test('a range of days: a trade closed three days ago is in a range that reaches it, and out of today\'s', async () => {

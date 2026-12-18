@@ -265,7 +265,10 @@ describe('PositionsScreen', () => {
     const sig = (delta: number) => ({ method: 'm', n: 59, name: 'Footprint', mode: 'single' as const, tf: '2h', dir: 1 as const, triggerTime: 0, delta });
     const run = trade('t1', 1.1);
     const wait = waitingOrder('q2');
-    show([{ ...run, plan: { ...run.plan!, signal: sig(0.128) } }, { ...wait, plan: { ...wait.plan!, signal: sig(0.091) } }]);
+    show([{ ...run, plan: { ...run.plan!, signal: sig(0.128), leverage: 150 } }, { ...wait, plan: { ...wait.plan!, signal: sig(0.091), leverage: 125 } }]);
+    // And the leverage it was sold at, beside it (18 Dec 2026).
+    expect(screen.getByLabelText('Leverage 150× when sold')).toHaveTextContent('150×');
+    expect(screen.getByLabelText('Leverage 125× when sold')).toHaveTextContent('125×');
     expect(screen.getByLabelText('Delta 0.13 when sold')).toHaveTextContent('Δ0.13');
     expect(screen.getByLabelText('Delta 0.09 when sold')).toHaveTextContent('Δ0.09');
   });

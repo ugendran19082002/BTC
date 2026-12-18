@@ -294,11 +294,12 @@ describe('HistoryScreen', () => {
   it('[critical] the delta each was sold at: a tag beside the strike; a chip row of the deltas the range holds, several at once, and in the Filters sheet', async () => {
     const withDelta = (o: OrderRecord, delta: number | null, approx = false) => ({ ...o, plan: { ...o.plan, signal: { ...o.plan!.signal!, delta, ...(approx ? { deltaApprox: true } : {}) } } });
     getClosed.mockResolvedValue({ from: '', to: '', truncated: false, trades: [
-      withDelta(TRADES[0]!, 0.138), withDelta(TRADES[1]!, 0.131, true), withDelta(TRADES[2]!, 0.128), withDelta(TRADES[3]!, null),
+      ((o) => ({ ...o, plan: { ...o.plan, leverage: 175 } }))(withDelta(TRADES[0]!, 0.138)), withDelta(TRADES[1]!, 0.131, true), withDelta(TRADES[2]!, 0.128), withDelta(TRADES[3]!, null),
     ] });
     show();
     await waitFor(() => expect(rows()).toHaveLength(4));
     expect(screen.getByLabelText('Delta 0.14 when sold')).toHaveTextContent('Δ0.14');
+    expect(screen.getByLabelText('Leverage 175× when sold')).toHaveTextContent('175×');
     expect(screen.getByLabelText('Delta 0.13 when sold (from the minute record at the entry)')).toBeInTheDocument();
     const row = screen.getByRole('group', { name: 'Delta when sold' });
     const chip = (name: RegExp) => within(row).getByRole('button', { name });

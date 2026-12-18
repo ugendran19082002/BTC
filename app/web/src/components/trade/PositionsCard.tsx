@@ -1,5 +1,6 @@
 import { entryWaitWords } from '@/lib/entry-wait';
 import { DeltaTag } from '@/components/trade/DeltaTag';
+import { LeverageTag } from '@/components/trade/LeverageTag';
 import { useMemo, useState } from 'react';
 import { Clock, Loader2, Pencil, Plus, Search, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { cancelAdd, cancelTrade, closeTrade, reconcileTrade } from '@/api/trade';
@@ -21,7 +22,7 @@ import {
   ago, contractLabel, countdown, inr, pct, pnlTone, price, signedInr, signedUsd, size as fmtSize, usd, usdToInr,
 } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { longLevels } from '@/lib/long-exits';
+import { isLongTrade, longLevels } from '@/lib/long-exits';
 import { Figure } from '@/components/ui/figure';
 import { GroupTag } from '@/components/strategy/GroupTag';
 
@@ -326,6 +327,8 @@ function ContractName({ trade }: { trade: Trade }) {
       <ActionTag action={trade.plan?.action} />
       {/* The delta it was sold at (30 Nov 2026). */}
       <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />
+      {/* And the leverage it went out at (18 Dec 2026). */}
+      <LeverageTag leverage={trade.plan?.leverage} long={isLongTrade(trade)} />
       {/* Three things place orders here; which one did is the first question. */}
       <OriginTag origin={trade.plan?.origin} strategyName={trade.plan?.strategyName ?? null} strategyId={trade.plan?.strategyId ?? null} />
       {/* The group the strategy is in, beside its name. */}

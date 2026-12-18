@@ -1,5 +1,6 @@
 import { entryWaitWords } from '@/lib/entry-wait';
 import { DeltaTag } from '@/components/trade/DeltaTag';
+import { LeverageTag } from '@/components/trade/LeverageTag';
 import { AlertOctagon, ChevronDown, ChevronRight, Clock } from 'lucide-react';
 import type { Trade, TradeStatus } from '@/types/trade';
 import { Card } from '@/components/ui/card';
@@ -49,6 +50,7 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
       <SidePill long={r.long} />
       <span className="whitespace-nowrap text-[12.5px] text-muted-foreground">× {size(trade.position)}</span>
       <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />
+      <LeverageTag leverage={trade.plan?.leverage} long={r.long} />
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <Rupees usd={pnl} signed size="sm" />
         {onOpen && <ChevronRight aria-hidden="true" className="h-4 w-4 text-muted-foreground" />}
@@ -158,6 +160,7 @@ function WaitingCard({ trade, now, showAccount, onOpen }: { trade: Trade; now: n
         <SidePill long={long} />
         <span className="whitespace-nowrap text-[12.5px] text-muted-foreground">× {size(trade.requestedSize)}</span>
         <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />
+        <LeverageTag leverage={trade.plan?.leverage} long={long} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5 rounded bg-[var(--warn-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warn)]">
           <span aria-hidden="true" className="m-breathe h-2 w-2 rounded-full bg-[var(--warn)]" /> WAITING
         </span>
