@@ -11,7 +11,7 @@ export const ToggleGroup = React.forwardRef<
     className={cn(
       // Scrolls rather than squeezes: five chips crushed into a phone width
       // wrap "server · 1" onto two lines, which reads as two chips.
-      'inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5',
+      'seg inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg bg-muted p-0.5',
       className,
     )}
     {...props}
@@ -26,7 +26,7 @@ export const ToggleGroupItem = React.forwardRef<
   <TG.Item
     ref={ref}
     className={cn(
-      'appearance-none border-0 bg-transparent font-[inherit]',
+      'seg-item appearance-none border-0 bg-transparent font-[inherit]',
       'inline-flex h-7 flex-none items-center justify-center gap-1 whitespace-nowrap rounded-md px-2.5',
       'text-[12.5px] font-medium',
       'text-muted-foreground transition-colors hover:text-foreground',

@@ -1,3 +1,4 @@
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import type { EntryMode, MethodRead } from '@/types/entry';
@@ -27,10 +28,10 @@ export function GateChecklist({ selected, mode, onMode }: {
     <section aria-label="hard gates" data-folded={!open} className="fold-host h-full rounded-xl border border-border bg-[var(--panel)] p-2.5 text-[12px]">
       <div className="fold-head mb-1 flex flex-wrap items-center justify-between gap-2">
         <h3 className="m-0 flex items-center gap-1 text-[13px] font-bold"><FoldButton open={open} onToggle={() => setOpen(!open)} label="hard gates" className="-ml-1" />Hard gates</h3>
-        <div role="group" aria-label="hard gates for" className="inline-flex overflow-hidden rounded border border-border text-[11px]">
+        <div role="group" aria-label="hard gates for" className={segGroup('sm')}>
           {(['single', 'mtf'] as const).map((m) => (
             <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)}
-                    className={cn('px-2 py-0.5', mode === m ? 'bg-primary text-primary-foreground' : 'text-muted-foreground')}>
+                    className={segItem(mode === m)}>
               {m === 'single' ? 'Without TF' : 'With TF'}
             </button>
           ))}

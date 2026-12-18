@@ -19,7 +19,9 @@ export default {
         primary: { DEFAULT: 'var(--accent-fill)', foreground: 'var(--accent-ink)' },
         popover: { DEFAULT: 'var(--panel)', foreground: 'var(--text)' },
       },
-      borderRadius: { lg: '8px', md: '6px', sm: '5px' },
+      // The corners and the number font are tokens: the phone's in styles.css, the desk's in desk.css.
+      borderRadius: { DEFAULT: 'var(--r)', sm: 'var(--r-sm)', md: 'var(--r-md)', lg: 'var(--r-lg)', xl: 'var(--r-xl)', '2xl': 'var(--r-2xl)' },
+      fontFamily: { mono: 'var(--font-num)' },
       keyframes: {
         in: { from: { opacity: '0', transform: 'translateY(-4px)' }, to: { opacity: '1', transform: 'none' } },
       },

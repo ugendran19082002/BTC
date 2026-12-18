@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
-import { cn } from '@/lib/utils';
+import { segGroup, segItem } from '@/components/ui/segment';
 import type { EntryMode, EntryTf, MethodRead } from '@/types/entry';
 import { PriceChart } from '@/components/desk/PriceChart';
 import type { ChartFeed } from './feed';
@@ -36,10 +36,10 @@ export function EntryGrid({ mode, onMode, reads, singleTf, setupsOn, chart }: {
         <FoldButton open={open} onToggle={() => setOpen(!open)} label="entry charts" className="-ml-1" />
         <h3 className="m-0 text-[13px] font-bold">Charts</h3>
       </div>
-      <div role="group" aria-label="grid mode" className="mb-2 inline-flex overflow-hidden rounded-md border border-border text-[12px]">
+      <div role="group" aria-label="grid mode" className={segGroup('sm', 'mb-2')}>
         {(['single', 'mtf'] as const).map((m) => (
           <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)}
-                  className={cn('px-2.5 py-1', mode === m ? 'bg-muted text-foreground' : 'text-muted-foreground')}>
+                  className={segItem(mode === m)}>
             {m === 'mtf' ? `With timeframe (${reads.length})` : `Without timeframe · ${singleTf} (${reads.length})`}
           </button>
         ))}

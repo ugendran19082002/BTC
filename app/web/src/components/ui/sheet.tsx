@@ -28,13 +28,13 @@ export function SheetContent({
     <Dialog.Portal>
       <Dialog.Overlay
         className={cn(
-          'fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px]',
+          'ui-scrim fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px]',
           'data-[state=open]:animate-in',
         )}
       />
       <Dialog.Content
         className={cn(
-          'fixed z-50 flex flex-col border border-border bg-background shadow-2xl',
+          'ui-sheet fixed z-50 flex flex-col border border-border bg-background shadow-2xl',
           'focus:outline-none',
           // phone: a sheet off the bottom edge, safe-area aware
           'inset-x-0 bottom-0 max-h-[92dvh] rounded-t-2xl',
@@ -70,7 +70,7 @@ export function SheetContent({
           <Dialog.Close
             aria-label="close"
             // preflight is off, so a bare button keeps the platform's own chrome
-            className="-mr-1 flex h-7 w-7 flex-none appearance-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="ui-close -mr-1 flex h-7 w-7 flex-none appearance-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="h-4 w-4" />
           </Dialog.Close>

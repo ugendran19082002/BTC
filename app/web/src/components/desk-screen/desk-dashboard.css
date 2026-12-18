@@ -34,7 +34,7 @@
   justify-content: space-between;
   background: var(--bg);
   border: 1px solid var(--desk-border);
-  border-radius: 12px;
+  border-radius: var(--r-xl);
   padding: 10px 16px;
   margin-bottom: 12px;
   gap: 16px;
@@ -81,12 +81,12 @@
   gap: 6px;
   background: color-mix(in srgb, var(--up) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--up) 35%, transparent);
-  border-radius: 20px;
+  border-radius: 999px;
   padding: 4px 10px;
   font-size: 11px;
   font-weight: 700;
   color: var(--desk-green);
-  text-transform: uppercase;
+  text-transform: var(--caps);
 }
 
 .desk-live-dot {
@@ -111,7 +111,7 @@
   font-size: 12px;
   color: var(--desk-text-muted);
   border: 1px solid var(--desk-border);
-  border-radius: 8px;
+  border-radius: var(--r-lg);
   padding: 4px 10px;
   background: var(--bg);
 }
@@ -126,8 +126,8 @@
   color: var(--warn);
   font-weight: 700;
   padding: 2px 7px;
-  border-radius: 6px;
-  font-family: ui-monospace, monospace;
+  border-radius: var(--r-md);
+  font-family: var(--font-num);
 }
 
 .desk-btn-tool {
@@ -138,7 +138,7 @@
   border: 1px solid var(--desk-border);
   color: var(--desk-text-main);
   padding: 7px 12px;
-  border-radius: 8px;
+  border-radius: var(--r-lg);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;

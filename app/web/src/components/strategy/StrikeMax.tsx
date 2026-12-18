@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   STRIKE_FIXED_PRESETS, STRIKE_MAX_DEFAULT_PCT, STRIKE_MAX_PRESETS, fixedFromPct, strikeFixedProblem, strikeMaxProblem, strikeMostOf, strikeWords,
 } from '@/lib/side-max';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 
 /**
@@ -58,8 +59,7 @@ export function StrikeMax({ pct, fixed = null, cap, busiest, full: whenFull = 'n
     void (unit === 'fixed' ? onSaveFixed!(fixedFromPct(cap, pct)) : onSave(pct));
   };
   const field = 'm-0 h-7 rounded border border-solid border-border bg-[var(--bg)] px-1 font-[inherit] text-[12px] text-foreground disabled:opacity-50 sm:h-6';
-  const seg = (on: boolean) => cn('m-0 h-7 cursor-pointer border-0 px-2 font-[inherit] text-[11.5px] sm:h-6',
-    on ? 'bg-[var(--accent)] text-[var(--bg)]' : 'bg-transparent text-foreground', busy && 'cursor-default opacity-50');
+  const seg = (on: boolean) => segItem(on, busy ? 'cursor-default opacity-50' : undefined);
   return (
     <span
       role="group" aria-label="most on one strike"
@@ -73,11 +73,11 @@ export function StrikeMax({ pct, fixed = null, cap, busiest, full: whenFull = 'n
     >
       <span className="whitespace-nowrap">Strike max</span>
       {onSaveFixed && (
-        <span role="radiogroup" aria-label="strike max by" className="inline-flex overflow-hidden rounded border border-solid border-border">
+        <span role="radiogroup" aria-label="strike max by" className={segGroup('sm')}>
           <button type="button" role="radio" aria-checked={!isFixed} aria-label="per cent of at most open" disabled={busy}
                   onClick={() => switchTo('pct')} className={seg(!isFixed)}>%</button>
           <button type="button" role="radio" aria-checked={isFixed} aria-label="fixed number a strike" disabled={busy}
-                  onClick={() => switchTo('fixed')} className={cn(seg(isFixed), 'border-l border-solid border-border')}>Fixed</button>
+                  onClick={() => switchTo('fixed')} className={seg(isFixed)}>Fixed</button>
         </span>
       )}
       {custom ? (

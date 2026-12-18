@@ -29,7 +29,7 @@ export function FoldButton({ open, onToggle, label, className }: {
       aria-label={`${open ? 'Collapse' : 'Expand'} ${label}`}
       title={open ? 'Collapse' : 'Expand'}
       className={cn(
-        'm-0 inline-flex h-7 w-7 flex-none appearance-none items-center justify-center rounded-md border-0 bg-transparent p-0',
+        'ui-fold m-0 inline-flex h-7 w-7 flex-none appearance-none items-center justify-center rounded-md border-0 bg-transparent p-0',
         'text-[var(--dim)] hover:bg-muted hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring',
         className,
       )}

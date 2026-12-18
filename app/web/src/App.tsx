@@ -45,6 +45,8 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Download } from 'lucide-react';
 import { toCsv, downloadCsv } from '@/lib/csv';
 import { Button } from '@/components/ui/button';
+// The desk's own look, over the styles the phone shares. After every other import: it is the one that wins.
+import '@/desk.css';
 
 /*
  * Everything off the Live screen is loaded when it is first opened. The Live
@@ -153,6 +155,7 @@ const MENU: readonly { group: string; screens: readonly { tab: Tab; label: strin
   ] },
 ];
 export const TABS: readonly Tab[] = MENU.flatMap((g) => g.screens.map((x) => x.tab));
+const titleOf = (t: Tab): string => MENU.flatMap((g) => g.screens).find((x) => x.tab === t)?.label ?? '';
 /** The screen a browser that remembers none opens on. */
 export const FIRST_TAB: Tab = 'strategy';
 export const asTab = (v: string): Tab => (TABS as readonly string[]).includes(v) ? (v as Tab) : 'desk';
@@ -686,9 +689,8 @@ export default function App() {
       <nav className="tabs" aria-label="Screens">
         {MENU.map((g) => (
           <div key={g.group} role="group" aria-label={g.group} className="tabs-group">
-            <span className="tabs-group-name" aria-hidden>{g.group}</span>
             {g.screens.map(({ tab: t, label, icon: Icon }) => (
-              <button key={t} type="button" className={tab === t ? 'on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => openTab(t)}>
+              <button key={t} type="button" className={tab === t ? 'on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => openTab(t)} title={label}>
                 <Icon aria-hidden /> <span>{label}</span>
                 {/* What is open on the whole desk -- every trading account's, as the header's Today is. */}
                 {t === 'trade' && headerDay && headerDay.open.length > 0 && <span className="pip">{headerDay.open.length}</span>}
@@ -700,10 +702,14 @@ export default function App() {
       </nav>
       <main className="screen">
 
+      {/* The screen's name, large, and whose account it is showing. */}
+      <div className="screen-head">
+        <h2 className="screen-title">{titleOf(tab)}</h2>
       {accountScreens && (
         <AccountTabs accounts={accountList} value={shown} onChange={setAccountChoice} withAll={withAll}
                      openCounts={openByAccount} openTotal={headerDay ? headerDay.open.length : null} />
       )}
+      </div>
       <Suspense fallback={<Loading />}>
       {accountScreens && !accountsKnown ? <Loading /> : tab === 'desk' ? (
         <div className="desk-shell">

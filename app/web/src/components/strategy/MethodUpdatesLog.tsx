@@ -6,6 +6,7 @@ import { getAccounts } from '@/api/accounts';
 import { usePoll } from '@/hooks/usePoll';
 import { usePersisted } from '@/hooks/usePersisted';
 import { dayLabel, moneyText } from '@/lib/market-report';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import { MethodTimeframes } from '@/components/strategy/MethodTimeframes';
 import { PickNow } from '@/components/strategy/PickNow';
@@ -253,10 +254,10 @@ export function MethodUpdatesLog({ compact = false, now = Date.now() }: { compac
 
       {/* What: the view, the kind of change, the strategy. */}
       <div className="flex flex-wrap items-center gap-1.5">
-        <div role="tablist" aria-label="View" className="inline-flex rounded-md border border-solid border-border p-0.5">
+        <div role="tablist" aria-label="View" className={segGroup()}>
           {VIEWS.map(({ v, label }) => (
             <button key={v} type="button" role="tab" aria-selected={view === v} onClick={() => setView(v)}
-                    className={cn('m-0 h-7 appearance-none rounded border-0 px-2.5 font-[inherit] text-[12px]', view === v ? 'bg-primary font-semibold text-primary-foreground' : 'bg-transparent text-muted-foreground')}>
+                    className={segItem(view === v)}>
               {label}
             </button>
           ))}

@@ -108,17 +108,17 @@ export function WinLossAnalysis({ rows, orders = [] }: WinLossAnalysisProps) {
     <div className="pnl-panel-card fold-host" data-folded={!open} role="region" aria-label="Win Loss Analysis">
       <div className="pnl-panel-header fold-head">
         <span className="inline-flex items-center gap-1"><FoldButton open={open} onToggle={() => setOpen(!open)} label="Win Loss Analysis" /><h2 className="pnl-panel-title">Win / Loss</h2></span>
-        <div className="pnl-pill-toggle" role="group" aria-label="View mode">
+        <div className="pnl-pill-toggle seg seg-sm" role="group" aria-label="View mode">
           <button
             type="button"
-            className={`pnl-pill-btn ${viewMode === 'count' ? 'active' : ''}`}
+            className={`pnl-pill-btn seg-item ${viewMode === 'count' ? 'active' : ''}`}
             onClick={() => setViewMode('count')}
           >
             Count
           </button>
           <button
             type="button"
-            className={`pnl-pill-btn ${viewMode === 'pnl' ? 'active' : ''}`}
+            className={`pnl-pill-btn seg-item ${viewMode === 'pnl' ? 'active' : ''}`}
             onClick={() => setViewMode('pnl')}
           >
             P&L

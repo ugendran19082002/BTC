@@ -23,12 +23,12 @@ export function Figure({ label, value, second, secondTone, tone, hint }: {
 }) {
   return (
     <div className="min-w-0" title={hint}>
-      <div className={cn('text-[10px] uppercase tracking-[0.6px] text-muted-foreground', hint && 'cursor-help')}>
+      <div className={cn('ui-figure-label text-[10px] uppercase tracking-[0.6px] text-muted-foreground', hint && 'cursor-help')}>
         {label}
       </div>
       <div
         className={cn(
-          'truncate text-[14px] font-semibold tabular-nums',
+          'ui-figure truncate text-[14px] font-semibold tabular-nums',
           tone === 'up' ? 'text-[var(--up)]'
             : tone === 'down' ? 'text-[var(--down)]'
             : tone === 'warn' ? 'text-[var(--warn)]'

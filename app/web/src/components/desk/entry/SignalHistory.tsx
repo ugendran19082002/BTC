@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { usePoll } from '@/hooks/usePoll';
 import { usePersisted } from '@/hooks/usePersisted';
 import { entrySignalsCsvUrl, getEntrySignals, type SignalFilter, type SignalSort } from '@/api/entry';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import type { EntryMode, EntrySignal, EntrySignalSummary, EntryTf } from '@/types/entry';
 import { SECS, atText, clockText, lag, useNow } from './clock';
@@ -253,7 +254,7 @@ export function SignalHistory() {
   useEffect(() => { if (data && page > 0 && page >= pages) setPage(pages - 1); }, [data, page, pages, setPage]);
   const set = (next: Partial<Filter>) => { setF((cur) => ({ ...DEFAULT, ...cur, ...next })); setPage(0); };
   const sortBy = (col: Filter['sort']) => set(f.sort === col ? { asc: !f.asc } : { sort: col, asc: false });
-  const chip = (on: boolean) => cn('px-2.5 py-1', on ? 'bg-primary font-semibold text-primary-foreground' : 'text-muted-foreground hover:bg-muted hover:text-foreground');
+  const chip = (on: boolean) => segItem(on);
   const aria = (col: Filter['sort']) => (f.sort === col ? (f.asc ? 'ascending' : 'descending') : 'none');
   const from = total ? page * f.size + 1 : 0;
   const to = Math.min(total, (page + 1) * f.size);
@@ -290,7 +291,7 @@ export function SignalHistory() {
       {/* The filters, each group named; on a phone they wrap, and the timeframes scroll inside their own row. */}
       <div className="mb-2 flex flex-wrap items-end gap-x-3 gap-y-2 text-[11.5px]">
         <Field label="Way">
-          <div role="group" aria-label="history way" className="inline-flex overflow-hidden rounded-md border border-border">
+          <div role="group" aria-label="history way" className={segGroup('sm')}>
             {(['all', 'single', 'mtf'] as const).map((m) => (
               <button key={m} type="button" aria-pressed={f.mode === m} onClick={() => set({ mode: m })} className={chip(f.mode === m)}>
                 {m === 'all' ? 'Both ways' : m === 'single' ? 'Without TF' : 'With TF'}
@@ -299,7 +300,7 @@ export function SignalHistory() {
           </div>
         </Field>
         <Field label="Timeframe" grow>
-          <div role="group" aria-label="history timeframe" className="flex max-w-full overflow-x-auto rounded-md border border-border [scrollbar-width:none]">
+          <div role="group" aria-label="history timeframe" className={segGroup('sm')}>
             {(['all', ...TFS] as const).map((t) => (
               <button key={t} type="button" aria-pressed={f.tf === t} onClick={() => set({ tf: t })} className={cn('shrink-0', chip(f.tf === t))}>
                 {t === 'all' ? 'All TF' : t}
@@ -308,7 +309,7 @@ export function SignalHistory() {
           </div>
         </Field>
         <Field label="Range">
-          <div role="group" aria-label="history range" className="inline-flex overflow-hidden rounded-md border border-border">
+          <div role="group" aria-label="history range" className={segGroup('sm')}>
             <button type="button" aria-pressed={f.today} onClick={() => set({ today: true })} className={chip(f.today)}>Today</button>
             <button type="button" aria-pressed={!f.today} onClick={() => set({ today: false })} className={chip(!f.today)}>All days</button>
           </div>
@@ -458,7 +459,7 @@ export function SignalHistory() {
           <span className="text-muted-foreground">{from}–{to} of {total}</span>
           <div className="flex items-center gap-1.5">
             <span className="text-muted-foreground">rows</span>
-            <div role="group" aria-label="rows per page" className="inline-flex overflow-hidden rounded border border-border">
+            <div role="group" aria-label="rows per page" className={segGroup('sm')}>
               {PAGE_SIZES.map((n) => (
                 <button key={n} type="button" aria-pressed={f.size === n} onClick={() => set({ size: n })} className={chip(f.size === n)}>{n}</button>
               ))}

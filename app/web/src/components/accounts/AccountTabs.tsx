@@ -1,5 +1,6 @@
 import { KeyRound, Layers } from 'lucide-react';
 import type { BrokerAccount } from '@/api/accounts';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 
 /**
@@ -25,21 +26,18 @@ export function AccountTabs({ accounts, value, onChange, withAll = true, openCou
   if (accounts.length === 0) return null;
   // The default first, then as they were added.
   const ordered = [...accounts].sort((a, b) => Number(b.isDefault) - Number(a.isDefault) || a.id - b.id);
-  const tab = (on: boolean) => cn(
-    'm-0 inline-flex h-9 shrink-0 appearance-none items-center gap-1.5 rounded-md border-0 px-3 font-[inherit] text-[12.5px]',
-    on ? 'bg-primary font-semibold text-primary-foreground' : 'bg-transparent text-muted-foreground hover:bg-muted hover:text-foreground',
-  );
+  const tab = (on: boolean) => segItem(on, 'shrink-0');
   // How many trades are open there (owner, 6 Oct 2026): the Positions badge is every account's, and each tab says its share.
-  const count = (n: number | null | undefined, on: boolean) => (n === null || n === undefined ? null : (
+  const count = (n: number | null | undefined) => (n === null || n === undefined ? null : (
     <span aria-label={`${n} open`}
           className={cn('rounded-full px-1.5 py-px text-[10.5px] font-semibold tabular-nums leading-tight',
-            on ? 'bg-black/15' : n > 0 ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-muted text-[var(--dim)]')}>
+            n > 0 ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-muted text-[var(--dim)]')}>
       {n}
     </span>
   ));
   return (
-    <div className="mb-3 flex min-w-0 flex-wrap items-center gap-2">
-      <div role="tablist" aria-label="Broker account" className="inline-flex max-w-full overflow-x-auto rounded-lg border border-solid border-border bg-[var(--panel)] p-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div role="tablist" aria-label="Broker account" className={segGroup('md', 'seg-tabs')}>
         {ordered.map((a) => (
           <button
             key={a.id} type="button" role="tab" aria-selected={value === a.id} className={tab(value === a.id)} onClick={() => onChange(a.id)}
@@ -47,7 +45,7 @@ export function AccountTabs({ accounts, value, onChange, withAll = true, openCou
           >
             {/* Which account is the default is the desk's own business -- which tab opens first -- and is not worn here (owner, 5 Oct 2026). */}
             <KeyRound size={13} aria-hidden /> {a.name}
-            {count(openCounts?.get(a.id), value === a.id)}
+            {count(openCounts?.get(a.id))}
             {!a.active && ' '}
             {!a.active && <span className="rounded-full border border-solid border-current px-1.5 py-[1px] text-[10px] opacity-80">off</span>}
           </button>
@@ -55,7 +53,7 @@ export function AccountTabs({ accounts, value, onChange, withAll = true, openCou
         {withAll && accounts.length > 1 && (
           <button type="button" role="tab" aria-selected={value === 'all'} className={tab(value === 'all')} onClick={() => onChange('all')}>
             <Layers size={13} aria-hidden /> All accounts
-            {count(openTotal, value === 'all')}
+            {count(openTotal)}
           </button>
         )}
       </div>

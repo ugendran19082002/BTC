@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import { REENTRY_DEFAULT, REENTRY_MAX_ENTRIES, type Reentry as Setting, type ReentryRule } from '@/types/strategy';
 
@@ -93,12 +94,10 @@ export function Reentry({ reentry, today = null, busy, onSave }: {
             </div>
             <div className={cn('mt-1.5 flex items-center gap-2 text-[12px]', !draft[kind].on && 'opacity-60')}>
               <span>Trades at once</span>
-              <div role="radiogroup" aria-label={`${label}: trades at once`} className="inline-flex overflow-hidden rounded border border-solid border-border">
+              <div role="radiogroup" aria-label={`${label}: trades at once`} className={segGroup('sm')}>
                 {ENTRIES.map((n) => (
                   <button key={n} type="button" role="radio" aria-checked={draft[kind].entries === n} disabled={busy} onClick={() => set(kind, 'entries', n)}
-                          className={cn('m-0 h-7 w-8 appearance-none border-0 font-[inherit] text-[12px] tabular-nums',
-                            n > 1 && 'border-l border-solid border-border',
-                            draft[kind].entries === n ? 'bg-primary font-semibold text-primary-foreground' : 'bg-[var(--bg)] text-foreground')}>
+                          className={segItem(draft[kind].entries === n, 'tabular-nums')}>
                     {n}
                   </button>
                 ))}

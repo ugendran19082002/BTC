@@ -33,14 +33,14 @@ export function Switch({
         checked={checked}
         onCheckedChange={onCheckedChange}
         className={cn(
-          'relative m-0 mt-0.5 inline-flex h-6 w-11 flex-none cursor-pointer appearance-none items-center rounded-full border-0 p-0 transition-colors',
+          'ui-switch relative m-0 mt-0.5 inline-flex h-6 w-11 flex-none cursor-pointer appearance-none items-center rounded-full border-0 p-0 transition-colors',
           'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
           checked ? 'bg-[var(--accent-fill)]' : 'bg-[var(--line)]',
         )}
       >
         <SwitchPrimitive.Thumb
           className={cn(
-            'block h-5 w-5 rounded-full bg-background shadow transition-transform',
+            'ui-switch-knob block h-5 w-5 rounded-full bg-background shadow transition-transform',
             checked ? 'translate-x-[22px]' : 'translate-x-[2px]',
           )}
         />

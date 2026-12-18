@@ -9,17 +9,25 @@ import { join, relative } from 'node:path';
  */
 const SRC = join(__dirname, '..');
 const css = readFileSync(join(SRC, 'styles.css'), 'utf8');
+/** The desk's own look (18 Dec 2026): its tokens over the shared ones, checked the same way. */
+const deskCss = readFileSync(join(SRC, 'desk.css'), 'utf8');
+/** The phone's own look (18 Dec 2026): its tokens over the shared ones, in each theme. */
+const phoneCss = readFileSync(join(SRC, 'components/mobile/phone.css'), 'utf8');
 
-function block(selector: string): Record<string, string> {
-  const at = css.indexOf(`${selector} {`);
+function block(selector: string, from = css): Record<string, string> {
+  const at = from.indexOf(`${selector} {`);
   if (at < 0) throw new Error(`no ${selector} block`);
-  const body = css.slice(at, css.indexOf('\n}', at));
+  const body = from.slice(at, from.indexOf('\n}', at));
   const out: Record<string, string> = {};
   for (const m of body.matchAll(/^\s*--([a-z0-9-]+):\s*([^;]+);/gm)) out[m[1]!] = m[2]!.trim();
   return out;
 }
 const dark = block(':root');
 const light = { ...dark, ...block(":root[data-theme='light']") };
+const deskDark = { ...dark, ...block(':root', deskCss) };
+const deskLight = { ...light, ...block(":root[data-theme='light']", deskCss) };
+const phoneDark = { ...dark, ...block(":root[data-view='phone']"), ...block(":root[data-view='phone']:not([data-theme='light'])", phoneCss) };
+const phoneLight = { ...light, ...block(":root[data-view='phone']"), ...block(":root[data-view='phone'][data-theme='light']"), ...block(":root[data-view='phone'][data-theme='light']", phoneCss) };
 const resolve = (t: Record<string, string>, v: string, depth = 0): string => {
   const ref = /^var\(--([a-z0-9-]+)\)$/.exec(v);
   return ref && depth < 5 ? resolve(t, t[ref[1]!]!, depth + 1) : v;
@@ -35,7 +43,7 @@ const contrast = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sor
 /** What is read, and how much it must stand out: 4.5:1 for words and numbers, 3:1 for a label never to be read closely. */
 const READ: [string, number][] = [['text', 4.5], ['muted', 4.5], ['up', 4.5], ['down', 4.5], ['warn', 4.5], ['accent', 4.5], ['buy', 4.5], ['time', 4.5], ['series', 4.5], ['dim', 3]];
 
-describe.each([['dark', dark], ['light', light]] as const)('the %s theme', (_name, t) => {
+describe.each([['dark', dark], ['light', light], ['desk dark', deskDark], ['desk light', deskLight], ['phone dark', phoneDark], ['phone light', phoneLight]] as const)('the %s theme', (_name, t) => {
   const c = (k: string) => resolve(t, t[k]!);
   it('[critical] every colour that is read stands out from the panel and the page', () => {
     for (const [k, min] of READ) {
@@ -81,6 +89,9 @@ it('[critical] the screens use the tokens: no colour of their own outside the fe
     let text = readFileSync(p, 'utf8');
     // styles.css: the token blocks are where colours belong.
     if (rel === 'styles.css') text = text.slice(text.indexOf("}", text.indexOf(":root[data-view='phone'][data-theme='light']")));
+    // desk.css: its two token blocks come first, before its rules.
+    if (rel === 'desk.css') text = text.slice(text.indexOf('/* ── Type'));
+    if (rel === 'components/mobile/phone.css') text = text.slice(text.indexOf('/* ── Shape'));
     text.split('\n').forEach((line, i) => {
       if (/^\s*(\*|\/\/|\/\*)/.test(line)) return;
       for (const m of line.matchAll(/#[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\b|#[0-9a-fA-F]{3}\b|rgba?\([^)]*\)/g)) {

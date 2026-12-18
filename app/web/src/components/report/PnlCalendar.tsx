@@ -111,17 +111,17 @@ export function PnlCalendar({
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="pnl-pill-toggle" role="group" aria-label="Calendar view mode">
+          <div className="pnl-pill-toggle seg seg-sm" role="group" aria-label="Calendar view mode">
             <button
               type="button"
-              className={`pnl-pill-btn ${viewMode === 'detailed' ? 'active' : ''}`}
+              className={`pnl-pill-btn seg-item ${viewMode === 'detailed' ? 'active' : ''}`}
               onClick={() => setViewMode('detailed')}
             >
               Detailed
             </button>
             <button
               type="button"
-              className={`pnl-pill-btn ${viewMode === 'compact' ? 'active' : ''}`}
+              className={`pnl-pill-btn seg-item ${viewMode === 'compact' ? 'active' : ''}`}
               onClick={() => setViewMode('compact')}
             >
               Heatmap

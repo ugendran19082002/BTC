@@ -53,7 +53,7 @@ export function Stat({ label, children, tone, onOpen, openLabel, sub }: {
   openLabel?: string;
 }) {
   return (
-    <div className={cn('min-w-0 rounded-md bg-muted px-2.5 py-2', onOpen && 'relative active:brightness-110')}>
+    <div className={cn('m-stat min-w-0 rounded-md bg-muted px-2.5 py-2', onOpen && 'relative active:brightness-110')}>
       {onOpen ? (
         <dt className="flex min-w-0 items-center justify-between gap-1 text-[11.5px] text-muted-foreground">
           <span className="truncate">{label}</span>
@@ -85,7 +85,7 @@ export function Stats({ children, cols = 2 }: { children: ReactNode; cols?: 2 | 
 export function Pill({ tone, children }: { tone: 'up' | 'down' | 'warn' | 'dim' | 'accent' | 'buy'; children: ReactNode }) {
   return (
     <span className={cn(
-      'inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold',
+      'm-pill inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold',
       tone === 'up' && 'bg-[var(--up-bg)] text-[var(--up)]',
       tone === 'down' && 'bg-[var(--down-bg)] text-[var(--down)]',
       tone === 'warn' && 'bg-[var(--warn-bg)] text-[var(--warn)]',
@@ -110,12 +110,12 @@ export function Segmented<T extends string>({ label, value, options, onChange, d
   return (
     // Each segment as wide as its word needs, the spare room shared out: five fit a 360px phone without one spilling.
     // Inside a narrower box -- a panel within a panel -- the last ones go to a second line instead of out of it.
-    <div role="radiogroup" aria-label={label} className="flex min-w-0 flex-wrap rounded-lg bg-muted p-1">
+    <div role="radiogroup" aria-label={label} className="m-seg flex min-w-0 flex-wrap rounded-lg bg-muted p-1">
       {options.map((o) => (
         <button
           key={o.key} type="button" role="radio" aria-checked={value === o.key} aria-label={o.spoken} onClick={() => onChange(o.key)}
           className={cn(
-            'h-10 flex-auto whitespace-nowrap rounded-md border-0 px-2 font-[inherit] text-[13.5px] font-semibold',
+            'm-seg-item h-10 flex-auto whitespace-nowrap rounded-md border-0 px-2 font-[inherit] text-[13.5px] font-semibold',
             dense && 'max-sm:px-1 max-sm:text-[12.5px]',
             value === o.key ? 'bg-[var(--chosen)] text-[var(--chosen-ink)]' : 'bg-transparent text-muted-foreground',
           )}
@@ -192,7 +192,7 @@ export function Chip({ on, onClick, children }: { on: boolean; onClick: () => vo
     <button
       type="button" aria-pressed={on} onClick={onClick}
       className={cn(
-        'h-10 shrink-0 whitespace-nowrap rounded-full border px-4 text-[14px] font-medium',
+        'm-chip h-10 shrink-0 whitespace-nowrap rounded-full border px-4 text-[14px] font-medium',
         on ? 'border-[var(--chosen-line)] bg-[var(--chosen-soft)] text-[var(--chosen-text)]' : 'border-border bg-transparent text-muted-foreground',
       )}
     >

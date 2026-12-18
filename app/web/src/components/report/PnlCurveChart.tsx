@@ -214,12 +214,12 @@ export function PnlCurveChart({ rows, status }: PnlCurveChartProps) {
         <div className="flex flex-wrap items-center gap-3">
           <span className="inline-flex items-center gap-1"><FoldButton open={open} onToggle={() => setOpen(!open)} label="P&L Curve Chart" /><h2 className="pnl-panel-title">P&L Curve</h2></span>
 
-          <div className="pnl-pill-toggle" role="group" aria-label="Curve timeframe">
+          <div className="pnl-pill-toggle seg seg-sm" role="group" aria-label="Curve timeframe">
             {(['Cumulative', 'Daily', 'Weekly', 'Monthly'] as const).map((m) => (
               <button
                 key={m}
                 type="button"
-                className={`pnl-pill-btn ${viewMode === m ? 'active' : ''}`}
+                className={`pnl-pill-btn seg-item ${viewMode === m ? 'active' : ''}`}
                 onClick={() => setViewMode(m)}
               >
                 {m}

@@ -10,7 +10,7 @@ export const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDi
     <div
       ref={ref}
       className={cn(
-        'rounded-lg border border-border bg-background p-3.5 sm:p-4',
+        'ui-card rounded-lg border border-border bg-background p-3.5 sm:p-4',
         'flex flex-col gap-0',
         className,
       )}
@@ -23,7 +23,7 @@ Card.displayName = 'Card';
 export function CardTitle({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
     <div className="mb-2.5 flex items-baseline justify-between gap-2">
-      <h2 className="m-0 text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted-foreground">
+      <h2 className="ui-card-title m-0 text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted-foreground">
         {children}
       </h2>
       {right}

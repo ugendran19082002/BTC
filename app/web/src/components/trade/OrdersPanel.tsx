@@ -24,6 +24,7 @@ import { SignalTag } from '@/components/trade/SignalTag';
 import {
   contractLabel, duration, inr, pnlTone, price, signedInr, signedUsd, stamp, usdToInr,
 } from '@/lib/format';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import { isLongTrade, longLevels } from '@/lib/long-exits';
 import { GroupTag } from '@/components/strategy/GroupTag';
@@ -433,7 +434,7 @@ export function OrdersPanel() {
         {/* Page limit selector (5, 10, 15, 25, All, default 10) */}
         <div className="flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
           <span className="text-[var(--dim)]">Limit:</span>
-          <div className="inline-flex rounded-md border border-border bg-muted/60 p-0.5" role="group" aria-label="Page limit">
+          <div className={segGroup('sm')} role="group" aria-label="Page limit">
             {[5, 10, 15, 25, 0].map((limit) => (
               <button
                 key={limit}
@@ -442,12 +443,7 @@ export function OrdersPanel() {
                   setPageSize(limit);
                   setPage(1);
                 }}
-                className={cn(
-                  'rounded px-2 py-0.5 text-[11px] font-medium transition-colors',
-                  (pageSize === limit || (limit === 0 && pageSize === 0))
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground',
-                )}
+                className={segItem(pageSize === limit)}
               >
                 {limit === 0 ? 'All' : limit}
               </button>

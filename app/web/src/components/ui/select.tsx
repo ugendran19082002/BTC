@@ -31,7 +31,7 @@ export function Select({
       <RS.Trigger
         aria-label={ariaLabel}
         className={cn(
-          'flex h-8 w-full items-center justify-between gap-2 rounded-md',
+          'ui-select flex h-8 w-full items-center justify-between gap-2 rounded-md',
           'border border-border bg-[var(--bg)] px-2.5 text-[13px] font-mono text-foreground',
           'focus:outline-none focus:ring-1 focus:ring-ring',
           'data-[placeholder]:text-muted-foreground',
@@ -47,7 +47,7 @@ export function Select({
           position="popper"
           sideOffset={4}
           className={cn(
-            'z-50 max-h-[min(70vh,420px)] overflow-hidden rounded-md border border-border',
+            'ui-menu z-50 max-h-[min(70vh,420px)] overflow-hidden rounded-md border border-border',
             'bg-[var(--panel)] shadow-lg',
             // match the trigger so a long option never widens the page
             'w-[var(--radix-select-trigger-width)]',

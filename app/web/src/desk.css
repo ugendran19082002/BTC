@@ -1,0 +1,380 @@
+/*
+ * The desk's look (18 Dec 2026, owner: "IOS OS maari ... full entire ui upgrade", with two reference screens): a soft
+ * grey canvas, white cards with large corners and no outlines, pills for what is pressed, one violet accent, large
+ * light figures, and the menu floating at the top of the page.
+ *
+ * Loaded by App.tsx only, so the phone app (/m) never has it and keeps its own look. It changes no component: the
+ * shared parts carry names (`ui-card`, `ui-btn`, `seg` ...) and the tokens do the rest, so a screen is dressed once,
+ * here. Every colour that is read is checked against its ground in `test/theme-contrast.test.ts`.
+ */
+@font-face {
+  font-family: 'Inter Desk'; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url('./assets/fonts/inter-latin-ext-wght-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Inter Desk'; font-style: normal; font-display: swap; font-weight: 100 900;
+  src: url('./assets/fonts/inter-latin-wght-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ── Tokens: dark ─────────────────────────────────────────────────────────── */
+:root {
+  --bg: #0b0b0f;
+  --panel: #17181d;
+  --panel-2: #202127;
+  --panel-3: #2b2c34;
+  --line: #2c2d35;
+  --line-soft: #232429;
+  --edge: #ffffff0a;
+  --text: #f4f4f7;
+  --muted: #a3a6b3;
+  --dim: #7b7e8c;
+  --up: #34d17f;
+  --down: #ff6472;
+  --warn: #f5bd4b;
+  --buy: #6ba6ff;
+  --accent: #b7a2ff;
+  --accent-fill: #7350ea;
+  --accent-ink: #ffffff;
+  --accent-soft: color-mix(in srgb, var(--accent) 15%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 42%, transparent);
+  --ce: var(--up);
+  --pe: var(--down);
+  --up-bg: #12281d;
+  --down-bg: #301820;
+  --warn-bg: #2c2415;
+  --well: #202127;
+  --ring: #b7a2ff99;
+  --violet: #b7a2ff;
+  --shadow-lift: 0 1px 2px #00000040, 0 14px 34px -22px #000000b3;
+  /* What floats: the menu, a raised segment, a switch's knob. */
+  --raised: #34353f;
+  --glass: color-mix(in srgb, #1d1e24 82%, transparent);
+  --float: 0 1px 2px #00000066, 0 12px 32px -14px #000000cc;
+  --knob: #ffffff;
+
+  --r: 7px;
+  --r-sm: 8px;
+  --r-md: 11px;
+  --r-lg: 15px;
+  --r-xl: 22px;
+  --r-2xl: 28px;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter Desk", "Segoe UI", system-ui, sans-serif;
+  /* Figures in the same font, each digit one width, so a column still lines up. */
+  --font-num: var(--font-ui);
+  --caps: none;
+}
+
+/* ── Tokens: light, the reference's own ground ────────────────────────────── */
+:root[data-theme='light'] {
+  --bg: #eef0f4;
+  --panel: #ffffff;
+  --panel-2: #f4f5f8;
+  --panel-3: #e8eaef;
+  --line: #e4e6ec;
+  --line-soft: #eff0f4;
+  --edge: #ffffff00;
+  --text: #15171c;
+  --muted: #5a606d;
+  --dim: #70767f;
+  --up: #04774a;
+  --down: #c2213a;
+  --warn: #8f5500;
+  --buy: #1a5fd0;
+  --accent: #6240d8;
+  --accent-fill: #7350ea;
+  --accent-ink: #ffffff;
+  --accent-soft: color-mix(in srgb, #8b6cf6 14%, transparent);
+  --accent-line: color-mix(in srgb, #8b6cf6 45%, transparent);
+  --ce: var(--up);
+  --pe: var(--down);
+  --up-bg: #e6f6ee;
+  --down-bg: #fdecef;
+  --warn-bg: #fdf3df;
+  --well: #f4f5f8;
+  --ring: #7350ea80;
+  --violet: #6240d8;
+  --shadow-lift: 0 1px 2px #15171c08, 0 12px 30px -24px #15171c40;
+  --raised: #ffffff;
+  --glass: color-mix(in srgb, #ffffff 82%, transparent);
+  --float: 0 1px 2px #15171c12, 0 10px 28px -14px #15171c3d;
+}
+
+/*
+ * Every rule below is written under `:root:root`: the screens' own stylesheets arrive later, with their chunks, and a
+ * plain selector of theirs would win over one here by coming last. Two pseudo-classes outrank their one- and
+ * two-class rules whatever the order. The tokens are not prefixed: they are only ever set here and in styles.css.
+ */
+/* ── Type ─────────────────────────────────────────────────────────────────── */
+:root:root body { font-family: var(--font-ui); font-size: 13px; letter-spacing: -0.006em; -webkit-font-smoothing: antialiased; }
+:root:root td, :root:root th, :root:root .tabular-nums, :root:root .mono { font-variant-numeric: tabular-nums; }
+/* Headings and labels in sentence case: small capitals read as a terminal, not as an app. */
+:root:root .uppercase { text-transform: none; letter-spacing: 0; }
+:root:root .ui-card-title, :root:root .card h2 { font-size: 16px; font-weight: 600; letter-spacing: -0.02em; text-transform: none; color: var(--text); }
+:root:root th, :root:root .logtable th { font-size: 11.5px; letter-spacing: 0; }
+
+/* ── The page ─────────────────────────────────────────────────────────────── */
+:root:root .app { padding: 14px 18px 48px; }
+:root:root .shell { display: block; }
+:root:root .screen { display: flow-root; }
+
+:root:root header.top { margin: 0 0 12px; padding: 0 4px; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow: visible; gap: 14px; }
+:root:root header.top h1 { font-size: 18px; font-weight: 650; letter-spacing: -0.03em; }
+:root:root header.top .sub { font-size: 12px; }
+:root:root .btc-logo.sm { width: 34px; height: 34px; border-radius: 11px; font-size: 20px; font-family: system-ui, sans-serif; }
+:root:root header.top .top-row-2 { gap: 10px; }
+
+/* The price and the day: the two figures the desk is opened for, as two white pills. */
+:root:root .liveprice, :root:root .today-pnl { min-height: 42px; padding: 0 16px; border: 0; border-radius: 999px; background: var(--panel); box-shadow: var(--shadow-lift); align-items: center; }
+:root:root .liveprice b { font-size: 19px; font-weight: 500; letter-spacing: -0.03em; }
+:root:root .liveprice > span { font-size: 12px; }
+:root:root .liveprice .liveprice-age { font-size: 11.5px; }
+:root:root .liveprice > .up, :root:root .liveprice > .down { padding: 3px 9px; border-radius: 999px; font-weight: 550; }
+:root:root .liveprice > .up { background: var(--up-tint); }
+:root:root .liveprice > .down { background: var(--down-tint); }
+:root:root .liveprice .since { color: inherit; opacity: 0.75; }
+:root:root .liveprice.is-stale { box-shadow: inset 0 0 0 1.5px var(--warn); }
+:root:root .today-pnl { cursor: pointer; transition: box-shadow 0.2s; }
+:root:root .today-pnl:hover { box-shadow: var(--float); }
+:root:root .today-pnl .label { font-size: 12px; letter-spacing: 0; color: var(--muted); }
+:root:root .today-pnl .value { font-size: 19px; font-weight: 550; letter-spacing: -0.03em; }
+
+/* The round buttons at the right, and the two switches beside them. */
+:root:root header.top .top-actions a, :root:root header.top .top-actions button { border: 0; box-shadow: var(--shadow-lift); }
+:root:root header.top .top-actions .rounded-full { width: 42px; height: 42px; background: var(--panel); transition: transform 0.15s, box-shadow 0.2s; }
+:root:root header.top .top-actions .rounded-full:hover { box-shadow: var(--float); }
+:root:root .alertswitch { min-height: 42px; padding: 0 15px; border: 0; border-radius: 999px; background: var(--panel); font-size: 12.5px; }
+:root:root .mode-live, :root:root .mode-paper { min-height: 42px; padding: 0 16px; border-radius: 999px; font-size: 13px; }
+:root:root header.top .top-actions .mode-live { box-shadow: 0 8px 20px -10px var(--down); }
+
+/* ── The menu: a floating bar at the top, in the middle, that stays as the page scrolls ───────────────────────────── */
+:root:root .tabs {
+  position: sticky; top: 8px; z-index: 30; display: flex; flex-flow: row nowrap; align-items: center; justify-content: center; gap: 2px;
+  width: fit-content; max-width: 100%; max-height: none; margin: 0 auto 18px; padding: 5px; overflow: visible;
+  border: 0; border-radius: 999px; background: var(--glass); box-shadow: var(--float), inset 0 0 0 1px var(--edge);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
+}
+:root:root .tabs-group, :root:root .tabs-group + .tabs-group { display: flex; flex-flow: row nowrap; gap: 2px; margin: 0; padding: 0; border: 0; }
+:root:root .tabs-group + .tabs-group::before { content: ''; align-self: center; width: 1px; height: 18px; margin: 0 5px; background: var(--line); }
+:root:root .tabs button, :root:root .tabs button.on { border: 0; box-shadow: none; }
+:root:root .tabs button {
+  position: relative; flex-direction: row; gap: 7px; min-height: 40px; padding: 0 13px; border-radius: 999px;
+  color: var(--muted); font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; transition: color 0.15s, background 0.15s;
+}
+:root:root .tabs button svg { width: 16px; height: 16px; stroke-width: 1.9; }
+:root:root .tabs button:hover { color: var(--text); background: var(--hover); }
+:root:root .tabs button.on { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px #0000001f, 0 4px 12px -6px #00000033; }
+:root:root .tabs button.on svg { color: var(--accent); }
+:root:root .tabs button .pip { position: static; min-width: 18px; height: 18px; margin: 0 0 0 1px; background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 650; }
+:root:root .tabs button .pip.pip-bad { background: var(--down-fill); color: #fff; }
+/* Less room: the name under its icon, then a smaller one. Every screen stays in sight at every width. */
+@media (max-width: 1379px) {
+  :root:root .tabs button { gap: 6px; padding: 0 10px; font-size: 12.5px; }
+  :root:root .tabs button svg { display: none; }
+  :root:root .tabs button.on svg { display: block; }
+}
+@media (max-width: 1119px) {
+  :root:root .tabs { border-radius: 24px; }
+  :root:root .tabs-group + .tabs-group::before { display: none; }
+  :root:root .tabs button { flex-direction: column; gap: 4px; min-width: 56px; min-height: 48px; padding: 6px 7px; border-radius: 19px; font-size: 10.5px; }
+  :root:root .tabs button svg { display: block; width: 18px; height: 18px; }
+  :root:root .tabs button .pip { position: absolute; top: 2px; left: calc(50% + 5px); min-width: 16px; height: 16px; font-size: 10px; background: var(--accent-fill); color: var(--accent-ink); }
+}
+/* A phone, or a window as narrow: a dock floating over the foot of the page, where the thumb is. */
+@media (max-width: 760px) {
+  :root:root .app { padding: 10px 10px 150px; }
+  :root:root .tabs {
+    position: fixed; inset: auto 8px calc(8px + env(safe-area-inset-bottom)) 8px; z-index: 40; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+    width: auto; margin: 0; padding: 6px; gap: 2px; border-radius: 28px;
+  }
+  :root:root .tabs-group, :root:root .tabs-group + .tabs-group { display: contents; }
+  :root:root .tabs button { min-width: 0; min-height: 50px; padding: 6px 2px; border-radius: 20px; font-size: 10px; line-height: 1.15; text-align: center; white-space: normal; }
+  :root:root .tabs button.on { color: var(--text); background: var(--raised); box-shadow: 0 1px 3px #0000001f; }
+  :root:root .tabs button.on::before { display: none; }
+}
+
+/* The screen's name, large, and whose account it is showing. */
+:root:root .screen-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; margin: 0 4px 14px; min-height: 44px; }
+:root:root .screen-title { margin: 0; font-size: 30px; font-weight: 650; letter-spacing: -0.04em; line-height: 1.1; color: var(--text); }
+@media (max-width: 760px) { :root:root .screen-title { font-size: 25px; } :root:root .screen-head { min-height: 0; margin-bottom: 10px; } }
+
+/* ── Segments: one of these ───────────────────────────────────────────────── */
+:root:root .seg { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 3px; overflow: auto hidden; border: 0; border-radius: 999px; background: var(--panel-2); scrollbar-width: none; }
+:root:root .seg::-webkit-scrollbar { display: none; }
+:root:root .seg.flex-wrap { border-radius: 20px; overflow: visible; }
+:root:root .seg-item, :root:root button.seg-item {
+  display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 6px; min-width: 34px; height: 32px; margin: 0; padding: 0 13px; border: 0; border-radius: 999px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; transition: color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+:root:root .seg-item:hover { color: var(--text); }
+:root:root .seg-item:disabled { cursor: not-allowed; opacity: 0.5; }
+:root:root .seg-item.is-on, :root:root .seg-item.active, :root:root .seg-item[data-state='on'] { background: var(--raised); color: var(--text); font-weight: 600; box-shadow: 0 1px 3px #00000021, 0 3px 8px -4px #0000002e; }
+:root:root .seg-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:root:root .seg-sm .seg-item { min-width: 28px; height: 26px; padding: 0 10px; font-size: 12px; }
+/* On the canvas rather than in a card: the track is the card. */
+:root:root .seg-tabs { padding: 4px; background: var(--panel); box-shadow: var(--shadow-lift); }
+:root:root .seg-tabs .seg-item { height: 36px; padding: 0 15px; font-size: 13px; }
+:root:root .seg-tabs .seg-item.is-on { background: var(--accent-fill); color: var(--accent-ink); box-shadow: 0 6px 16px -8px var(--accent-fill); }
+:root:root .seg-tabs .seg-item.is-on > .rounded-full { background: color-mix(in srgb, #fff 20%, transparent); color: inherit; }
+
+/* ── Cards ────────────────────────────────────────────────────────────────── */
+:root:root .ui-card, :root:root .card, :root:root .bar, :root:root .chain, :root:root .ov-panel, :root:root .live-chain, :root:root .live-signal-strategies, :root:root .setting-card, :root:root .settings-nav, :root:root .fold-host.rounded-xl, :root:root .desk-header, :root:root .pnl-panel-card, :root:root .pnl-kpi-card {
+  border: 0; border-radius: var(--r-xl); background: var(--panel); box-shadow: var(--shadow-lift);
+}
+:root:root .ui-card, :root:root .card { padding: 18px 20px 20px; }
+:root:root .ui-card .ui-card, :root:root .card .ui-card, :root:root .card .card { box-shadow: none; padding: 0; background: transparent; }
+@media (max-width: 760px) { :root:root .ui-card, :root:root .card { padding: 14px; } }
+
+/* ── What is pressed and typed into ───────────────────────────────────────── */
+:root:root .ui-btn { border-radius: 999px; font-weight: 550; transition: background 0.15s, box-shadow 0.15s, transform 0.1s; }
+:root:root .ui-btn.h-7 { height: 32px; padding-inline: 14px; font-size: 12.5px; }
+:root:root .ui-btn.h-8 { height: 36px; padding-inline: 16px; }
+:root:root .ui-btn-default { background: var(--accent-fill); color: var(--accent-ink); }
+:root:root .ui-btn-default:hover { opacity: 1; box-shadow: 0 8px 18px -10px var(--accent-fill); filter: brightness(1.06); }
+:root:root .ui-btn-outline { border: 0; background: var(--panel-2); }
+:root:root .ui-btn-outline:hover { background: var(--panel-3); }
+:root:root :is(.ui-btn, :root:root .tabs button, :root:root .seg-item, :root:root .top-actions button):active:not(:disabled) { transform: scale(0.97); }
+:root:root .ui-input, :root:root .ui-select, :root:root .ov-select, :root:root .pnl-select, :root:root .field input, :root:root .field select { border: 1px solid transparent; border-radius: var(--r-md); background: var(--panel-2); }
+:root:root .ui-input:hover, :root:root .ui-select:hover { border-color: var(--line); }
+:root:root .ui-select, :root:root .ov-select, :root:root .pnl-select { border-radius: 999px; padding-inline: 14px; }
+:root:root .ui-select.h-8 { height: 36px; }
+:root:root .ui-menu { padding: 5px; border-color: var(--line); border-radius: 18px; box-shadow: var(--float); }
+:root:root .ui-menu [role='option'] { padding: 8px 10px; border-radius: 12px; }
+:root:root [data-radix-popper-content-wrapper] > * { border-radius: 18px; }
+/* iOS's own switch: green for on is the platform's, and here green is money -- so the accent. */
+:root:root .ui-switch { width: 46px; height: 28px; background: var(--panel-3); }
+:root:root .ui-switch[data-state='checked'] { background: var(--accent-fill); }
+:root:root .ui-switch-knob { width: 24px; height: 24px; background: var(--knob); box-shadow: 0 2px 5px #00000040; }
+:root:root .ui-switch[data-state='checked'] .ui-switch-knob { transform: translateX(20px); }
+:root:root .ui-fold, :root:root .ui-close { border-radius: 999px; background: var(--panel-2); }
+:root:root .ui-close { width: 32px; height: 32px; }
+
+/* ── Sheets ───────────────────────────────────────────────────────────────── */
+:root:root .ui-scrim { background: #0000004d; -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
+:root:root .ui-sheet { border: 0; border-radius: 28px 28px 0 0; box-shadow: 0 30px 80px -20px #00000073; }
+:root:root .ui-sheet > div:first-of-type + div { padding: 18px 20px 10px; }
+@media (min-width: 640px) { :root:root .ui-sheet { border-radius: 28px; } }
+
+/* ── Figures ──────────────────────────────────────────────────────────────── */
+:root:root .ui-figure-label { font-size: 12px; }
+:root:root .ui-figure { font-size: 17px; font-weight: 550; letter-spacing: -0.02em; }
+
+/* ── A screen's own header, inside its card ───────────────────────────────── */
+:root:root .desk-section-header { margin: 0 0 14px; padding: 0; border: 0; border-radius: 0; background: transparent; }
+:root:root .desk-section-icon { width: 42px; height: 42px; border-radius: 14px; box-shadow: none; }
+:root:root .desk-section-title { font-size: 18px; font-weight: 600; letter-spacing: -0.03em; }
+:root:root .desk-section-subtitle { font-size: 12.5px; }
+:root:root .desk-badge-pill { border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 550; }
+
+/* ── Tables ───────────────────────────────────────────────────────────────── */
+:root:root th, :root:root td { border-bottom-color: var(--line-soft); }
+:root:root th { font-weight: 500; color: var(--muted); }
+:root:root td { padding-block: 7px; }
+:root:root tbody tr { transition: background 0.12s; }
+:root:root .scroll { border: 0; border-radius: var(--r-lg); background: var(--panel); }
+:root:root .scroll table th { background: var(--panel-2); }
+
+/* ── The Live screen ──────────────────────────────────────────────────────── */
+/* Its name is the screen's title, over it. */
+:root:root .desk-root { padding: 0; background: transparent; font-family: inherit; }
+:root:root .desk-header { padding: 12px 18px; margin-bottom: 14px; }
+:root:root .desk-logo-box { display: none; }
+:root:root .desk-live-badge { border: 0; text-transform: none; padding: 6px 12px; font-size: 12px; }
+:root:root .desk-expiry-pill { border: 0; background: transparent; padding: 0; font-size: 13px; }
+:root:root .desk-expiry-countdown { border: 0; border-radius: 999px; padding: 5px 11px; }
+:root:root .ov, :root:root .ov-main, :root:root .ov-col, :root:root .desk-shell .ov-main, :root:root .desk-shell .ov-col { gap: 14px; }
+:root:root .ov-panel-head { padding: 15px 20px 10px; border-bottom: 0; }
+:root:root .ov-panel-head h3 { font-size: 16px; letter-spacing: -0.02em; }
+:root:root .ov-panel-body { padding: 4px 20px 18px; }
+:root:root .ov-row-bar, :root:root .ov-prob-track { height: 8px; border-radius: 999px; }
+:root:root .ov-trigger-bar { height: 7px; border-radius: 999px; background: var(--panel-3); }
+:root:root .ov-trigger-bar > i { border-radius: 999px; }
+:root:root .ov-pc-tile { border: 0; border-radius: var(--r-lg); background: var(--panel-2); padding: 12px; }
+:root:root .live-chain { margin-top: 14px !important; padding: 20px !important; }
+:root:root .chain-bar { border: 0 !important; border-radius: var(--r-lg) !important; background: var(--panel-2) !important; }
+:root:root .chain-chip { border: 0 !important; border-radius: 999px !important; background: var(--panel) !important; min-height: 34px; padding: 0 14px !important; font-size: 12.5px !important; }
+:root:root .chain-chip:hover { background: var(--panel-3) !important; }
+:root:root .chain-chip.on { background: var(--accent-fill) !important; color: var(--accent-ink) !important; }
+:root:root .chain-bar .seg { background: var(--panel); }
+:root:root .chain-bar .seg-item.is-on, :root:root .chain-bar .seg-item[data-state='on'] { background: var(--panel-3); }
+:root:root .chain { box-shadow: none; }
+:root:root td.sigcol button, :root:root td.sigcol span { border-radius: 999px; }
+:root:root .zerobar, :root:root .scorebar { height: 5px; border-radius: 999px; }
+
+/* ── P&L ──────────────────────────────────────────────────────────────────── */
+:root:root .pnl-kpi-strip, :root:root .pnl-analytics-row, :root:root .pnl-charts-row { gap: 14px; margin-bottom: 14px; }
+:root:root .pnl-chart-full { margin-bottom: 14px; }
+:root:root .app .pnl-kpi-card { min-height: 104px; padding: 16px 18px; border: 0; border-radius: var(--r-xl); background: var(--panel); }
+:root:root .app .pnl-kpi-card:hover { box-shadow: var(--float); transform: none; }
+:root:root .app .pnl-kpi-label { font-size: 12.5px; letter-spacing: 0; }
+:root:root .app .pnl-kpi-val { font-size: 23px; font-weight: 500; letter-spacing: -0.04em; }
+:root:root .app .pnl-kpi-badge { padding: 3px 8px; border-radius: 999px; }
+:root:root .app .pnl-panel-card { padding: 20px; border: 0; border-radius: var(--r-xl); background: var(--panel); }
+:root:root .app .pnl-panel-title { font-size: 16px; letter-spacing: -0.02em; }
+:root:root .app .pnl-perf-tile { padding: 13px 15px; border: 0; border-radius: var(--r-lg); background: var(--panel-2); }
+:root:root .app .pnl-perf-label { font-size: 12px; }
+:root:root .app .pnl-perf-val { font-size: 19px; font-weight: 500; letter-spacing: -0.03em; }
+:root:root .app .pnl-select { border: 0; border-radius: 999px; padding: 7px 14px; background: var(--panel-2); font-size: 12.5px; }
+:root:root .app .pnl-pill-toggle { padding: 3px; gap: 2px; border: 0; border-radius: 999px; background: var(--panel-2); }
+:root:root .app .pnl-pill-btn { padding: 0 11px; border-radius: 999px; font-size: 12px; }
+:root:root .app .pnl-pill-btn.active { background: var(--raised); color: var(--text); box-shadow: 0 1px 3px #00000021, 0 3px 8px -4px #0000002e; }
+/* A chart's reading: a dark pill over it, as in the reference. */
+:root:root .pnl-tooltip-box { border: 0; border-radius: 16px; box-shadow: var(--float); }
+/* The calendar: rounded cells on a soft ground. */
+:root:root .app .pnl-month { padding: 16px; border: 0; border-radius: var(--r-xl); background: var(--panel-2); }
+:root:root .app .pnl-month-header { border-bottom: 0; }
+:root:root .app .pnl-month-label { font-size: 14px; font-weight: 600; letter-spacing: -0.02em; }
+:root:root .app .pnl-month-net-badge { border: 0; border-radius: 999px; padding: 4px 10px; }
+:root:root .app .pnl-cal-toolbar { border-bottom: 0; }
+:root:root .app .pnl-cal-nav-btn { width: 32px; height: 32px; border: 0; border-radius: 999px; background: var(--panel-2); }
+:root:root .app .mode-detailed .pnl-day, :root:root .app .pnl-week-total { border-radius: 13px; }
+:root:root .app .mode-detailed .pnl-day { padding: 6px; }
+:root:root .app .pnl-day { border-color: transparent; box-shadow: none; }
+:root:root .app .pnl-day.none { border-style: solid; background: color-mix(in srgb, var(--panel) 60%, transparent); }
+:root:root .app .pnl-week-total { border: 0; background: transparent; }
+:root:root .app .pnl-day-inspector { border: 0; border-radius: var(--r-lg); box-shadow: none; background: var(--panel-2); }
+:root:root .app .pnl-info-banner { border: 0; border-radius: var(--r-lg); background: var(--accent-soft); }
+
+/* ── Settings ─────────────────────────────────────────────────────────────── */
+:root:root .settings-head { padding: 0 4px; margin-bottom: 14px; border: 0; background: transparent; }
+:root:root .settings-head-icon { width: 42px; height: 42px; border-radius: 14px; }
+:root:root .settings-body, :root:root .settings-grid, :root:root .setting-stack { gap: 14px; }
+:root:root .settings-nav { gap: 3px; padding: 8px; border-radius: 24px; }
+:root:root .settings-nav button { padding: 10px 13px; border: 0; border-radius: 17px; }
+:root:root .settings-nav button[aria-current] { background: var(--accent-soft); }
+:root:root .setting-card { padding: 20px; }
+:root:root .setting-card-title { font-size: 16px; letter-spacing: -0.02em; }
+:root:root .setting-fields .desk-badge-pill, :root:root .glance .desk-badge-pill { border-radius: var(--r-lg); }
+:root:root .setting-fields .desk-badge-pill { padding: 10px 14px; }
+/* One list, a hairline between its rows, as Settings on a phone. */
+:root:root .setting-row { border: 0; border-radius: var(--r-lg); background: var(--panel-2); }
+:root:root .setting-row-trigger { min-height: 50px; padding: 11px 38px 11px 16px; border-radius: var(--r-lg); }
+:root:root .setting-row-chevron { top: 18px; }
+:root:root .setting-row-body { padding: 4px 16px 16px; }
+:root:root .glance { gap: 8px 20px; margin-bottom: 14px; padding: 12px 16px; border: 0; border-radius: var(--r-lg); background: var(--panel-2); font-size: 13px; }
+
+/* ── Inside a card: grey tiles, not boxes in a box ────────────────────────────
+   A box drawn with the plain line, inside a card, becomes a soft grey tile, as the reference's are. A box with a
+   coloured edge (a strategy that is on, a warning) keeps it: that edge is saying something. */
+:root:root :is(.ui-card, .card, .setting-card, .live-signal-strategies, .ov-panel) :is(div, section, li, article, fieldset, dl):is(.border-border, .border-\[var\(--line\)\]):is(.rounded, .rounded-md, .rounded-lg, .rounded-xl):not(.border-dashed):not(.ui-card) {
+  border-color: transparent; background: var(--panel-2);
+}
+:root:root :is(.ui-card, .card, .setting-card, .live-signal-strategies) :is(div, section, li, article):is(.rounded, .rounded-md, .rounded-lg, .rounded-xl).border-solid:is(.border-border, .border-\[var\(--line\)\]) .border-border:is(.rounded-md, .rounded-lg) { background: var(--panel); }
+
+/* A narrow window: the price and the day share one row under the name and the switches. */
+@media (max-width: 719px) {
+  :root:root header.top .top-row-2 { flex-wrap: nowrap; gap: 8px; }
+  :root:root .liveprice, :root:root .today-pnl { min-height: 38px; padding: 0 12px; }
+  :root:root .liveprice b, :root:root .today-pnl .value { font-size: 16px; }
+  :root:root .liveprice > .up, :root:root .liveprice > .down { padding: 2px 7px; }
+  :root:root header.top .top-actions .rounded-full, :root:root .mode-live, :root:root .mode-paper, :root:root .alertswitch { min-height: 38px; height: 38px; }
+  :root:root header.top .top-actions .rounded-full { width: 38px; }
+}
+
+/* The screens' own fields and lists (a time, a choice of a few): the same soft well as the shared field, no outline. */
+:root:root .app :is(select, input:not([type='checkbox']):not([type='radio']):not([type='range'])):not(.ui-input):not(.absolute) {
+  border-color: transparent; border-radius: var(--r-md); background-color: color-mix(in srgb, var(--text) 5%, var(--panel)); color: var(--text);
+}
+:root:root .app :is(select, input):not(.ui-input):hover { border-color: var(--line); }
+:root:root .app :is(select, input):not(.ui-input):focus-visible { border-color: var(--accent); outline: 2px solid var(--accent-soft); outline-offset: 0; }

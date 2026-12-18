@@ -4,6 +4,7 @@ import { usePoll } from '@/hooks/usePoll';
 import { usePersisted } from '@/hooks/usePersisted';
 import { getEntryAlerts, getEntryBoard, getEntryRecord } from '@/api/entry';
 import { Switch } from '@/components/ui/switch';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import type { EntryMode, EntryTf, MethodRead, TimeframeRow } from '@/types/entry';
 import { EntryGrid } from './EntryGrid';
@@ -164,10 +165,10 @@ export function EntrySection({ desk, onTimeframes, belowHeader, bottom }: {
             <PriceStrip perp={ltp?.price ?? null} mark={board?.quote?.mark ?? null} index={board?.quote?.index ?? null} />
           </div>
           <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center sm:gap-3">
-            <div role="group" aria-label="entry view" className="col-span-2 inline-flex overflow-hidden rounded-md border border-border text-[12px] sm:col-span-1">
+            <div role="group" aria-label="entry view" className={segGroup('md', 'col-span-2 sm:col-span-1')}>
               {(['panels', 'grid'] as const).map((v) => (
                 <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)}
-                        className={cn('flex-1 px-3 py-1.5 font-semibold sm:flex-none', view === v ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted')}>
+                        className={segItem(view === v, 'flex-1 sm:flex-none')}>
                   {v === 'panels' ? 'Side by side' : 'Charts'}
                 </button>
               ))}

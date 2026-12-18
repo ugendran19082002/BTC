@@ -27,6 +27,7 @@ export const Button = React.forwardRef<
     ref={ref}
     className={cn(
       RESET,
+      'ui-btn', `ui-btn-${variant}`,
       'inline-flex items-center justify-center gap-1.5 rounded-md font-medium',
       'transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
       'disabled:pointer-events-none disabled:opacity-50 whitespace-nowrap',

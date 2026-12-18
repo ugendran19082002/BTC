@@ -1,0 +1,175 @@
+/*
+ * The phone's look (18 Dec 2026, owner: "IOS OS mobile maari", with a reference app's screens -- its frame, corners,
+ * spacing and bar, not its content). The colours are the phone's own, made firmer: the light page a true grey under
+ * white cards with a hairline round each, the dark one iOS's black with its grey cards. The tab bar floats over the
+ * foot of the page, a dark pill, the screen you are on a white pill with its name, the others round icons.
+ *
+ * Loaded by MobileApp only. The tokens are under `[data-view='phone']` (set on the root while the phone is up) and
+ * checked in `test/theme-contrast.test.ts`; the rules are under `:root:root .m-phone` so a screen's own classes
+ * never win over them, and under `:root[data-view='phone']` for the sheets that open outside the frame.
+ */
+
+/* ── Tokens: dark, iOS's own greys ───────────────────────────────────────── */
+:root[data-view='phone']:not([data-theme='light']) {
+  --bg: #000000;
+  --panel: #1c1c1e;
+  --panel-2: #2c2c2e;
+  --panel-3: #3a3a3c;
+  --line: #38383a;
+  --line-soft: #2c2c2e;
+  --text: #ffffff;
+  --muted: #aeaeb2;
+  --dim: #8e8e93;
+  --up: #30d158;
+  --down: #ff5a4f;
+  --warn: #ffcc33;
+  --time: #8ab4f8;
+  --up-bg: #0f2c19;
+  --down-bg: #3a1513;
+  --warn-bg: #352a0c;
+  --well: #2c2c2e;
+  --down-text: #ffb4ac;
+  --raised: #636366;
+  --dock: #1c1c1e;
+  --dock-on: #ffffff;
+  --dock-on-ink: #000000;
+  --dock-ink: #aeaeb2;
+  --card-shadow: 0 0 0 1px #ffffff0f;
+}
+
+/* ── Tokens: light, a firm grey page under white cards ───────────────────── */
+:root[data-view='phone'][data-theme='light'] {
+  --bg: #e6e6ea;
+  --panel: #ffffff;
+  --panel-2: #f1f1f4;
+  --panel-3: #e2e2e7;
+  --line: #d9d9df;
+  --line-soft: #ebebef;
+  --text: #0b0c0f;
+  --muted: #4d515b;
+  --dim: #666a74;
+  --up: #037246;
+  --down: #c01d37;
+  --warn: #8a5200;
+  --time: #1f56b4;
+  --accent: #745000;
+  --up-bg: #e3f5eb;
+  --down-bg: #fdeaed;
+  --warn-bg: #fcf1dc;
+  --well: #f1f1f4;
+  --down-text: #a3182e;
+  --raised: #ffffff;
+  --dock: #111114;
+  --dock-on: #ffffff;
+  --dock-on-ink: #0b0c0f;
+  --dock-ink: #a1a1aa;
+  --card-shadow: 0 1px 2px #0b0c0f0d;
+}
+
+/* ── Shape ────────────────────────────────────────────────────────────────── */
+:root[data-view='phone'] {
+  --r: 8px;
+  --r-sm: 10px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 24px;
+  --r-2xl: 28px;
+}
+
+:root:root .m-phone { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, system-ui, sans-serif; letter-spacing: -0.01em; -webkit-font-smoothing: antialiased; }
+:root:root .m-phone .uppercase { text-transform: none; letter-spacing: 0; }
+
+/* ── The header: the page's own grey, frosted, round buttons ─────────────── */
+:root:root .m-phone .m-head { border-bottom: 0; background: color-mix(in srgb, var(--bg) 82%, transparent); -webkit-backdrop-filter: blur(20px) saturate(1.6); backdrop-filter: blur(20px) saturate(1.6); padding-bottom: 8px; padding-top: calc(10px + env(safe-area-inset-top)); }
+:root:root .m-phone .m-head h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.03em; }
+:root:root .m-phone .m-round { width: 42px; height: 42px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); box-shadow: var(--card-shadow); }
+:root:root .m-phone .m-round:active { transform: scale(0.94); background: var(--panel-2); }
+:root:root .m-phone .m-head .m-round + .m-round { margin-left: 6px; }
+:root:root .m-phone .m-head .btc-logo.sm { width: 34px; height: 34px; border-radius: 11px; font-size: 19px; }
+:root:root .m-phone .m-head span.rounded { border-radius: 999px; padding: 4px 9px; }
+
+/* ── The page ─────────────────────────────────────────────────────────────── */
+:root:root .m-phone main { gap: 14px; padding-inline: 14px; padding-top: 6px; padding-bottom: calc(104px + env(safe-area-inset-bottom)); }
+
+/* Cards: white, a hairline round them, large corners. */
+:root:root .m-phone .ui-card { border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); box-shadow: var(--card-shadow); padding: 16px 16px 18px; }
+:root:root .m-phone .ui-card-title, :root:root .m-phone .ui-card h2, :root:root .m-phone .ui-card h2 > button { font-size: 16px; font-weight: 650; letter-spacing: -0.02em; text-transform: none; color: var(--text); }
+:root:root .m-phone .ui-card h2 > button svg { color: var(--muted); }
+/* A tile on the page is a small card; inside a card it is a soft grey well. */
+:root:root .m-phone :is(.border-border, .border-\[var\(--line\)\]):is(.rounded-md, .rounded-lg, .rounded-xl):not(input):not(select):not(button.m-chip) { border-color: var(--line); }
+:root:root .m-phone main > * > :is(div, button, span).rounded-lg.bg-background, :root:root .m-phone main > :is(div, section) > :is(div, button, span, section).rounded-lg { box-shadow: var(--card-shadow); }
+:root:root .m-phone .m-stat { border-radius: var(--r-md); background: var(--panel); border: 1px solid var(--line); padding: 10px 12px; }
+:root:root .m-phone .ui-card :is(.m-stat, .bg-muted) { border-color: transparent; background: var(--panel-2); }
+:root:root .m-phone .ui-card .bg-background:is(.rounded-md, .rounded-lg) { background: var(--panel-2); border-color: transparent; }
+
+/* Status words and counts: pills. */
+:root:root .m-phone .m-pill { border-radius: 999px; padding: 3px 9px; }
+
+/* ── Choices ──────────────────────────────────────────────────────────────── */
+/* One of a few: a grey track, the chosen one a raised white pill. */
+:root:root .m-phone .m-seg { gap: 2px; padding: 4px; border-radius: 999px; background: var(--panel-2); }
+:root:root .m-phone .m-seg:has(> :nth-child(5)) { border-radius: 22px; }
+:root:root .m-phone .m-seg-item { height: 38px; border-radius: 999px; color: var(--muted); font-weight: 550; transition: background 0.15s, color 0.15s; }
+:root:root .m-phone .m-seg-item[aria-checked='true'] { background: var(--raised); color: var(--text); font-weight: 650; box-shadow: 0 1px 3px #00000024, 0 4px 10px -6px #00000040; }
+/* A filter: white pills on the page, the chosen one solid. */
+:root:root .m-phone .m-chip { height: 40px; padding-inline: 18px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-weight: 550; box-shadow: var(--card-shadow); }
+:root:root .m-phone .m-chip[aria-pressed='true'] { border-color: var(--text); background: var(--text); color: var(--bg); }
+:root:root .m-phone .m-chip:active, :root:root .m-phone .m-seg-item:active { transform: scale(0.96); }
+
+/* Buttons and fields. */
+:root:root .m-phone .ui-btn, :root[data-view='phone'] .ui-btn { border-radius: 999px; font-weight: 600; }
+:root:root .m-phone :is(select, input:not([type='checkbox']):not([type='radio']):not([type='range'])) { border-radius: var(--r-md); }
+
+/* ── The tab bar: a dark pill floating over the foot of the page ─────────── */
+:root:root .m-phone .m-dock { border-top: 0; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; padding: 0 12px calc(12px + env(safe-area-inset-bottom)); pointer-events: none; }
+:root:root .m-phone .m-nav {
+  display: flex; align-items: center; justify-content: space-between; gap: 2px; padding: 6px; border-radius: 999px; pointer-events: auto;
+  background: var(--dock); box-shadow: 0 0 0 1px color-mix(in srgb, #fff 8%, transparent), 0 14px 34px -10px #000000a6;
+}
+:root:root .m-phone .m-nav-item {
+  flex: 1 1 0; min-width: 40px; height: 50px; flex-direction: row; gap: 7px; padding: 0; border-radius: 999px;
+  color: var(--dock-ink); font-size: 14px; transition: background 0.2s, color 0.2s, flex-grow 0.2s;
+}
+:root:root .m-phone .m-nav-item svg { width: 21px; height: 21px; }
+/* A name only for the screen you are on; the others are said to a screen reader and shown by their icons. */
+:root:root .m-phone .m-nav-item .m-nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:root:root .m-phone .m-nav-item[aria-current='page'] { flex: 0 0 auto; padding: 0 18px 0 16px; background: var(--dock-on); color: var(--dock-on-ink); font-weight: 650; }
+:root:root .m-phone .m-nav-item[aria-current='page'] .m-nav-label { position: static; width: auto; height: auto; overflow: visible; clip: auto; }
+:root:root .m-phone .m-nav-item:not([aria-current='page']):active { background: color-mix(in srgb, #fff 12%, transparent); }
+:root:root .m-phone .m-nav-bar { display: none; }
+:root:root .m-phone .m-nav .m-badge { top: 4px; margin-left: 4px; min-width: 17px; line-height: 17px; font-size: 10.5px; box-shadow: 0 0 0 2px var(--dock); }
+:root:root .m-phone .m-nav-item[aria-current='page'] .m-badge { position: static; margin: 0; box-shadow: none; }
+
+/* ── Sheets: open outside the frame ───────────────────────────────────────── */
+:root[data-view='phone'] .ui-sheet { border: 0; border-radius: 28px 28px 0 0; background: var(--panel); }
+:root[data-view='phone'] .ui-scrim { background: #00000059; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+:root[data-view='phone'] .ui-close { width: 34px; height: 34px; border-radius: 999px; background: var(--panel-2); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root:root .m-phone :is(.m-nav-item, .m-seg-item) { transition: none; }
+}
+
+/* Room for the title on a phone: the "View only" word waits for a wide phone, the buttons a little smaller. */
+@media (max-width: 429px) {
+  :root:root .m-phone .m-head span.rounded.bg-muted { display: none; }
+  :root:root .m-phone .m-round { width: 40px; height: 40px; }
+}
+/* Six screens on the narrowest phones: the round ones give way before the chosen one's name does. */
+@media (max-width: 389px) {
+  :root:root .m-phone .m-nav { gap: 0; padding: 5px; }
+  :root:root .m-phone .m-nav-item { min-width: 32px; height: 46px; }
+  :root:root .m-phone .m-nav-item[aria-current='page'] { padding: 0 14px 0 12px; gap: 6px; font-size: 13.5px; }
+  :root:root .m-phone .m-nav-item svg { width: 20px; height: 20px; }
+}
+/* The round buttons sit inside the gutter, not over its edge as the bare icons did. */
+:root:root .m-phone .m-round.-ml-2 { margin-left: 0; }
+:root:root .m-phone .m-round.-mr-2 { margin-right: 0; }
+
+/* Small tiles in a row of three or four: a smaller corner, or the corner eats their words (owner, 18 Dec 2026:
+   "responsive illa" -- CE flow, Move, BTC index cut at a 24px corner). The page's large corners are for cards. */
+:root:root .m-phone .grid > :is(.rounded, .rounded-md, .rounded-lg, .rounded-xl, .m-stat),
+:root:root .m-phone .grid > * > :is(.rounded-lg, .rounded-xl):is(button, div) { border-radius: var(--r-md); }
+:root:root .m-phone .grid > :is(.rounded-lg, .rounded-xl).px-1 { padding-inline: 8px; }
+/* The account pills scroll sideways with no bar, inside the page's own gutter. */
+:root:root .m-phone [role='group'][aria-label='Accounts'] { margin-inline: -14px; padding-inline: 14px; scrollbar-width: none; }
+:root:root .m-phone [role='group'][aria-label='Accounts']::-webkit-scrollbar { display: none; }

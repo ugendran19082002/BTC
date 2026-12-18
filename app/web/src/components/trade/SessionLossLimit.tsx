@@ -3,6 +3,7 @@ import { getSessionLoss, previewSessionRecompute, recomputeSessionLimit, saveSes
 import { usePoll } from '@/hooks/usePoll';
 import { Switch } from '@/components/ui/switch';
 import { NumberField } from '@/components/ui/number-field';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 
 /**
@@ -222,11 +223,11 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
               unit={s.unit === 'pct' ? '%' : undefined} unitBefore={s.unit === 'inr' ? '₹' : undefined}
               onChange={(n) => row(i, { limit: n })} className="w-[84px]"
             />
-            <div role="group" aria-label={`Session ${i + 1} limit in`} className="flex overflow-hidden rounded-md border border-solid border-border">
+            <div role="group" aria-label={`Session ${i + 1} limit in`} className={segGroup()}>
               {(['inr', 'pct'] as const).map((u) => (
                 <button
                   key={u} type="button" aria-pressed={s.unit === u} onClick={() => row(i, { unit: u })}
-                  className={cn('h-9 min-w-[36px] border-0 px-2 font-[inherit] text-[13px]', s.unit === u ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
+                  className={segItem(s.unit === u)}
                 >
                   {u === 'inr' ? '₹' : '%'}
                 </button>
@@ -270,7 +271,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
       <div className="grid gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13px]">Pause new entries near the limit</span>
-          <div role="group" aria-label="Pause new entries near the limit" className="flex overflow-hidden rounded-md border border-solid border-border">
+          <div role="group" aria-label="Pause new entries near the limit" className={segGroup()}>
             {PAUSE_CHOICES.map((c) => (
               <button
                 key={c ?? 'off'} type="button" aria-pressed={pauseAt === c}
@@ -279,7 +280,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
                   const { pauseAt: _drop, ...rest } = d;
                   return c === null ? rest : { ...rest, pauseAt: c };
                 })}
-                className={cn('h-9 min-w-[44px] border-0 px-2 font-[inherit] text-[13px]', pauseAt === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
+                className={segItem(pauseAt === c)}
               >
                 {c === null ? 'Off' : `${c}%`}
               </button>
@@ -296,24 +297,24 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
       <div className="grid gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13px]">Close the worst early</span>
-          <div role="group" aria-label="Close the worst early, at" className="flex overflow-hidden rounded-md border border-solid border-border">
+          <div role="group" aria-label="Close the worst early, at" className={segGroup()}>
             {SOFT_AT_CHOICES.map((c) => (
               <button
                 key={c ?? 'off'} type="button" aria-pressed={(soft?.at ?? null) === c}
                 onClick={() => setSoft(c === null ? null : { at: c, share: soft?.share ?? SOFT_SHARE_DEFAULT })}
-                className={cn('h-9 min-w-[44px] border-0 px-2 font-[inherit] text-[13px]', (soft?.at ?? null) === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
+                className={segItem((soft?.at ?? null) === c)}
               >
                 {c === null ? 'Off' : `${c}%`}
               </button>
             ))}
           </div>
           {soft && (
-            <div role="group" aria-label="Close the worst early, how many" className="flex overflow-hidden rounded-md border border-solid border-border">
+            <div role="group" aria-label="Close the worst early, how many" className={segGroup()}>
               {SOFT_SHARE_CHOICES.map((c) => (
                 <button
                   key={c} type="button" aria-pressed={soft.share === c}
                   onClick={() => setSoft({ at: soft.at, share: c })}
-                  className={cn('h-9 min-w-[56px] border-0 px-2 font-[inherit] text-[13px]', soft.share === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
+                  className={segItem(soft.share === c)}
                 >
                   worst {c}%
                 </button>

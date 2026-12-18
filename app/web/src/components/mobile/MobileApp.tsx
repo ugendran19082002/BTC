@@ -16,6 +16,8 @@ import { HomeScreen } from '@/components/mobile/screens/HomeScreen';
 import { MoreScreen, SUB_TITLE } from '@/components/mobile/screens/MoreScreen';
 import { Chip, Chips, Loading, Panel } from '@/components/mobile/parts';
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
+// The phone's own look (18 Dec 2026): its tokens and frame, loaded with the phone alone.
+import './phone.css';
 
 /*
  * Home and the More list come with the phone; every other screen is a chunk of its own (10 Oct 2026), so the
@@ -208,7 +210,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         header={
           <div className="flex items-center gap-2">
             {route.sub ? (
-              <button type="button" aria-label="Back to More" onClick={() => go({ tab: 'more', sub: null })} className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground active:bg-muted">
+              <button type="button" aria-label="Back to More" onClick={() => go({ tab: 'more', sub: null })} className="m-round -ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground active:bg-muted">
                 <ArrowLeft className="h-5 w-5" />
               </button>
             ) : <span className="btc-logo sm" aria-hidden="true">₿</span>}
@@ -225,7 +227,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
             </span>
             <button
               type="button" aria-label="Refresh now" title="Refresh now" onClick={refreshAll}
-              className={cn('ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-md border-0 bg-transparent text-muted-foreground active:bg-muted', status.loading && '[&>svg]:animate-spin')}
+              className={cn('m-round ml-auto grid h-11 w-11 shrink-0 place-items-center rounded-md border-0 bg-transparent text-muted-foreground active:bg-muted', status.loading && '[&>svg]:animate-spin')}
             >
               <RefreshCw className="h-[18px] w-[18px]" />
             </button>
@@ -233,7 +235,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           </div>
         }
         nav={
-          <nav aria-label="Screens" className="grid grid-cols-6">
+          <nav aria-label="Screens" className="m-nav grid grid-cols-6">
             {TAB_ITEMS.map((t) => {
               const on = route.tab === t.tab;
               const badge = t.tab === 'positions' ? (s?.open.length ?? 0)
@@ -241,11 +243,11 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
               return (
                 <button
                   key={t.tab} type="button" aria-current={on ? 'page' : undefined} onClick={() => go({ tab: t.tab, sub: null })}
-                  className={cn('relative flex h-[58px] flex-col items-center justify-center gap-0.5 border-0 bg-transparent font-[inherit] text-[11.5px]', on ? 'font-semibold text-[var(--up)]' : 'text-muted-foreground')}
+                  className={cn('m-nav-item relative flex h-[58px] flex-col items-center justify-center gap-0.5 border-0 bg-transparent font-[inherit] text-[11.5px]', on ? 'font-semibold text-[var(--up)]' : 'text-muted-foreground')}
                 >
-                  {on && <span aria-hidden="true" className="absolute top-0 h-[3px] w-8 rounded-b bg-[var(--up)]" />}
+                  {on && <span aria-hidden="true" className="m-nav-bar absolute top-0 h-[3px] w-8 rounded-b bg-[var(--up)]" />}
                   <t.icon aria-hidden="true" className="h-[22px] w-[22px]" />
-                  <span>{t.label}</span>
+                  <span className="m-nav-label">{t.label}</span>
                   {t.tab === 'more' ? <AlertBadge /> : <TabBadge n={badge} />}
                 </button>
               );
@@ -309,7 +311,7 @@ function Frame({ header, nav, children }: { header?: ReactNode; nav?: ReactNode;
   return (
     <div className="m-phone min-h-[100dvh] bg-[var(--bg)]">
       {header && (
-        <header className="sticky top-0 z-10 border-b border-border bg-[var(--bg)]/95 px-4 pb-1.5 pt-[calc(6px+env(safe-area-inset-top))] backdrop-blur">
+        <header className="m-head sticky top-0 z-10 border-b border-border bg-[var(--bg)]/95 px-4 pb-1.5 pt-[calc(6px+env(safe-area-inset-top))] backdrop-blur">
           <div className="mx-auto max-w-[560px]">{header}</div>
         </header>
       )}
@@ -320,7 +322,7 @@ function Frame({ header, nav, children }: { header?: ReactNode; nav?: ReactNode;
         {children}
       </main>
       {nav && (
-        <div className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-[var(--bg)]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
+        <div className="m-dock fixed inset-x-0 bottom-0 z-20 border-t border-border bg-[var(--bg)]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur">
           <div className="mx-auto max-w-[560px]">{nav}</div>
         </div>
       )}
@@ -358,7 +360,7 @@ function AlertBell({ onOpen }: { onOpen: () => void }) {
   return (
     <button
       type="button" aria-label={`Alerts${n ? `: ${n}` : ''}`} title="Alerts" onClick={onOpen}
-      className="relative -mr-2 grid h-11 w-11 shrink-0 place-items-center rounded-md border-0 bg-transparent text-muted-foreground active:bg-muted"
+      className="m-round relative -mr-2 grid h-11 w-11 shrink-0 place-items-center rounded-md border-0 bg-transparent text-muted-foreground active:bg-muted"
     >
       <Bell className="h-[19px] w-[19px]" />
       {n > 0 && <span aria-hidden="true" className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full border-2 border-[var(--bg)] bg-[var(--down)]" />}
@@ -371,7 +373,7 @@ function TabBadge({ n, alert = false }: { n: number; alert?: boolean }) {
   if (n <= 0) return null;
   return (
     <span className={cn(
-      'absolute left-1/2 top-1.5 ml-2 min-w-[18px] rounded-full px-1 text-center text-[11px] font-semibold leading-[18px]',
+      'm-badge absolute left-1/2 top-1.5 ml-2 min-w-[18px] rounded-full px-1 text-center text-[11px] font-semibold leading-[18px]',
       alert ? 'bg-[var(--down)] text-white' : 'bg-[var(--panel-3)] text-foreground',
     )}>
       {n}

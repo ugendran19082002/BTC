@@ -13,7 +13,7 @@ export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttribute
     <input
       ref={ref}
       className={cn(
-        'h-9 w-full rounded-md border border-border bg-muted px-2.5 text-[14px] text-foreground',
+        'ui-input h-9 w-full rounded-md border border-border bg-muted px-2.5 text-[14px] text-foreground',
         'font-[inherit] tabular-nums outline-none transition-colors',
         'placeholder:text-[var(--dim)]',
         'focus-visible:border-[var(--accent)] focus-visible:ring-1 focus-visible:ring-ring',

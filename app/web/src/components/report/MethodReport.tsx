@@ -10,6 +10,7 @@ import { DateRangePicker, describeRange, istToday, type DateRangeValue } from '@
 import { TimePicker } from '@/components/ui/time-picker';
 import { time12 } from '@/lib/time';
 import { downloadCsv, toCsv } from '@/lib/csv';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import type { EntryMode, EntryTf, MethodReportResponse, MethodReportRow, MethodReportSection } from '@/types/entry';
 
@@ -181,14 +182,13 @@ export function MethodReport() {
               </div>
             )}
           </div>
-          <div role="group" aria-label="Show methods" className="inline-flex overflow-hidden rounded-md border border-border text-[12px]">
+          <div role="group" aria-label="Show methods" className={segGroup()}>
             {SHOWS.map((s) => {
               const n = section ? section.rows.filter((r) => shows(r, s.id)).length : 0;
               const on = showNow === s.id;
               return (
                 <button key={s.id} type="button" aria-pressed={on} onClick={() => setShow(s.id)}
-                        className={cn('inline-flex items-center gap-1.5 px-2.5 py-1.5 font-semibold',
-                          on ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
+                        className={cn(segItem(on),
                           !on && s.id === 'profit' && 'text-[var(--up)]', !on && s.id === 'loss' && 'text-[var(--down)]')}>
                   {s.name} <span className="tabular-nums opacity-80">{n}</span>
                 </button>

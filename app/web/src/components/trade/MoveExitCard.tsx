@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { getMoveExit, saveMoveExit, type MoveExitSetting, type MoveOiSkip, type MoveSession, type MoveSlow } from '@/api/desk';
 import { usePoll } from '@/hooks/usePoll';
 import { Switch } from '@/components/ui/switch';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 
 /**
@@ -94,11 +95,11 @@ export function Chips<T extends number | string | null>({ label, value, choices,
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className="min-w-[96px] text-[13px]">{label}</span>
-      <div role="group" aria-label={label} className="flex flex-wrap overflow-hidden rounded-md border border-solid border-border">
+      <div role="group" aria-label={label} className={segGroup('md', 'flex-wrap')}>
         {choices.map((c) => (
           <button
             key={String(c)} type="button" aria-pressed={value === c} onClick={() => { setOpen(false); setWhy(null); onPick(c); }}
-            className={cn('h-9 min-w-[52px] border-0 px-2 font-[inherit] text-[13px]', value === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
+            className={segItem(value === c)}
           >
             {word(c)}
           </button>
@@ -106,7 +107,7 @@ export function Chips<T extends number | string | null>({ label, value, choices,
         {custom && (
           <button
             type="button" aria-pressed={isCustom} onClick={() => { setOpen(true); setWhy(null); }}
-            className={cn('h-9 min-w-[64px] border-0 px-2 font-[inherit] text-[13px]', isCustom ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
+            className={segItem(isCustom)}
           >
             {isCustom ? `Custom · ${word(value)}` : 'Custom'}
           </button>
