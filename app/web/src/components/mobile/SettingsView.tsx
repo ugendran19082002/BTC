@@ -7,6 +7,7 @@ import {
   type BtcLevelReading, type DistanceReading, type DistanceSkipReading, type FlowSkipReading, type TrendGuardReading, type WeekendDeltaReading, type WipeSkipReading,
 } from '@/api/desk';
 import { usePoll } from '@/hooks/usePoll';
+import { cn } from '@/lib/utils';
 import { usePhoneData } from '@/components/mobile/phone-context';
 import { Empty, Panel, Pill } from '@/components/mobile/parts';
 
@@ -91,7 +92,7 @@ function Rule({ name, on, off, lines }: { name: string; on: boolean; off: string
         <dl className="m-0 grid gap-1">
           {lines.map(([k, v], i) => (
             <div key={i} className="flex min-w-0 items-baseline justify-between gap-3 text-[12.5px] leading-snug">
-              <dt className="min-w-0 text-muted-foreground">{k}</dt>
+              <dt className={cn('min-w-0 text-muted-foreground', k.length <= 18 && 'flex-none')}>{k}</dt>
               <dd className="m-0 min-w-0 text-right tabular-nums">{v}</dd>
             </div>
           ))}
