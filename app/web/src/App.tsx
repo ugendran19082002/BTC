@@ -649,9 +649,8 @@ export default function App() {
           {/* The rupee (owner, 18 Dec 2026): the account and every figure that matters are in rupees. */}
           <span className="btc-logo sm" aria-hidden="true">₹</span>
           <h1>{deskName}</h1>
-          <span className="sub">
-            Delta Exchange India{days !== null && <> · {days} days tested</>}
-          </span>
+          {/* No exchange's name (owner, 18 Dec 2026): a header seen across an office should not say where the money is. */}
+          {days !== null && <span className="sub">{days} days tested</span>}
           <div className="top-actions">
             <AlertSwitch status={trade} onChanged={() => void refreshTrade()} />
             <ModeSwitch status={trade} onChanged={() => void refreshTrade()} />

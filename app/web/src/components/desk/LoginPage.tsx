@@ -75,7 +75,7 @@ export function LoginPage({ onSignedIn, onNeedsSetup, startAtCode = false, viewO
     <div className="mx-auto flex min-h-[70vh] w-full max-w-[380px] flex-col justify-center px-4">
       <div className="mb-5">
         <h1 className="m-0 text-[20px] font-semibold tracking-[-0.2px]">BTC Desk</h1>
-        <p className="mt-1 mb-0 text-[13px] text-muted-foreground">Delta Exchange India{viewOnly ? ' · view only' : ''}</p>
+        {viewOnly && <p className="mt-1 mb-0 text-[13px] text-muted-foreground">View only</p>}
       </div>
 
       <Card>
