@@ -220,7 +220,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
             <NumberField
               label={`Session ${i + 1} limit`} value={s.limit} decimals={s.unit === 'pct' ? 2 : 0}
               unit={s.unit === 'pct' ? '%' : undefined} unitBefore={s.unit === 'inr' ? '₹' : undefined}
-              onChange={(n) => row(i, { limit: n })} className="w-[110px]"
+              onChange={(n) => row(i, { limit: n })} className="w-[84px]"
             />
             <div role="group" aria-label={`Session ${i + 1} limit in`} className="flex overflow-hidden rounded-md border border-solid border-border">
               {(['inr', 'pct'] as const).map((u) => (

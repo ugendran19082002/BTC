@@ -47,7 +47,7 @@ export function ZoneFresh({ seconds, busy, onSave }: {
       <PopoverTrigger
         className="desk-badge-pill inline-flex cursor-pointer items-center gap-1.5"
         title="How late a perp zone fill may still be entered as an option, by time frame, this account's. Past it the signal is skipped as too late."
-        style={{ background: 'color-mix(in_srgb,_var(--text)_5%,_transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
+        style={{ background: 'color-mix(in srgb, var(--text) 5%, transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
       >
         <span>Fill window</span>
         <span className="text-muted-foreground">{changedNow.length ? `${changedNow.length} set` : 'default'}</span>

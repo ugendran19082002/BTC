@@ -20,7 +20,8 @@ import type { StrategySettings } from './useStrategySettings';
 /** How many trades may be open at once: in all, on each side, on one strike. */
 export function OpenTradeLimits({ s }: { s: StrategySettings }) {
   const { data, busy, act, setFailed } = s;
-  if (!data || data.signalMaxOpen === undefined) return null;
+  if (!data) return <p className="m-0 text-[12px] text-muted-foreground">Reading the limits…</p>;
+  if (data.signalMaxOpen === undefined) return <p className="m-0 text-[12px] text-muted-foreground">Not on this server yet.</p>;
   const allowed = signalTotals(data.strategies.filter((x) => x.config.trigger === 'signal'), null, null).entries;
   return (
     <div className="setting-fields">

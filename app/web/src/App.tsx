@@ -768,7 +768,7 @@ export default function App() {
             <div className="desk-section-header fold-head !mt-0">
               <div className="desk-section-title-wrap">
                 <FoldButton open={chainOpen} onToggle={() => setChainOpen(!chainOpen)} label="option chain board" />
-                <div className="desk-section-icon" style={{ background: 'color-mix(in_srgb,_var(--violet)_12%,_transparent)', color: 'var(--violet)' }}>
+                <div className="desk-section-icon" style={{ background: 'color-mix(in srgb, var(--violet) 12%, transparent)', color: 'var(--violet)' }}>
                   <BarChart3 size={18} />
                 </div>
                 <div>
@@ -780,10 +780,10 @@ export default function App() {
                 <span className="desk-badge-pill" style={{ background: 'var(--accent-soft)', color: 'var(--accent)', border: '1px solid var(--accent-line)' }}>
                   ATM: {snap?.atm ? snap.atm.toLocaleString() : '—'}
                 </span>
-                <span className="desk-badge-pill" style={{ background: 'color-mix(in_srgb,_var(--text)_5%,_transparent)', color: 'var(--muted)', border: '1px solid var(--line)' }}>
+                <span className="desk-badge-pill" style={{ background: 'color-mix(in srgb, var(--text) 5%, transparent)', color: 'var(--muted)', border: '1px solid var(--line)' }}>
                   {distinctStrikes > 0 ? `${distinctStrikes} Strikes` : '— Strikes'}
                 </span>
-                <span className="desk-badge-pill" style={{ background: 'color-mix(in_srgb,_var(--text)_5%,_transparent)', color: 'var(--muted)', border: '1px solid var(--line)' }}>
+                <span className="desk-badge-pill" style={{ background: 'color-mix(in srgb, var(--text) 5%, transparent)', color: 'var(--muted)', border: '1px solid var(--line)' }}>
                   {data?.legs ? `${data.legs.length} Contracts` : '— Contracts'}
                 </span>
               </div>

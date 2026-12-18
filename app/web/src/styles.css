@@ -2788,11 +2788,6 @@ section.live-chain {
   .app { padding-bottom: 128px; }
 }
 @media (min-width: 1000px) {
-  /* One line: the name, the price and the day beside it, the switches at the right. */
-  header.top { flex-wrap: nowrap; }
-  header.top .top-row:first-child { display: contents; }
-  header.top .top-row-2 { order: 1; width: auto; }
-  header.top .top-actions { order: 2; }
   .shell { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; align-items: start; }
   .tabs {
     position: sticky; top: 8px; z-index: 5; flex-direction: column; flex-wrap: nowrap; gap: 0; margin: 0; padding: 5px;
@@ -2804,6 +2799,14 @@ section.live-chain {
   .tabs button svg { width: 17px; height: 17px; }
   .tabs button .pip { position: absolute; top: 3px; left: calc(50% + 5px); margin: 0; }
 }
+/* One line: the name, the price and the day beside it, the switches at the right. */
+@media (min-width: 1200px) {
+  header.top { flex-wrap: nowrap; }
+  header.top .top-row:first-child { display: contents; }
+  header.top .top-row-2 { order: 1; width: auto; }
+  header.top .top-actions { order: 2; flex: none; }
+}
+@media (min-width: 1200px) and (max-width: 1399px) { header.top .sub { display: none; } }
 @media (min-width: 1500px) {
   .shell { grid-template-columns: 182px minmax(0, 1fr); gap: 12px; }
   .tabs { padding: 8px; }
@@ -2850,7 +2853,7 @@ section.live-chain {
 }
 /* The limits' fields, pills elsewhere: here a row each, name at the left, figure at the right. */
 /* A time shown whole, on a 12-hour browser too. */
-.setting-card input[type="time"]:not(.min-w-0) { min-width: 6.7rem; }
+.setting-card input[type="time"]:not(.min-w-0) { min-width: 6.8rem; }
 .setting-fields { display: grid; gap: 8px; min-width: 0; }
 .setting-fields > [role="group"]:not(.desk-badge-pill) { display: grid; gap: 8px; }
 .setting-fields .desk-badge-pill {
@@ -2860,6 +2863,7 @@ section.live-chain {
 .setting-fields .desk-badge-pill > :first-child { min-width: 92px; font-weight: 600; }
 .setting-fields .desk-badge-pill > :last-child { margin-left: auto; text-align: right; color: var(--muted); }
 .setting-fields input, .setting-fields select { height: 30px; font-size: 13px; }
+.setting-fields select { max-width: none; }
 .setting-fields label input { width: 60px; }
 
 /* A setting that opens where it stands: its name and what it is now, the form under it. */

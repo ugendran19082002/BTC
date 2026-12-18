@@ -611,7 +611,7 @@ export function SignalStrategiesCard({ onSettings }: {
       <div className="desk-section-header fold-head !mt-0">
         <div className="desk-section-title-wrap">
           <FoldButton open={open} onToggle={() => setOpen(!open)} label="signal strategies" />
-          <div className="desk-section-icon" style={{ background: 'color-mix(in_srgb,_var(--accent)_12%,_transparent)', color: 'var(--accent)' }}>
+          <div className="desk-section-icon" style={{ background: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)' }}>
             <Bot size={18} />
           </div>
           <div>
@@ -623,8 +623,8 @@ export function SignalStrategiesCard({ onSettings }: {
           {data && (
             <span className="desk-badge-pill"
                   style={data.schedulerOn
-                    ? { background: 'color-mix(in_srgb,_var(--up)_12%,_transparent)', color: 'var(--up)', border: '1px solid color-mix(in_srgb,_var(--up)_30%,_transparent)' }
-                    : { background: 'color-mix(in_srgb,_var(--text)_5%,_transparent)', color: 'var(--muted)', border: '1px solid var(--line)' }}>
+                    ? { background: 'color-mix(in srgb, var(--up) 12%, transparent)', color: 'var(--up)', border: '1px solid color-mix(in srgb, var(--up) 30%, transparent)' }
+                    : { background: 'color-mix(in srgb, var(--text) 5%, transparent)', color: 'var(--muted)', border: '1px solid var(--line)' }}>
               Auto-trading {data.schedulerOn ? 'on' : 'off'}
             </span>
           )}
@@ -644,8 +644,8 @@ export function SignalStrategiesCard({ onSettings }: {
           {data && (
             <span className="desk-badge-pill"
                   style={data.mode === 'live'
-                    ? { background: 'color-mix(in_srgb,_var(--down)_12%,_transparent)', color: 'var(--down)', border: '1px solid color-mix(in_srgb,_var(--down)_30%,_transparent)' }
-                    : { background: 'color-mix(in_srgb,_var(--accent)_10%,_transparent)', color: 'var(--accent)', border: '1px solid color-mix(in_srgb,_var(--accent)_30%,_transparent)' }}>
+                    ? { background: 'color-mix(in srgb, var(--down) 12%, transparent)', color: 'var(--down)', border: '1px solid color-mix(in srgb, var(--down) 30%, transparent)' }
+                    : { background: 'color-mix(in srgb, var(--accent) 10%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)' }}>
               {data.mode === 'live' ? 'LIVE' : 'PAPER'}
             </span>
           )}

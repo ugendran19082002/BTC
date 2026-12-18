@@ -68,8 +68,8 @@ export function StrikeMax({ pct, fixed = null, cap, busiest, full: whenFull = 'n
         ? 'The most trades open at once on one strike: a fixed number, this account\'s -- every strategy and the ticket together. At it, the next signal goes one strike further out by the strategy\'s own rule (never nearer the money), or is skipped -- as chosen.'
         : 'The most trades open at once on one strike, as a per cent of "at most open", this account\'s: every strategy and the ticket together. At it, the next signal goes one strike further out by the strategy\'s own rule (never nearer the money), or is skipped -- as chosen.'}
       style={isFull
-        ? { background: 'color-mix(in_srgb,_var(--accent)_10%,_transparent)', color: 'var(--accent)', border: '1px solid color-mix(in_srgb,_var(--accent)_30%,_transparent)' }
-        : { background: 'color-mix(in_srgb,_var(--text)_5%,_transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
+        ? { background: 'color-mix(in srgb, var(--accent) 10%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)' }
+        : { background: 'color-mix(in srgb, var(--text) 5%, transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
     >
       <span className="whitespace-nowrap">Strike max</span>
       {onSaveFixed && (

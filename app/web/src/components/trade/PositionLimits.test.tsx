@@ -1,25 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { AccountCard } from '@/components/trade/AccountCard';
 import type { TradeStatus } from '@/types/trade';
-
-const setShortCap = vi.fn();
-vi.mock('@/api/desk', () => ({
-  getSettings: () => Promise.resolve({ settings: {}, shortCap: { inForce: 159, ceiling: 3000, chosen: 159 } }),
-  setShortCap: (...a: unknown[]) => setShortCap(...a),
-  // The Account card's session loss limit (4 Nov 2026) reads its own setting: left waiting, it is not what is tested here.
-  getSessionLoss: () => new Promise(() => {}),
-  getMoveExit: () => new Promise(() => {}),
-  getDistanceDelta: () => new Promise(() => {}),
-  getDistanceSkip: () => new Promise(() => {}),
-  getBtcLevelDelta: () => new Promise(() => {}),
-  getWeekendDelta: () => new Promise(() => {}),
-  getFlowSkip: () => new Promise(() => {}),
-  getTrendGuard: () => new Promise(() => {}),
-  getWipeSkip: () => new Promise(() => {}),
-  getCloseTogether: () => new Promise(() => {}),
-  saveMoveExit: async () => ({ ok: true }),
-}));
 
 const status = (): TradeStatus => ({
   mode: 'live', live: true, canGoLive: true, switchBlockedBy: null, balanceUsd: 28.81, walletUsd: 75.68, marginUsedUsd: 46.87,
@@ -32,7 +14,7 @@ const status = (): TradeStatus => ({
   },
 } as unknown as TradeStatus);
 
-beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); });
+beforeEach(() => { localStorage.clear(); });
 
 describe('the position limits on Positions', () => {
   it('[critical] selling only: the short limit and how many lots can still be sold, and no BUY side at all', async () => {

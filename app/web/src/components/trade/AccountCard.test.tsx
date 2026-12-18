@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { AccountCard } from '@/components/trade/AccountCard';
 import type { TradeStatus } from '@/types/trade';
@@ -163,18 +163,14 @@ describe('the short cap, visible before it refuses', () => {
     expect(document.querySelector('[aria-label="short cap"]')?.textContent).not.toContain('-410');
   });
 
-  it('offers the change control seeded with the limit in force', async () => {
-    render(<AccountCard status={status({ positions: [position(-410)] })} />);
-    fireEvent.click(screen.getByText('Edit'));
-    expect((screen.getByLabelText('most contracts short') as HTMLInputElement).value).toBe('500');
-  });
-
-  it('refuses a cap that is not a whole number of contracts, without asking the server', async () => {
-    render(<AccountCard status={status()} />);
-    fireEvent.click(screen.getByText('Edit'));
-    fireEvent.change(screen.getByLabelText('most contracts short'), { target: { value: '2.5' } });
-    fireEvent.click(screen.getByText('Save'));
-    expect(await screen.findByText(/whole number of contracts/)).toBeInTheDocument();
+  it('[critical] the limits are read here and changed in Settings: nothing to edit, and the way there', () => {
+    const onSettings = vi.fn();
+    render(<AccountCard status={status()} onSettings={onSettings} />);
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByText('Edit')).toBeNull();
+    expect(screen.queryByText('Change the amount')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Limits, guards and exits' }));
+    expect(onSettings).toHaveBeenCalledTimes(1);
   });
 
   it('shows nothing open as zero used rather than as an empty row', async () => {

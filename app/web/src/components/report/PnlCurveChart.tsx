@@ -304,7 +304,7 @@ export function PnlCurveChart({ rows, status }: PnlCurveChartProps) {
                       y1={y}
                       x2={W - padRight}
                       y2={y}
-                      stroke={isZero ? 'color-mix(in_srgb,_var(--muted)_40%,_transparent)' : 'color-mix(in_srgb,_var(--panel-3)_25%,_transparent)'}
+                      stroke={isZero ? 'color-mix(in srgb, var(--muted) 40%, transparent)' : 'color-mix(in srgb, var(--panel-3) 25%, transparent)'}
                       strokeWidth={isZero ? 1.2 : 0.8}
                       strokeDasharray={isZero ? 'none' : '3 3'}
                     />

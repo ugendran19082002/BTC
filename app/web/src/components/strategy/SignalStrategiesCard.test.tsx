@@ -10,11 +10,9 @@ const saveStrategy = vi.fn();
 const setStrategyEnabled = vi.fn();
 const getSignalTrades = vi.fn();
 const cloneStrategy = vi.fn();
-const setSignalMaxOpen = vi.fn();
 const setScheduler = vi.fn();
 const deleteStrategy = vi.fn();
 vi.mock('@/api/strategy', () => ({
-  setSignalMaxOpen: (...a: unknown[]) => setSignalMaxOpen(...a),
   setScheduler: (...a: unknown[]) => setScheduler(...a),
   deleteStrategy: (...a: unknown[]) => deleteStrategy(...a),
   cloneStrategy: (...a: unknown[]) => cloneStrategy(...a),
@@ -165,24 +163,31 @@ describe('copy', () => {
 });
 
 describe('at most open at once, across all strategies', () => {
-  const field = () => screen.getByLabelText('At most open at once, all strategies');
-  const type = (v: string) => { fireEvent.focus(field()); fireEvent.change(field(), { target: { value: v } }); fireEvent.blur(field()); };
   // The owner's five: 3 lots x 1, 5 x 9, 6 x 10, 5 x 7, 3 x 1 -- 28 entries, 146 lots between them.
   const five = () => ([['a', 3, 1], ['b', 5, 9], ['c', 6, 10], ['d', 5, 7], ['e', 3, 1]] as const)
     .map(([id, lots, maxOpen]) => strat(id, { ...SIG, lots, signal: { ...SIG.signal, maxOpen } }));
 
-  beforeEach(() => { setSignalMaxOpen.mockResolvedValue({ ok: true }); });
-
-  it('[critical] sits left of "Auto-trading", shows the desk\'s number and how many are open against it', async () => {
-    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 6, openNow: 4 }));
-    render(<SignalStrategiesCard />);
+  it('[critical] the desk\'s number is said beside how many are open, to read only; Settings is where it is changed', async () => {
+    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 6, openNow: 4, signalSideMaxPct: { CE: 50, PE: 100 }, openBySide: { CE: 3, PE: 1 }, signalStrikeMaxPct: 50, busiestStrike: { symbol: 'P-BTC-83000-181226', open: 2 } }));
+    const onSettings = vi.fn();
+    render(<SignalStrategiesCard onSettings={onSettings} />);
     await screen.findByText('A');
-    expect(field()).toHaveValue('6');
-    expect(screen.getByLabelText('open now, of the limit')).toHaveTextContent('4 of 6 open');
-    const auto = screen.getByText(/^Auto-trading on$/);
-    expect(Boolean(field().compareDocumentPosition(auto) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+    const now = screen.getByRole('group', { name: 'Limits and guards now' });
+    expect(now).toHaveTextContent(/Open 4 of 6\s*CE 3 of 3\s*PE 1 of 6\s*Fullest strike PE 83000: 2 of 3/);
+    expect(within(now).queryByRole('textbox')).toBeNull();
+    expect(within(now).queryByRole('combobox')).toBeNull();
+    fireEvent.click(within(now).getByRole('button', { name: 'Change in Settings' }));
+    expect(onSettings).toHaveBeenCalledTimes(1);
     // each strategy's own limit is still on its line
     expect(screen.getByText(/max 9 open/)).toBeInTheDocument();
+  });
+
+  it('[critical] a guard holding a side back now is said on the line', async () => {
+    const guard = { on: true, unit: 'pct' as const, pts: 400, pct: 0.8, sides: 'both' as const, now: { perp: 45_000, hourAgo: 45_900, rise: -900 } };
+    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 6, openNow: 4, signalMomentumGuard: guard }));
+    render(<SignalStrategiesCard />);
+    await screen.findByText('A');
+    expect(screen.getByRole('group', { name: 'Limits and guards now' })).toHaveTextContent('Guards no PE now (momentum 1h)');
   });
 
   it('[critical] the strategies are added up: entries, lots, and the margin all of it takes against what is free', async () => {
@@ -202,24 +207,6 @@ describe('at most open at once, across all strategies', () => {
     // ₹36 a lot: $0.425 at ₹85 -- and on a server that sends no figure from Delta, the model alone
     expect(sum).toHaveTextContent(/Margin still needed is estimated at ₹36(\.\d+)? a lot — the desk’s 200x model on BTC now/);
     expect(within(sum).queryByRole('note')).toBeNull();
-  });
-
-  it('[critical] with no limit set the field shows what the strategies allow between them -- the limit in force', async () => {
-    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 0, openNow: 18 }));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('A');
-    expect(field()).toHaveValue('28');
-    expect(screen.getByLabelText('open now, of the limit')).toHaveTextContent('all the strategies allow · 18 open');
-  });
-
-  it('[critical] a lower limit is saved, and the line says the worst case under it: the largest lots first', async () => {
-    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 0, openNow: 3 }));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('A');
-    const before = getStrategies.mock.calls.length;
-    type('6');
-    await waitFor(() => expect(setSignalMaxOpen).toHaveBeenCalledWith(6));
-    await waitFor(() => expect(getStrategies.mock.calls.length).toBeGreaterThan(before));
   });
 
   it('[critical] under a limit of 6 with 3 open on the desk: three places left -- the 6-lot strategy\'s -- and only their margin against what is free', async () => {
@@ -265,40 +252,6 @@ describe('at most open at once, across all strategies', () => {
     expect(screen.getByLabelText('strategies added up')).not.toHaveTextContent(/272%|159%/);
   });
 
-  it('[critical] a limit above what the strategies allow is refused in words, put back, and not sent', async () => {
-    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 0, openNow: 18 }));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('A');
-    type('30');
-    expect(screen.getByRole('alert')).toHaveTextContent('The strategies switched on allow 28 entries between them, so a limit above 28 changes nothing. Enter 28 or less.');
-    expect(field()).toHaveValue('28');
-    expect(setSignalMaxOpen).not.toHaveBeenCalled();
-  });
-
-  it('[critical] typing the sum back is "no extra limit" again: saved as 0, so it follows the strategies', async () => {
-    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 6, openNow: 3 }));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('A');
-    type('28');
-    await waitFor(() => expect(setSignalMaxOpen).toHaveBeenCalledWith(0));
-  });
-
-  it('[critical] unchanged is not sent; blank or over 500 is said and put back; letters cannot be typed', async () => {
-    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 6, openNow: 1 }));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('A');
-    type('6');
-    type('');
-    expect(screen.getByText('At most open at once, across all strategies, must be a whole number from 0 (no limit) to 500.')).toBeInTheDocument();
-    expect(field()).toHaveValue('6');
-    type('501');
-    expect(field()).toHaveValue('6');
-    expect(setSignalMaxOpen).not.toHaveBeenCalled();
-    fireEvent.focus(field());
-    fireEvent.change(field(), { target: { value: '1x2' } });
-    expect(field()).toHaveValue('12');
-  });
-
   it('[critical] the state is a word and an icon, not a colour alone: Fits, Tight from 80% of what is free, More than is free past it', async () => {
     const word = async (balanceUsd: number) => {
       getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 0, openNow: 0, balanceUsd }));
@@ -324,30 +277,13 @@ describe('at most open at once, across all strategies', () => {
       'That is more than is free: an order that does not fit is refused at Delta. Lower the limit, the lots, or a strategy\'s own “at most open”.');
   });
 
-  it('the server\'s refusal is shown', async () => {
-    setSignalMaxOpen.mockRejectedValue(new Error('The strategies switched on allow 5 entries between them, so a limit above 5 changes nothing. Enter 5 or less.'));
-    getStrategies.mockResolvedValue(status(five(), { signalMaxOpen: 6, openNow: 1 }));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('A');
-    type('7');
-    expect(await screen.findByText(/allow 5 entries between them/)).toBeInTheDocument();
-  });
-
-  it('none switched on: nothing to add up, and the field says no limit', async () => {
+  it('none switched on: nothing to add up', async () => {
     getStrategies.mockResolvedValue(status([strat('off', SIG, false)], { signalMaxOpen: 0, openNow: 0 }));
     render(<SignalStrategiesCard />);
     await screen.findByText('OFF');
     expect(screen.queryByLabelText('strategies added up')).toBeNull();
-    expect(field()).toHaveValue('0');
-    expect(screen.getByLabelText('open now, of the limit')).toHaveTextContent('no limit · 0 open');
   });
 
-  it('an older server that does not send it shows no field', async () => {
-    getStrategies.mockResolvedValue(status([strat('sig', SIG)]));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('SIG');
-    expect(screen.queryByLabelText('At most open at once, all strategies')).toBeNull();
-  });
 });
 
 describe('each strategy: its limit, and how much of it is in use now', () => {

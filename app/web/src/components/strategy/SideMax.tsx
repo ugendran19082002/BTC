@@ -56,8 +56,8 @@ function OneSide({ side, pct, most, open, busy, onSave, onInvalid }: {
       className="desk-badge-pill inline-flex items-center gap-1.5"
       title={`The most ${side === 'CE' ? 'call' : 'put'} trades open at once, as a per cent of "at most open". Its own limit: the other side has its own, and the two together are still held to "at most open". 100% is no limit of its own.`}
       style={full
-        ? { background: 'color-mix(in_srgb,_var(--accent)_10%,_transparent)', color: 'var(--accent)', border: '1px solid color-mix(in_srgb,_var(--accent)_30%,_transparent)' }
-        : { background: 'color-mix(in_srgb,_var(--text)_5%,_transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
+        ? { background: 'color-mix(in srgb, var(--accent) 10%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)' }
+        : { background: 'color-mix(in srgb, var(--text) 5%, transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
     >
       <span>{side} max</span>
       {custom ? (

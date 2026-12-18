@@ -2,17 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { FIRST_TAB, TABS, asTab } from '@/App';
 
 /**
- * A tab exists in four places: the type, the nav button, the body, and this
- * runtime list. On 18 September Settings was added to three of them, so every
- * click on it fell back to Live — the button was there, and nothing happened.
- *
- * The list is the one that can silently disagree with the others, so it is the
- * one held to a test.
+ * On 18 September Settings was in the menu and not in the list a click is
+ * checked against, so every click on it fell back to Live — the button was
+ * there, and nothing happened. Since 18 December the list is the menu itself;
+ * this holds which screens it has, and their order.
  */
 
 describe('the tab list', () => {
   it('[critical] every screen the desk has is in the list a click is checked against', () => {
-    expect([...TABS]).toEqual(['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'replay', 'burst', 'burst-sell', 'errors']);
+    expect([...TABS]).toEqual(['strategy', 'desk', 'trade', 'orders', 'pnl', 'burst', 'burst-sell', 'methods', 'market', 'replay', 'settings', 'errors']);
     for (const t of TABS) expect(asTab(t)).toBe(t);
   });
 
