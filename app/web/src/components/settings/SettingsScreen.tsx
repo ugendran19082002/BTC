@@ -91,10 +91,11 @@ const SETTINGS_SECTIONS: readonly Section[] = [
   {
     id: 'exits', title: 'Exits', says: 'When open trades are closed early, and how', icon: LogOut,
     body: () => (
-      <>
-        <Stack><Card><MoveExitCard /></Card></Stack>
-        <Stack><Card><CloseTogetherCard /></Card></Stack>
-      </>
+      // One stack: the exit's rows of times and figures want the whole width.
+      <Stack>
+        <Card><MoveExitCard /></Card>
+        <Card><CloseTogetherCard /></Card>
+      </Stack>
     ),
   },
   {

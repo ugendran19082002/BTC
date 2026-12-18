@@ -2850,7 +2850,7 @@ section.live-chain {
 }
 /* The limits' fields, pills elsewhere: here a row each, name at the left, figure at the right. */
 /* A time shown whole, on a 12-hour browser too. */
-.setting-card input[type="time"] { min-width: 7.6rem; }
+.setting-card input[type="time"]:not(.min-w-0) { min-width: 6.7rem; }
 .setting-fields { display: grid; gap: 8px; min-width: 0; }
 .setting-fields > [role="group"]:not(.desk-badge-pill) { display: grid; gap: 8px; }
 .setting-fields .desk-badge-pill {
