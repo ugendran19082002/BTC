@@ -17,6 +17,18 @@ export function cleanDeskName(raw: string): string | null {
   return s.length > 0 && s.length <= DESK_NAME_MAX ? s : null;
 }
 
+/**
+ * The name this browser last saw, read from its own copy without asking the desk: for the sign-in page and the first
+ * moment of a page, before anyone is signed in (asking then would keep an empty answer for the whole visit).
+ */
+export function localDeskName(): string {
+  try {
+    const raw = localStorage.getItem('btc-desk:' + DESK_NAME_KEY);
+    const v = raw === null ? null : (JSON.parse(raw) as unknown);
+    return typeof v === 'string' ? cleanDeskName(v) ?? DEFAULT_DESK_NAME : DEFAULT_DESK_NAME;
+  } catch { return DEFAULT_DESK_NAME; }
+}
+
 /** The name now -- a kept value the server would refuse is never shown -- its setter, and the way back to the default. */
 export function useDeskName(): readonly [string, (name: string) => void, () => void] {
   const [kept, set, reset] = useSynced<string>(DESK_NAME_KEY, DEFAULT_DESK_NAME);

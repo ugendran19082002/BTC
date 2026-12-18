@@ -267,9 +267,9 @@ export function Panel({ title, right, children, className, foldKey }: {
   return (
     <Card className={cn(GUARD, className)}>
       <div className={cn('flex items-center justify-between gap-2', open ? 'mb-2.5' : 'mb-0')}>
-        <h2 className="m-0 min-w-0 flex-1 text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted-foreground">
+        <h2 className="ui-fold-title m-0 min-w-0 flex-1 text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted-foreground">
           <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => folds.toggle(key)}
-            className="m-0 -my-1 flex min-h-[36px] w-full appearance-none items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted-foreground hover:text-foreground">
+            className="ui-fold-title-btn m-0 -my-1 flex min-h-[36px] w-full appearance-none items-center gap-1.5 border-0 bg-transparent p-0 text-left font-[inherit] text-[10.5px] font-semibold uppercase tracking-[0.8px] text-muted-foreground hover:text-foreground">
             <ChevronDown size={14} aria-hidden className={cn('shrink-0 transition-transform', !open && '-rotate-90')} />
             <span className="min-w-0 [overflow-wrap:anywhere]">{title}</span>
           </button>

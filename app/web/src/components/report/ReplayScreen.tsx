@@ -13,6 +13,7 @@ import { TradeCard, useNarrow } from '@/components/trade/burst-parts';
 import { ALL_OPEN, Empty, FoldAll, Panel, PanelFolds, When, type FoldState } from '@/components/mobile/parts';
 import { clock, inr, signedInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { segGroup, segItem } from '@/components/ui/segment';
 
 /**
  * The Replay menu (owner, 15 Dec 2026): "real trades left, replay right, net / profit / loss / trades / SL hits / BTC
@@ -1016,6 +1017,8 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const [sellError, setSellError] = useState<string | null>(null);
   const narrow = useNarrow();
   const [folds, setFolds] = usePersisted<FoldState>('replay-folds', ALL_OPEN);
+  /** The part of the screen last jumped to: marked in the pill bar. */
+  const [part, setPart] = useState<string>('result');
   const names = useMemo(() => new Map(accounts.map((a) => [a.id, a.name])), [accounts]);
   // Full screen (owner, 15 Dec 2026: "full screen"): the whole Replay screen on its own, the browser's chrome gone.
   const root = useRef<HTMLDivElement>(null);
@@ -1118,7 +1121,9 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
       <div className="grid gap-2.5 rounded-lg border border-border bg-[var(--card)] p-2.5">
         <div className="flex items-center gap-2">
           <History size={16} aria-hidden className="shrink-0 text-[var(--accent)]" />
-          <b className="min-w-0 truncate text-[14px]">Replay · {who}</b>
+          {/* What this is, said once (18 Dec 2026, owner: "koncha user friendly"): the account is a chip, not a second title. */}
+          <b className="min-w-0 truncate text-[14px]">Real trades vs the replay</b>
+          <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--accent)]">{who}</span>
           {filtersKept && (
             <button type="button" onClick={resetFilters} title="Back to the last 7 days, compared with the current settings"
               className="ml-auto shrink-0 text-[12px] text-muted-foreground underline decoration-dotted hover:text-foreground">Reset filters</button>
@@ -1130,14 +1135,14 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
         </div>
         <div className="flex flex-wrap items-end gap-x-3 gap-y-2 max-[760px]:flex-col max-[760px]:items-stretch">
           <div className="grid min-w-0 gap-1 text-[11.5px] text-muted-foreground">
-            Days
+            <span className="flex items-center gap-1.5 text-[12px] font-medium text-foreground"><span aria-hidden="true" className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-muted text-[10.5px] font-semibold text-muted-foreground">1</span>Days</span>
             <DateRangePicker value={range} onChange={(v) => { setRange(v); setDay(null); setOpened(null); }} marks={marks}
               markWords={w === 'now'
                 ? { full: 'Replayed, up to date (all accounts)', part: 'Partly replayed, or older settings' }
                 : { full: 'Replayed (all accounts)', part: 'Some accounts only' }} />
           </div>
           <label className="grid min-w-0 gap-1 text-[11.5px] text-muted-foreground">
-            Compare with
+            <span className="flex items-center gap-1.5 text-[12px] font-medium text-foreground"><span aria-hidden="true" className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-muted text-[10.5px] font-semibold text-muted-foreground">2</span>Compare with</span>
             <select aria-label="Compare with" className="min-h-9 w-full rounded-md border border-border bg-[var(--bg)] px-2 text-[13px] text-foreground" value={w}
               onChange={(e) => { setW(e.target.value); setOpened(null); }}>
               <option value="now">Current settings</option>
@@ -1148,7 +1153,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
             </select>
           </label>
           <div className="grid gap-1 text-[11.5px] text-muted-foreground">
-            Add to the replay
+            <span className="flex items-center gap-1.5 text-[12px] font-medium text-foreground"><span aria-hidden="true" className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-muted text-[10.5px] font-semibold text-muted-foreground">3</span>Add to the replay</span>
             <div className="flex flex-wrap gap-2">
               {([['Burst buys', burstOn, setBurstOn, "Add the burst buys (today's burst-buy settings) to the replay"], ['Burst sells', sellOn, setSellOn, "Add the burst sells (today's burst-sell setting, on or off on the desk) to the replay"]] as const).map(([name, on, set, title]) => (
                 <label key={name} title={title} className={cn('inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-[12.5px] max-[760px]:flex-1 max-[760px]:justify-center', on ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-foreground' : 'border-border')}>
@@ -1162,7 +1167,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
             <button type="button" onClick={() => void ask()} disabled={asking === 'Asking…' || button.disabled}
               title="Replays only the days missing or replayed with older settings; days already replayed with the current settings are reused (best practice)"
               className={cn('inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3 text-[13px] font-semibold disabled:opacity-60 max-[760px]:w-full',
-                button.disabled ? 'border border-[var(--up)] text-[var(--up)]' : 'bg-[var(--accent)] text-black')}>
+                button.disabled ? 'border border-[var(--up)] text-[var(--up)]' : 'bg-[var(--accent-fill)] text-[var(--accent-ink)] shadow-[0_6px_16px_-8px_var(--accent-fill)]')}>
               {button.disabled ? '✓' : <Play size={13} aria-hidden />} {button.text}
             </button>
             <button type="button" onClick={askFresh} disabled={asking === 'Asking…' || !allDays}
@@ -1173,16 +1178,27 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
-          {plan && <span>Against the current settings: <b className="text-[var(--up)]">{plan.fresh}</b> saved and reused · <b className={plan.old ? 'text-[var(--down)]' : ''}>{plan.old}</b> with old settings{plan.partial ? <> · <b className="text-[var(--accent)]">{plan.partial}</b> replayed before the day ended</> : null} · <b>{plan.missing}</b> not replayed</span>}
+          {/* Where the chosen days stand, one chip each: what is ready, and what the button would run and why. */}
+          {plan && (
+            <span aria-label="Where these days stand" className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-full bg-[var(--up-bg)] px-2.5 py-0.5 text-[var(--up)]">✓ <b>{plan.fresh}</b> ready (saved, reused)</span>
+              {(plan.partial ?? 0) > 0 && <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[var(--accent)]"><b>{plan.partial}</b> replayed before the day ended — to update</span>}
+              {plan.old > 0 && <span className="rounded-full bg-[var(--down-bg)] px-2.5 py-0.5 text-[var(--down)]"><b>{plan.old}</b> with old settings — to update</span>}
+              {plan.missing > 0 && <span className="rounded-full bg-muted px-2.5 py-0.5 text-foreground"><b>{plan.missing}</b> not replayed yet</span>}
+            </span>
+          )}
           {runs && !runs.worker.alive && <span className="text-[var(--down)]">· the replay worker is not running</span>}
           {asking && <span className="text-foreground">{asking}</span>}
         </div>
       </div>
-      <nav aria-label="Parts of the Replay screen" className="flex flex-wrap items-center gap-1.5 text-[12.5px]">
+      <nav aria-label="Parts of the Replay screen" className="flex flex-wrap items-center gap-2 text-[12.5px]">
+        <span className={cn(segGroup('md'), 'max-w-full')}>
         {([['result', 'Result', 'result'], ['days', 'Day by day', 'Day by day'], ['signals', 'Signals', 'signals'], ...(burstOn ? [['buys', 'Burst buys list', 'burst-buys']] : []), ...(sellOn ? [['sells', 'Burst sells list', 'burst-sells']] : []),
           ['runs', busy ? 'Runs (running)' : 'Runs', 'Replay runs'], ['log', 'Saved replays', 'Replay log · saved by settings'], ['changes', 'Setting changes', 'changes']] as [string, string, string][]).map(([id, name, key]) => (
-          <a key={id} href={`#replay-${id}`} onClick={(e) => { e.preventDefault(); jump(id, key); }} className="inline-flex min-h-8 items-center rounded-full border border-border px-3 text-foreground no-underline hover:border-[var(--accent)]">{name}</a>
+          <a key={id} href={`#replay-${id}`} aria-current={part === id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); setPart(id); jump(id, key); }}
+             className={cn(segItem(part === id), 'no-underline')}>{name}</a>
         ))}
+        </span>
         <span className="min-[761px]:ml-auto"><FoldAll state={folds} onChange={setFolds} what="the Replay screen" /></span>
       </nav>
       <PanelFolds state={folds} onChange={setFolds}>
@@ -1191,7 +1207,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--down)]/40 bg-[var(--down)]/5 p-2.5 text-[12.5px]">
           <b>{oldDays} day{oldDays === 1 ? ' was' : 's were'} replayed with older settings.</b>
           <span className="text-muted-foreground">Those results stay saved in the replay log below. Replay again to see them with the current settings.</span>
-          <button type="button" className="rounded-md bg-[var(--accent)] px-2.5 py-1 font-semibold text-black" onClick={() => void ask()}>Replay again</button>
+          <button type="button" className="rounded-md bg-[var(--accent-fill)] px-2.5 py-1 font-semibold text-[var(--accent-ink)]" onClick={() => void ask()}>Replay again</button>
         </div>
       )}
 

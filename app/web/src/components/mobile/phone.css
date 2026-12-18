@@ -113,7 +113,7 @@
 :root:root .m-phone .m-seg-item[aria-checked='true'] { background: var(--raised); color: var(--text); font-weight: 650; box-shadow: 0 1px 3px #00000024, 0 4px 10px -6px #00000040; }
 /* A filter: white pills on the page, the chosen one solid. */
 :root:root .m-phone .m-chip { height: 40px; padding-inline: 18px; border: 1px solid var(--line); background: var(--panel); color: var(--text); font-weight: 550; box-shadow: var(--card-shadow); }
-:root:root .m-phone .m-chip[aria-pressed='true'] { border-color: var(--text); background: var(--text); color: var(--bg); }
+:root:root .m-phone .m-chip[aria-pressed='true'] { border-color: var(--m-solid, var(--text)); background: var(--m-solid, var(--text)); color: var(--m-solid-ink, var(--bg)); }
 :root:root .m-phone .m-chip:active, :root:root .m-phone .m-seg-item:active { transform: scale(0.96); }
 
 /* Buttons and fields. */

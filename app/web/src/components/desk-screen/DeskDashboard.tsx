@@ -1,4 +1,5 @@
 import type { Candle } from '@/types/desk';
+import { useDeskName } from '@/lib/desk-name';
 import type { LiveLtp } from '@/hooks/useStream';
 import type { PerpOiChange } from '@/api/desk';
 import { useMemo } from 'react';
@@ -43,9 +44,10 @@ export function DeskDashboard({
   /** At the bottom of the entry setups section (e.g. Price change). */
   bottomEntry?: React.ReactNode;
 }) {
+  const [deskName] = useDeskName();
   const desk = useMemo(() => ({ bars5m: bars, ltp, derivs }), [bars, ltp, derivs]);
   return (
-    <div className="desk-root" aria-label="BTC Live Desk">
+    <div className="desk-root" aria-label={deskName}>
       <DeskHeader
         expiryLabel={expiryLabel}
         hoursToExpiry={hoursToExpiry}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { useDeskName } from '@/lib/desk-name';
 
 /**
  * The Live screen's header, in one row: who it is, that it is live, the
@@ -19,6 +20,7 @@ export function DeskHeader({
   onSettings?: () => void;
   controls?: React.ReactNode;
 }) {
+  const [deskName] = useDeskName();
   const shown = expiryLabel ? friendlyExpiry(expiryLabel) : null;
   const left = hoursToExpiry !== undefined && Number.isFinite(hoursToExpiry) && hoursToExpiry > 0 ? hoursToExpiry : null;
   const h = left === null ? 0 : Math.floor(left);
@@ -29,7 +31,7 @@ export function DeskHeader({
       <div className="desk-logo-box">
         <div className="desk-btc-icon">₹</div>
         <div className="desk-title-group">
-          <h1>BTC Live Desk</h1>
+          <h1>{deskName}</h1>
           <span>Options</span>
         </div>
       </div>

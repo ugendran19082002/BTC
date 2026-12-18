@@ -3,6 +3,7 @@ import { ShieldCheck } from 'lucide-react';
 import { AuthError, login, submitCode } from '@/api/session';
 import { Button } from '@/components/ui/button';
 import { Card, CardTitle, Note } from '@/components/ui/card';
+import { localDeskName } from '@/lib/desk-name';
 import { CodeInput } from '@/components/auth/CodeInput';
 
 /**
@@ -74,7 +75,7 @@ export function LoginPage({ onSignedIn, onNeedsSetup, startAtCode = false, viewO
   return (
     <div className="mx-auto flex min-h-[70vh] w-full max-w-[380px] flex-col justify-center px-4">
       <div className="mb-5">
-        <h1 className="m-0 text-[20px] font-semibold tracking-[-0.2px]">BTC Desk</h1>
+        <h1 className="m-0 text-[20px] font-semibold tracking-[-0.2px]">{localDeskName()}</h1>
         {viewOnly && <p className="mt-1 mb-0 text-[13px] text-muted-foreground">View only</p>}
       </div>
 

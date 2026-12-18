@@ -18,8 +18,9 @@ import { Chip, Chips, Loading, Panel } from '@/components/mobile/parts';
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
 // The phone's own look (18 Dec 2026): its tokens and frame, loaded with the phone alone.
 import './phone.css';
-import { useDeskName } from '@/lib/desk-name';
+import { DEFAULT_DESK_NAME, localDeskName, useDeskName } from '@/lib/desk-name';
 import { useAccentOnPage } from '@/lib/accent';
+import { usePhoneBarOnPage } from '@/lib/phone-bar';
 
 /*
  * Home and the More list come with the phone; every other screen is a chunk of its own (10 Oct 2026), so the
@@ -129,7 +130,7 @@ const TAB_ITEMS: { tab: Tab; label: string; icon: typeof Home }[] = [
   { tab: 'history', label: 'History', icon: History },
   { tab: 'more', label: 'More', icon: Menu },
 ];
-const TAB_TITLE: Record<Tab, string> = { home: 'BTC Desk', pnl: 'P&L', positions: 'Positions', orders: 'Orders', history: 'Trade history', more: 'More' };
+const TAB_TITLE: Record<Tab, string> = { home: DEFAULT_DESK_NAME, pnl: 'P&L', positions: 'Positions', orders: 'Orders', history: 'Trade history', more: 'More' };
 
 function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   usePrefetchTabs();
@@ -205,6 +206,9 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   // Home wears the desk's own name, as the desk's header does (read here; it is chosen on the desk).
   const [deskName] = useDeskName();
   useAccentOnPage();
+  usePhoneBarOnPage();
+  // The phone's browser tab: the desk's own name, as it changes.
+  useEffect(() => { document.title = deskName; }, [deskName]);
   const title = route.sub ? SUB_TITLE[route.sub] : route.tab === 'home' ? deskName : TAB_TITLE[route.tab];
   const s = status.data;
 
@@ -437,7 +441,7 @@ function useNow(everyMs: number): number {
  */
 function usePhoneShell() {
   useEffect(() => {
-    document.title = 'BTC Desk';
+    document.title = localDeskName();
     const added: HTMLElement[] = [];
     const link = (rel: string, href: string) => {
       const el = document.createElement('link');
