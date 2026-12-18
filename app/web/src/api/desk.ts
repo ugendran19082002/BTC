@@ -344,6 +344,10 @@ export const saveLeveragePrice = (setting: LeveragePriceSetting) => post<{ ok: t
 export type WipeSkipSetting = { on: boolean; maxOpen: number; volRatio: number; ivPts: number; ivMinutes: number; from: string; to: string };
 export type WipeSkipReading = { at: number; ce: number; pe: number; volRatio: number | null; ivUp: number | null; inHours: boolean; skipCe: boolean; skipPe: boolean };
 export const getWipeSkip = () => json<{ setting: WipeSkipSetting; reading?: WipeSkipReading }>(withAccount('/api/desk/wipe-skip'));
+/** The desk's own stop closes of one contract as one order (18 Dec 2026, server trading/close-together.ts; off by default). */
+export type CloseTogetherSetting = { on: boolean; min: number };
+export const getCloseTogether = () => json<{ setting: CloseTogetherSetting }>(withAccount('/api/desk/close-together'));
+export const saveCloseTogether = (setting: CloseTogetherSetting) => post<{ ok: true; setting: CloseTogetherSetting }>(withAccount('/api/desk/close-together'), setting);
 export const saveWipeSkip = (setting: WipeSkipSetting) => post<{ ok: true; setting: WipeSkipSetting }>(withAccount('/api/desk/wipe-skip'), setting);
 /**
  * The session's limit worked out again, by hand (20 Nov 2026): with lots changed after the session began, the limit is

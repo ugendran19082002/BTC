@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { config } from '../config.js';
 import { rateLimitWaitMsOf, type Creds } from '../delta/signed.js';
 import { brokerAccounts, initBrokerAccounts } from '../delta/accounts.js';
-import { TradeEngine, stopAtFromEnv, quotaSafeFromEnv, closeGuardFromEnv, type AddRequest, type TradeRecord } from './engine.js';
+import { TradeEngine, stopsPastCloseOut, stopAtFromEnv, quotaSafeFromEnv, closeGuardFromEnv, type AddRequest, type TradeRecord } from './engine.js';
 import { PgTradeStore } from './store.js';
 import { accountKey, accountSetting, settings as deskSettings, type Settings } from '../db/settings.js';
 import { DeltaExchange } from './exchange/delta.js';
@@ -31,6 +31,7 @@ import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type Dis
 import { DISTANCE_SKIP_KEY, distanceSkipProblems, keptDistanceSkip, parseDistanceSkip, type DistanceSkip } from '../strategy/distance-skip.js';
 import { TREND_GUARD_KEY, trendGuardProblems, keptTrendGuard, parseTrendGuard, type TrendGuard } from '../strategy/trend-guard.js';
 import { LEVERAGE_PRICE_KEY, keptLeveragePrice, leveragePriceProblems, parseLeveragePrice, saleLeverage, type LeverageByPrice } from '../strategy/leverage-price.js';
+import { CLOSE_TOGETHER_KEY, closeTogetherProblems, keptCloseTogether, parseCloseTogether, type CloseTogether } from './close-together.js';
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
@@ -42,13 +43,14 @@ import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtc
 import { logTelegram } from '../notify/telegram-log.js';
 import { noteError } from '../observability/errors.js';
 import { deskLog } from '../observability/desk-log.js';
+import { heardFills } from '../delta/private-shadow.js';
 import { alertFor, bookWentFlat, daySummaryFor, deskAlarmAlert, noStopBatchAlert, moveExitAlert, sessionLossAlert, sessionPauseAlert, sessionRecomputeAlert, sessionTrimAlert, sessionWarnAlert, slippageAlert } from '../notify/messages.js';
 import { NoStopBatch } from '../notify/no-stop-batch.js';
 import { TelegramNotifier, isReportAlert } from '../notify/telegram.js';
 import { BEST_TRADE_MIN_PREMIUM_USD } from '../domain/best-trade.js';
 import { isRateLimited, type ExchangePort } from './exchange/port.js';
 import { UNDERLYING_WATCH_MS, UnderlyingWatch, watchedOf } from './underlying-watch.js';
-import { noteLoginAccount, notePass, quotaKeyOf, quotaUsedPctOf } from '../observability/desk-metrics.js';
+import { QUOTA_LADDER, noteLoginAccount, notePass, quotaKeyOf, quotaUsedPctOf } from '../observability/desk-metrics.js';
 import { ENTRY_WATCH_MS, EntryWatch } from './entry-watch.js';
 import { FILL_WAKE_MS, FillWake, type HeardOrder } from './fill-wake.js';
 import { LEG_AUDIT_MS, LegAudit } from './leg-audit.js';
@@ -138,6 +140,16 @@ export const SQUARE_OFF_RATE_WAIT_MAX_MS = 5_000;
  * BTC-move exit's 440 closes at 14:02 IST left 37 positions open, each tried once and dropped).
  */
 export const CLOSE_RATE_RETRIES = 6;
+/**
+ * Reading the protected trades back after a start (18 Dec 2026): one a second an account, and none while the login is past
+ * this share of its quota -- the loops and the new sales' stops come first.
+ */
+const RECHECK_PACE_MS = 1_000;
+const RECHECK_QUOTA_PCT = 75;
+const RECHECK_HOLD_MS = 5_000;
+/** Stops brought inside their contract's close-out, at most this many a pass (`holdStopsInside`). */
+const STOPS_INSIDE_PER_PASS = 10;
+
 const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** What the screen is told about the day's loss budget on one account. */
 export type LossLimit = { on: boolean; inForceUsd: number; defaultUsd: number; chosenUsd: number | null };
@@ -261,6 +273,11 @@ export class TradingService {
       // Delta's rate limit met with the exits left resting and retried at its named wait (2 Dec 2026); off unless DESK_QUOTA_SAFE=on.
       quotaSafe: quotaSafeFromEnv(process.env.DESK_QUOTA_SAFE),
       closeGuard: closeGuardFromEnv(process.env.DESK_CLOSE_GUARD),
+      // The desk's own stop closes of one contract as one order (18 Dec 2026, close-together.ts): this account's switch.
+      closeTogetherFrom: () => { const s = this.closeTogetherSetting; return s.on ? s.min : null; },
+      // What the private socket heard of this account's fills (18 Dec 2026): asked when the REST reads explain nothing.
+      heardFills: (symbol, stem, ids) => (this.currentMode === 'live' && this.currentAccountId !== null
+        ? heardFills(this.currentAccountId, symbol, stem, ids) : Promise.resolve([])),
       // Resolved on every call rather than captured, so flipping the switch
       // moves the whole engine at once instead of leaving half of it behind.
       exchange: new Proxy({} as ExchangePort, {
@@ -440,9 +457,16 @@ export class TradingService {
     return { ok: true, mode: this.currentMode };
   }
 
-  /** Pick up anything that was live when the process died, then start stepping. */
+  /**
+   * Start stepping, and pick up anything that was live when the process died.
+   *
+   * The loops and the watches first, the reading back beside them (18 Dec 2026). It was the other way round: every open
+   * trade read back from Delta one by one -- some seven minutes for 1,100 -- before the loop, the entry watch, the stop
+   * watch, the session limit or the BTC-move exit ran, while the strategies sold on. On 18 Dec 69 sales waited over a minute
+   * for their stop, the longest over ten. Each trade is read back in its own queue, so a loop and this cannot cross.
+   */
   async start(): Promise<TradeState[]> {
-    const recovered = await this.engine.recover().catch(() => []);
+    this.stopped = false;
     this.timer ??= setInterval(() => { void this.step(); }, POLL_MS);
     this.timer.unref?.();
     this.mtmTimer ??= setInterval(() => { void this.sampleMtm(); }, MTM_SAMPLE_MS);
@@ -475,10 +499,23 @@ export class TradingService {
     this.moveTimer ??= setInterval(() => { void this.moveExit.tick(); }, MOVE_EXIT_TICK_MS);
     this.moveTimer.unref?.();
     await this.store.pruneMtm(Date.now());
+    const began = Date.now();
+    const recovered = await this.engine.recover(() => this.recheckTurn()).catch(() => []);
+    deskLog('info', `Read back ${recovered.length} open trades after the start in ${Math.round((Date.now() - began) / 1000)} s.`, { accountId: this.currentAccountId });
     return recovered;
   }
 
+  private stopped = false;
+  /** The turn of one more protected trade to be read back after a start: paced, and waiting while the quota is needed. False: stop. */
+  private async recheckTurn(): Promise<boolean> {
+    if (this.currentMode !== 'live') return !this.stopped;
+    await pause(RECHECK_PACE_MS);
+    while (!this.stopped && this.quotaUsedPct() >= RECHECK_QUOTA_PCT) await pause(RECHECK_HOLD_MS);
+    return !this.stopped;
+  }
+
   stop() {
+    this.stopped = true;
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
     if (this.mtmTimer) { clearInterval(this.mtmTimer); this.mtmTimer = null; }
     if (this.watchTimer) { clearInterval(this.watchTimer); this.watchTimer = null; }
@@ -578,6 +615,19 @@ export class TradingService {
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(accountKey(TREND_GUARD_KEY, this.currentAccountId), JSON.stringify(keptTrendGuard(x as TrendGuard)));
     return { ok: true, trendGuard: this.trendGuardSetting };
+  }
+
+  /** This account's "close stops together" as kept (close-together.ts, 18 Dec 2026); off until it is set. */
+  get closeTogetherSetting(): CloseTogether {
+    return parseCloseTogether(accountSetting(this.settings, CLOSE_TOGETHER_KEY, this.currentAccountId));
+  }
+
+  /** Change this account's "close stops together". Checked first; nothing kept that will not read. */
+  async setCloseTogether(x: unknown): Promise<{ ok: true; closeTogether: CloseTogether } | { ok: false; reason: string }> {
+    const bad = closeTogetherProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(accountKey(CLOSE_TOGETHER_KEY, this.currentAccountId), JSON.stringify(keptCloseTogether(x as CloseTogether)));
+    return { ok: true, closeTogether: this.closeTogetherSetting };
   }
 
   /** This account's wipe-out re-entry skip as kept (strategy/wipe-skip.ts, 12 Dec 2026); off until it is set. */
@@ -1216,6 +1266,7 @@ export class TradingService {
       this.underlyingWatch.note(watchedOf(open));
       this.entryWatch.note(open);
       this.stopWatch.note(stopWatchedOf(open));
+      await this.holdStopsInside(open);
       const paceMs = passPaceMs(open.length);
       for (const rec of open) {
         const pollAt = performance.now();
@@ -1251,6 +1302,17 @@ export class TradingService {
       this.stepping = false;
       // How long the pass took, for the gauge: a pass over a second makes the next one late.
       notePass(performance.now() - began, polled, Date.now(), parts);
+    }
+  }
+
+  /**
+   * Stops that a falling average has left past their contract's close-out, brought inside it (18 Dec 2026,
+   * `stopsPastCloseOut`): a few a pass, each one edit at Delta, and none while the quota is past the stops' line.
+   */
+  private async holdStopsInside(open: readonly TradeRecord[]): Promise<void> {
+    for (const s of stopsPastCloseOut(open).slice(0, STOPS_INSIDE_PER_PASS)) {
+      if (this.quotaUsedPct() >= QUOTA_LADDER.stop) return;
+      await this.engine.holdStopInside(s.tradeId, s.stopMaxPoints).catch(() => {});
     }
   }
 

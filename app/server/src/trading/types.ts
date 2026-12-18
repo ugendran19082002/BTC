@@ -205,6 +205,11 @@ export type ExitWorking = {
   /** False when this close deliberately leaves part of the position on. */
   all: boolean;
   submittedAt: number;
+  /**
+   * One order closing several trades of a contract (18 Dec 2026, `close-together.ts`): this trade's part of it is the lots
+   * from `offset` to `offset + size` of its fill. Absent on a close of the trade's own.
+   */
+  offset?: number;
 };
 
 export type TradeState = {

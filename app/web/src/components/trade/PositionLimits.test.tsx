@@ -17,6 +17,7 @@ vi.mock('@/api/desk', () => ({
   getFlowSkip: () => new Promise(() => {}),
   getTrendGuard: () => new Promise(() => {}),
   getWipeSkip: () => new Promise(() => {}),
+  getCloseTogether: () => new Promise(() => {}),
   saveMoveExit: async () => ({ ok: true }),
 }));
 

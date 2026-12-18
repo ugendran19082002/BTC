@@ -14,6 +14,7 @@ import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
 import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
 import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
+import { CloseTogetherCard } from '@/components/trade/CloseTogetherCard';
 import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
 import { inr, signedInr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -135,6 +136,8 @@ export function AccountCard({ status }: { status: TradeStatus | null }) {
         <TrendGuardCard several={Boolean(combined)} />
         <div className="my-0.5 h-px bg-border" />
         <WipeSkipCard several={Boolean(combined)} />
+        <div className="my-0.5 h-px bg-border" />
+        <CloseTogetherCard several={Boolean(combined)} />
       </div>
 
       {/* Each account's own part of the totals above: the sums are these rows added. */}

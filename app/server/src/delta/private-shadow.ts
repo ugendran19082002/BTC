@@ -435,6 +435,19 @@ class AccountShadow {
 export type ShadowAccount = { id: number; creds: Creds };
 
 /** Every trading account's shadow, kept in step with the accounts, and the journal read as it grows. */
+/**
+ * One account's fills on a contract as its private socket told them, added up an order: those of a trade's own orders (its
+ * client-id stem) and of the orders named (18 Dec 2026, `EngineDeps.heardFills`).
+ */
+export async function heardFills(accountId: number, symbol: string, stem: string, clientOrderIds: readonly string[]) {
+  return rows<{ orderId: string; clientOrderId: string; side: 'buy' | 'sell'; size: number; price: number; at: number }>(
+    `SELECT order_id AS "orderId", client_order_id AS "clientOrderId", side, SUM(size)::float8 AS size,
+            (SUM(size * price) / SUM(size))::float8 AS price, MAX(exch_at)::float8 AS at
+       FROM private_ws_fills
+      WHERE account_id = $1 AND symbol = $2 AND size > 0 AND (starts_with(client_order_id, $3) OR client_order_id = ANY($4))
+      GROUP BY order_id, client_order_id, side ORDER BY MAX(exch_at)`, [accountId, symbol, stem, clientOrderIds as string[]]);
+}
+
 export class PrivateShadow {
   private readonly accounts = new Map<number, AccountShadow>();
   private lastEventId: number | null = null;

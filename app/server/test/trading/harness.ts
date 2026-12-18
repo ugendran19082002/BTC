@@ -102,6 +102,10 @@ export function rig(opts: {
   quotaSafe?: boolean;
   /** The close guard (`EngineDeps.closeGuard`); off, as before, when not given. */
   closeGuard?: boolean;
+  /** From how many trades the desk's stop closes of a contract go as one order (`EngineDeps.closeTogetherFrom`); never, when not given. */
+  closeTogetherFrom?: EngineDeps['closeTogetherFrom'];
+  /** The fills the private socket heard (`EngineDeps.heardFills`); none, when not given. */
+  heardFills?: EngineDeps['heardFills'];
 } = {}): Rig {
   const ex = new PaperExchange({ balanceUsd: opts.balanceUsd ?? 100_000 });
   for (const p of opts.products ?? [ceProduct()]) ex.addProduct(p);
@@ -141,6 +145,8 @@ export function rig(opts: {
     stopAt: opts.stopAt,
     quotaSafe: opts.quotaSafe,
     closeGuard: opts.closeGuard,
+    closeTogetherFrom: opts.closeTogetherFrom,
+    heardFills: opts.heardFills,
     // A confirming read waits for real in the desk; not in a test.
     wait: async () => {},
     onSwallowed: (what, _order, error) => swallowed.push({ what, message: error.message }),

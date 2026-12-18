@@ -11,6 +11,7 @@ import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
 import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
 import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
 import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
+import { CloseTogetherCard } from '@/components/trade/CloseTogetherCard';
 import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
 
 /**
@@ -74,6 +75,11 @@ export function AccountScreen() {
         <TrendGuardCard several={p.shown === 'all'} />
         <div className="my-1 h-px bg-border" />
         <WipeSkipCard several={p.shown === 'all'} />
+      </Panel>
+
+      {/* 18 Dec 2026: the desk's own stop closes of one contract as one order (off by default). */}
+      <Panel title="Stops in a spike">
+        <CloseTogetherCard several={p.shown === 'all'} />
       </Panel>
 
       {/* The BTC-level delta (11 Dec 2026; by % below the 30-day high since 13 Dec): the delta by the fall and time session, every figure typed in. */}

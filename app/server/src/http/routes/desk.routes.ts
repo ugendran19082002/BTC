@@ -761,6 +761,17 @@ export function registerDeskRoutes(app: FastifyInstance) {
   });
 
   /*
+   * The desk's own stop closes of one contract as one order, for the account asked for (18 Dec 2026,
+   * trading/close-together.ts): off until set. `POST` `{ on, min }`, checked, then kept; refused (400) with the reason.
+   */
+  app.get('/api/desk/close-together', async () => ({ setting: tradingService().closeTogetherSetting }));
+  app.post('/api/desk/close-together', async (req, reply) => {
+    const res = await tradingService().setCloseTogether(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.closeTogether };
+  });
+
+  /*
    * The leverage by option price of the account asked for (17 Dec 2026, strategy/leverage-price.ts): off until set. `POST`
    * `{ on, rows: [{ from, leverage }], below }`, checked, then kept; refused (400) with the reason. `GET` with it: BTC's spot
    * (for the margin a lot takes at each leverage and the room its stop has), the account's free balance as last read (no

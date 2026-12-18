@@ -404,6 +404,9 @@ export class MemoryTradeStore implements TradeStore {
   rows(): TradeRecord[] { return [...this.byId.values()]; }
 }
 
+/** One order's fills as heard on the private socket, added up (`EngineDeps.heardFills`). */
+export type HeardOrder = { orderId: string; clientOrderId: string; side: 'buy' | 'sell'; size: number; price: number; at: number };
+
 export type EngineDeps = {
   exchange: ExchangePort;
   /**
@@ -430,6 +433,16 @@ export type EngineDeps = {
    * `CLOSE_HOLD_MS`. The stop resting at Delta is untouched either way.
    */
   closeGuard?: boolean;
+  /**
+   * The desk's own stop closes of one contract as one order (18 Dec 2026, `close-together.ts`): from how many trades, or
+   * null for trade by trade, as before. Absent: as before. Read at each look, so the switch acts at once.
+   */
+  closeTogetherFrom?: () => number | null;
+  /**
+   * This account's fills as Delta's private socket said them, for orders with these ids or of this trade's stem
+   * (18 Dec 2026): asked when a position is gone at Delta and the REST reads explain none of it. One row an order, summed.
+   */
+  heardFills?: (symbol: string, stem: string, clientOrderIds: readonly string[]) => Promise<HeardOrder[]>;
   store: TradeStore;
   now: () => number;
   limits?: RiskLimits;
@@ -935,6 +948,70 @@ export function roleOfClientId(clientOrderId: string | null, stem: string): Orde
   return role && /^\d+$/.test(clientOrderId.slice(stem.length + 1)) ? role : null;
 }
 
+/** This trade's part of an order that closed several (`ExitWorking.offset`), by the order's client id; null for an order of its own. */
+export function partOf(rec: TradeRecord, clientOrderId: string | null): { offset: number; size: number } | null {
+  if (!clientOrderId) return null;
+  for (const e of rec.events) {
+    if (e.t === 'exit_submitted' && e.clientOrderId === clientOrderId && e.closing?.offset !== undefined) return { offset: e.closing.offset, size: e.closing.size };
+  }
+  return null;
+}
+/** Which of this trade's orders an exchange order is: by its own client id, or as one that closed it with others. */
+const roleFor = (rec: TradeRecord, clientOrderId: string | null): OrderRole | null =>
+  roleOfClientId(clientOrderId, clientStem(rec.state.tradeId)) ?? (partOf(rec, clientOrderId) ? 'exit' : null);
+
+/** How long a position gone at Delta is kept on the desk's books while no read can say how it closed (18 Dec 2026). */
+export const UNPRICED_FLAT_WAIT_MS = 10 * 60_000;
+/** How long `closeTogether` waits for the trades' own queues; a trade busy longer closes on its own. */
+const TOGETHER_WAIT_MS = 1_500;
+/** Cancels in flight at once while several trades' exits are taken off together. */
+const TOGETHER_CANCELS = 10;
+
+/**
+ * The stops that sit past their contract's close-out (18 Dec 2026). Delta closes a contract out on its *average* entry, not
+ * on each trade's: a sale at 49 on a contract averaging 33.8 had its stop held inside its own room, at 164.6, and the
+ * contract's close-out was near 161.9. Each such trade with the hold it should have instead, over its own entry:
+ * `CONTRACT_STOP_TO` of the contract's room over the contract's average. Left alone while the stop is inside
+ * `CONTRACT_STOP_PAST` of that room: that day at 12:33, 14 of 1,158 stops were past the close-out and 57 past the line;
+ * a tighter line moved stops that were in no danger (115 at 95%), and a tighter stop loses. Pure.
+ */
+export const CONTRACT_STOP_PAST = 0.98;
+export const CONTRACT_STOP_TO = 0.95;
+export function stopsPastCloseOut(open: readonly TradeRecord[]): { tradeId: string; stopMaxPoints: number }[] {
+  const by = new Map<string, TradeRecord[]>();
+  for (const r of open) {
+    if (!(r.state.position < 0) || !(r.state.entryAvgPrice! > 0)) continue;
+    const list = by.get(r.plan.symbol);
+    if (list) list.push(r); else by.set(r.plan.symbol, [r]);
+  }
+  const out: { tradeId: string; stopMaxPoints: number }[] = [];
+  for (const recs of by.values()) {
+    let lots = 0, entry = 0, spot = 0, leverage = 0;
+    for (const r of recs) {
+      const s = r.state.perpEntry ?? r.plan.underlying?.entry ?? null;
+      const n = Math.abs(r.state.position);
+      // One trade whose BTC at the entry is not known: the contract's room is not known either.
+      if (s === null || !(s > 0)) { lots = 0; break; }
+      lots += n; entry += r.state.entryAvgPrice! * n; spot += s * n;
+      leverage = Math.max(leverage, clampLeverage(r.plan.leverage));
+    }
+    if (lots === 0) continue;
+    const avg = entry / lots;
+    const room = liquidationRoom({ spot: spot / lots, premium: avg, leverage });
+    if (room === null || !(room > 0)) continue;
+    for (const r of recs) {
+      const ask = r.plan.exitAsk, stop = r.plan.stopPrice;
+      if (!ask || stop === null || !((ask.stopLossPct ?? 0) > 0 || (ask.stopLossPoints ?? 0) > 0)) continue;
+      if (stop <= avg + room * CONTRACT_STOP_PAST) continue;
+      const max = Math.floor((avg + room * CONTRACT_STOP_TO - r.state.entryAvgPrice!) * 10) / 10;
+      // Sold so far over the average that no stop fits under its close-out and over its entry: left as asked.
+      if (max < r.state.entryAvgPrice! * 0.25 || max >= (ask.stopMaxPoints ?? Number.POSITIVE_INFINITY)) continue;
+      out.push({ tradeId: r.state.tradeId, stopMaxPoints: max });
+    }
+  }
+  return out;
+}
+
 export class TradeEngine {
   /** When each trade's offer was first seen at or through its stop, for the confirmation. In memory: a restart starts the count again. */
   private readonly stopSince = new Map<string, number>();
@@ -1369,7 +1446,25 @@ export class TradeEngine {
     return this.runPrecheck(plan, product);
   }
 
+  /** Trades whose `open` is still running: their first notes are not all written yet. */
+  private readonly opening = new Set<string>();
+
+  /**
+   * Sell (or buy) to open, in the trade's own queue (18 Dec 2026). It ran outside it, so the entry watch could read the
+   * trade before "entry submitted" was written, see the order filled, and put the exits on -- its own list of notes one
+   * short, so the store took "the stop is on" for a note already kept and never wrote it: 1,344 of 8,976 trades in four
+   * days. A poll meanwhile does not wait for the order's answer; it comes back on the next look.
+   */
   async open(plan: TradePlan): Promise<OpenResult> {
+    this.opening.add(plan.tradeId);
+    try {
+      return await this.withTrade(plan.tradeId, () => this.openInner(plan));
+    } finally {
+      this.opening.delete(plan.tradeId);
+    }
+  }
+
+  private async openInner(plan: TradePlan): Promise<OpenResult> {
     const at = this.now();
     const product = await this.exchange.getProduct(plan.symbol).catch(() => null);
     const size = product ? lotsToContracts(plan.lots, product.lotSize) : plan.lots;
@@ -1499,12 +1594,17 @@ export class TradeEngine {
     const seen = rec.state.fills
       .filter((f) => f.orderId === order.orderId)
       .reduce((n, f) => n + f.size, 0);
-    const fresh = order.filledSize - seen;
+    // An order that closed several trades (`closeTogether`): this one's part only, and only once the order is done -- the
+    // parts are all priced at its one average then, so they add up to what Delta paid.
+    const part = partOf(rec, order.clientOrderId);
+    if (part && (order.status === 'open' || order.status === 'partial')) return rec;
+    const filled = part ? Math.min(part.size, Math.max(0, order.filledSize - part.offset)) : order.filledSize;
+    const fresh = filled - seen;
     if (fresh > 0 && order.averageFillPrice !== null) {
       // The exchange reports an average; the increment is priced so that the
       // running average lands on it exactly, which is what a weighted average
       // over several levels has to do.
-      const price = seen > 0
+      const price = seen > 0 && !part
         ? (order.averageFillPrice * order.filledSize - avgSeenNotional(rec.state, order.orderId)) / fresh
         : order.averageFillPrice;
       rec = await this.commit(rec, {
@@ -1557,6 +1657,7 @@ export class TradeEngine {
    */
   /** One step of the loop. Queued, so it cannot overlap a screen action. */
   poll(tradeId: string): Promise<TradeState | null> {
+    if (this.opening.has(tradeId)) return this.d.store.get(tradeId).then((r) => r?.state ?? null);
     return this.withTrade(tradeId, () => this.pollInner(tradeId));
   }
 
@@ -1609,15 +1710,188 @@ export class TradeEngine {
     const quote = fromBoard ? board : await this.exchange.getQuote(symbol).catch(() => null);
     if (!quote) return [];
     const over: string[] = [];
-    await Promise.all(tradeIds.map((tradeId) => this.withTrade(tradeId, async () => {
+    const from = fromBoard ? 'board' as const : 'rest' as const;
+    const closing = (r: TradeRecord) => isDone(r.state) || r.state.phase === 'exit_pending' || r.state.position === 0;
+    const each = (ids: readonly string[], work: (tradeId: string) => Promise<void>) => Promise.all(ids.map((tradeId) =>
+      this.withTrade(tradeId, () => work(tradeId)).catch((e) => this.note('stop watch', { orderId: tradeId, symbol }, e))));
+    // Enough of them for one order (`close-together.ts`): judged first, then closed together.
+    const min = this.d.closeTogetherFrom?.() ?? null;
+    const together = min !== null && tradeIds.length >= min;
+    const due = new Map<string, { why: string; ask: number }>();
+    await each(tradeIds, async (tradeId) => {
       const rec = await this.d.store.get(tradeId);
-      const closing = (r: TradeRecord) => isDone(r.state) || r.state.phase === 'exit_pending' || r.state.position === 0;
       if (!rec || rec.plan.symbol !== symbol || closing(rec)) { over.push(tradeId); return; }
       if (rec.state.phase === 'entry_unknown') return;
-      if (closing(await this.stopIfReached(rec, quote, 'watch', fromBoard ? 'board' : 'rest'))) over.push(tradeId);
-    }).catch((e) => this.note('stop watch', { orderId: tradeId, symbol }, e))));
+      const take = together ? (why: string, ask: number) => { due.set(tradeId, { why, ask }); } : undefined;
+      if (closing(await this.stopIfReached(rec, quote, 'watch', from, take))) over.push(tradeId);
+    });
+    if (due.size > 0) {
+      const ageMs = Math.max(0, this.now() - quote.ts);
+      const began = this.now();
+      if (due.size >= min!) {
+        await this.closeTogether(symbol, due, ageMs, from).catch((e) => this.note('close together', { orderId: symbol, symbol }, e));
+      }
+      // Whatever the one order did not take on, as ever: each on its own.
+      await each([...due.keys()], async (tradeId) => {
+        const rec = await this.d.store.get(tradeId);
+        // One the shared order is still out for, unanswered: looked up on the next look (the close guard), not doubled now.
+        const sent = rec?.state.closing?.offset !== undefined && rec.state.closing.submittedAt >= began;
+        if (rec && !closing(rec) && !sent) {
+          const d = due.get(tradeId)!;
+          await this.closeNowInner(tradeId, d.why, undefined, d.ask, 'watch', ageMs, from);
+        }
+        const after = await this.d.store.get(tradeId);
+        if (!after || closing(after)) over.push(tradeId);
+      });
+    }
     // In the order asked, whichever finished first.
     return tradeIds.filter((id) => over.includes(id));
+  }
+
+  /**
+   * Hold several trades' queues at once and work on those that came free within `waitMs`. All are asked for in one go, so
+   * two such holds cannot each wait for the other; one that comes free too late is let go untouched.
+   */
+  private async holdTrades(ids: readonly string[], waitMs: number, work: (held: string[]) => Promise<void>): Promise<void> {
+    const held: string[] = [];
+    let shut = false;
+    let release!: () => void;
+    const done = new Promise<void>((r) => { release = r; });
+    const got = ids.map((id) => new Promise<void>((ready) => {
+      void this.withTrade(id, async () => { if (shut) { ready(); return; } held.push(id); ready(); await done; });
+    }));
+    await this.within<unknown>(Promise.all(got), waitMs, null);
+    shut = true;
+    try { await work([...held]); } finally { release(); }
+  }
+
+  /**
+   * The desk's stop closes of one contract, as one reduce-only buy (18 Dec 2026, `close-together.ts`).
+   *
+   * The same steps as a close of one trade (`closeNowInner`), read once for all of them: the position, the contract's
+   * book; every trade's own exits taken off; the book, the history and the position again, so that an exit which filled
+   * meanwhile is booked and not bought twice; then one order. It goes on only while Delta's position is exactly what the
+   * desk's trades add up to -- before the exits come off and after. Any doubt, any read unanswered, any trade not simply
+   * open: it stops there, and the caller closes what is left trade by trade.
+   *
+   * The order is written on every trade before it is sent, with the trade's part of it, so a desk that dies here finds
+   * each trade's share again. First a limit through the offer, as one trade's is; what that leaves, once at the market;
+   * what that leaves is each trade's own to follow up (`followUpClose`).
+   */
+  private async closeTogether(symbol: string, due: ReadonlyMap<string, { why: string; ask: number }>, quoteAgeMs: number, quoteFrom: 'board' | 'rest'): Promise<void> {
+    await this.holdTrades([...due.keys()], TOGETHER_WAIT_MS, async (held) => {
+      const open = (await this.d.store.open()).filter((t) => t.plan.symbol === symbol);
+      const mine = new Set(held);
+      const simple = (r: TradeRecord) => mine.has(r.state.tradeId) && r.state.position < 0 && r.plan.action !== 'buy'
+        && (r.state.phase === 'protected' || r.state.phase === 'unprotected' || r.state.phase === 'position_open')
+        && !r.state.closing && !r.state.adding && !(this.now() < (this.closeHold.get(r.state.tradeId) ?? 0));
+      let recs = open.filter(simple);
+      const expiry = recs[0] ? contractExpiryOf(recs[0].plan) : null;
+      if (recs.length < 2 || (expiry !== null && this.now() >= expiry + EXPIRED_AFTER_MS)) return;
+      const sum = (list: readonly TradeRecord[]) => list.reduce((n, r) => n + r.state.position, 0);
+      const others = sum(open.filter((r) => !recs.includes(r)));
+      const net = () => this.exchange.getPositions().then((ps) => ps.find((p) => p.symbol === symbol)?.size ?? 0).catch(() => null);
+      const book = () => this.exchange.getOpenOrders(symbol).catch(() => null);
+      const resting = (o: ExchangeOrder) => o.status === 'open' || o.status === 'partial';
+
+      const [held0, product, book0] = await Promise.all([net(), this.exchange.getProduct(symbol).catch(() => null), book()]);
+      if (held0 === null || book0 === null || !product || held0 !== others + sum(recs)) return;
+      const on = new Map(book0.filter(resting).map((o) => [o.clientOrderId, o] as const));
+      const legsOf = (r: TradeRecord) => ([['take_profit', r.state.protection.takeProfit], ['stop_loss', r.state.protection.stopLoss]] as const)
+        .filter((l): l is readonly ['take_profit' | 'stop_loss', string] => l[1] !== null);
+      const off = recs.flatMap(legsOf).flatMap(([, cid]) => on.get(cid) ?? []);
+      for (let i = 0; i < off.length; i += TOGETHER_CANCELS) {
+        await Promise.all(off.slice(i, i + TOGETHER_CANCELS).map((o) => this.exchange.cancelOrder(o).catch((e) => this.note('cancel', o, e))));
+      }
+
+      const [book1, past] = await Promise.all([book(), this.exchange.getOrderHistory(symbol, 200).catch(() => null)]);
+      if (book1 === null || past === null) return;
+      const still = new Set(book1.filter(resting).map((o) => o.clientOrderId));
+      const ended = new Map(past.map((o) => [o.clientOrderId, o] as const));
+      const ready: TradeRecord[] = [];
+      for (let rec of recs) {
+        const legs = legsOf(rec);
+        // An exit still on the book, or one neither resting before nor in the history: not known gone. On its own.
+        if (legs.some(([, cid]) => still.has(cid) || (!on.has(cid) && !ended.has(cid)))) continue;
+        for (const [role, cid] of legs) {
+          const o = ended.get(cid);
+          if (o && o.filledSize > 0 && rec.state.position !== 0) rec = await this.absorb(rec, o, role);
+          rec = await this.commit(rec, { t: 'sibling_cancelled', role, at: this.now() });
+        }
+        if (rec.state.position < 0) ready.push(rec);
+      }
+      // Delta's position against what the trades add up to now: an exit that filled unseen shows here, and nothing is sent.
+      const fresh = (await this.d.store.open()).filter((t) => t.plan.symbol === symbol);
+      const held1 = await net();
+      if (ready.length < 2 || held1 === null || held1 !== sum(fresh)) return;
+
+      recs = ready;
+      for (const type of ['limit', 'market'] as const) {
+        const total = -sum(recs);
+        const first = recs[0]!;
+        const cid = clientId(first.state.tradeId, 'exit', first.events.filter((e) => e.t === 'exit_submitted').length + 1);
+        const ask = Math.max(...recs.map((r) => due.get(r.state.tradeId)!.ask));
+        let offset = 0;
+        for (const [i, rec] of recs.entries()) {
+          const size = Math.abs(rec.state.position);
+          const why = due.get(rec.state.tradeId)!.why;
+          recs[i] = await this.commit(rec, {
+            t: 'exit_submitted', role: 'manual', clientOrderId: cid,
+            closing: { clientOrderId: cid, size, heldBefore: size, all: true, submittedAt: this.now(), offset },
+            reason: type === 'limit' ? `${why} -- closed as one order with ${recs.length - 1} more` : 'the rest of a close that filled in part',
+            via: 'watch', quoteAgeMs: Math.round(quoteAgeMs), quoteFrom, at: this.now(),
+          });
+          offset += size;
+        }
+        let order: ExchangeOrder;
+        try {
+          order = await this.exchange.placeOrder({
+            clientOrderId: cid, symbol, productId: product.productId, side: 'buy', size: total, reduceOnly: true, role: 'exit',
+            ...(type === 'limit' ? { type, limitPrice: closeLimitFor(ask, product.tickSize ?? 0.1) } : { type }),
+          });
+        } catch (e) {
+          // As one trade's close: refused is an answer, and nothing works; no answer is not one, and the close is looked up
+          // by its id before anything is sent beside it (the close guard).
+          const refused = e instanceof OrderRejected || isRateLimited(e);
+          for (const rec of recs) {
+            await this.commit(rec, { t: 'protection_failed', reason: `close of ${recs.length} trades together failed: ${(e as Error).message}`, at: this.now(), ...(refused ? { close: true } : {}) });
+            if (isRateLimited(e)) this.protectAfter.set(rec.state.tradeId, this.now() + rateLimitedWaitMs(e));
+          }
+          return;
+        }
+        if (resting(order)) {
+          const c = await this.cancelAndRead(order);
+          // Not known to be off the book: each trade follows it up by its id (`followUpClose`).
+          if (!c.gone || !c.after) return;
+          order = c.after;
+        }
+        for (const [i, rec] of recs.entries()) recs[i] = await this.absorb(rec, order, 'exit');
+        recs = recs.filter((r) => r.state.position < 0);
+        if (recs.length === 0) return;
+      }
+    });
+  }
+
+  /**
+   * A trade's stop brought inside its contract's close-out (18 Dec 2026, `stopsPastCloseOut`): the hold it follows its
+   * fill with is made tighter, and the order at Delta moved to it. Only ever tighter; the later time steps keep the hold.
+   */
+  holdStopInside(tradeId: string, stopMaxPoints: number): Promise<TradeState | null> {
+    return this.withTrade(tradeId, async () => {
+      const rec = await this.d.store.get(tradeId);
+      if (!rec || isDone(rec.state)) return rec?.state ?? null;
+      const ask = rec.plan.exitAsk, was = rec.plan.stopPrice;
+      if (!ask || was === null || !(rec.state.position < 0) || rec.state.phase !== 'protected' || stopMaxPoints >= (ask.stopMaxPoints ?? Number.POSITIVE_INFINITY)) return rec.state;
+      const held = anchorExits({ ...rec, plan: { ...rec.plan, exitAsk: { ...ask, stopMaxPoints } } });
+      const to = held.plan.stopPrice;
+      if (to === null || to >= was) return rec.state;
+      await this.d.store.save(held);
+      const done = await this.quickStep(held) ?? await this.protect(held);
+      return (await this.commit(done, {
+        t: 'exit_step', kind: 'moved', at: this.now(), title: 'Stop held inside the contract\'s close-out',
+        detail: `The contract's average entry is under this sale's, and Delta closes out on the average · stop ${was} → ${to}`,
+      })).state;
+    });
   }
 
   /** Take a working entry off the book and end the trade. */
@@ -3068,7 +3342,7 @@ export class TradeEngine {
    * stop, never past the backstop inside the close-out). The close is the desk's usual one: Delta's legs off first so
    * nothing buys twice, what they filled meanwhile taken as the exit, then a buy capped through the offer.
    */
-  private async exchangeStopFallback(rec: TradeRecord, quote: Quote, ask: number, stop: number, via?: 'watch' | 'loop', quoteFrom: 'board' | 'rest' = 'rest'): Promise<TradeRecord> {
+  private async exchangeStopFallback(rec: TradeRecord, quote: Quote, ask: number, stop: number, via?: 'watch' | 'loop', quoteFrom: 'board' | 'rest' = 'rest', take?: (why: string, ask: number) => void): Promise<TradeRecord> {
     const id = rec.state.tradeId;
     this.stopSince.delete(id); this.bothSince.delete(id);
     const mark = quote.mark;
@@ -3086,11 +3360,12 @@ export class TradeEngine {
         : null;
     if (why === null) return rec;
     this.markSince.delete(id);
+    if (take) { take(why, ask); return rec; }
     await this.closeNowInner(id, why, undefined, ask, via, Math.max(0, this.now() - quote.ts), quoteFrom);
     return await this.d.store.get(id) ?? rec;
   }
 
-  private async stopIfReached(rec: TradeRecord, read?: Quote | null, via?: 'watch' | 'loop', quoteFrom: 'board' | 'rest' = 'rest'): Promise<TradeRecord> {
+  private async stopIfReached(rec: TradeRecord, read?: Quote | null, via?: 'watch' | 'loop', quoteFrom: 'board' | 'rest' = 'rest', take?: (why: string, ask: number) => void): Promise<TradeRecord> {
     const stop = rec.plan.stopPrice;
     if (stop === null) return rec;
 
@@ -3117,7 +3392,7 @@ export class TradeEngine {
     if (quote === null || this.now() - quote.ts > MARK_STALE_MS) return rec;
     if (ask === null || !Number.isFinite(ask) || ask <= 0) return rec;
     // The stop resting at Delta at its own level (`EXCHANGE_STOP_WAIT_MS`): Delta triggers it; the desk is the fallback.
-    if (this.stopAtMode === 'exchange' && this.stopRestsAtExchange(rec)) return this.exchangeStopFallback(rec, quote, ask, stop, via, quoteFrom);
+    if (this.stopAtMode === 'exchange' && this.stopRestsAtExchange(rec)) return this.exchangeStopFallback(rec, quote, ask, stop, via, quoteFrom, take);
     if (ask < stop) { this.stopSince.delete(id); this.bothSince.delete(id); return rec; }
     const since = this.stopSince.get(id) ?? this.now();
     this.stopSince.set(id, since);
@@ -3138,6 +3413,8 @@ export class TradeEngine {
     if (why === null) return rec;
     this.stopSince.delete(id);
     this.bothSince.delete(id);
+
+    if (take) { take(why, ask); return rec; }
 
     // An exit that happens beats a better price that might not -- but not at any price: the close is a buy limit
     // through the offer it was judged on (`closeLimitFor`), and what it cannot fill is sent again at the market.
@@ -3794,15 +4071,39 @@ export class TradeEngine {
    */
   private async recoverFills(recIn: TradeRecord): Promise<TradeRecord> {
     let rec = recIn;
-    const stem = clientStem(rec.state.tradeId);
     // The contract's newest two hundred orders -- fifty was not enough beside a night of re-placed targets.
     const history = await this.exchange.getOrderHistory(rec.plan.symbol, 200).catch(() => null);
     for (const o of history ?? []) {
-      const role = roleOfClientId(o.clientOrderId, stem);
+      const role = roleFor(rec, o.clientOrderId);
       if (role === null || o.filledSize <= 0) continue;
       rec = await this.absorb(rec, o, role);
     }
+    if (history === null) this.historyUnread.add(rec.state.tradeId); else this.historyUnread.delete(rec.state.tradeId);
     return this.recoverFromFills(rec);
+  }
+
+  /** Trades whose last look through Delta's order history got no answer: nothing found there is not "nothing there". */
+  private readonly historyUnread = new Set<string>();
+  /** Since when a position gone at Delta has been kept for want of a read that says how it closed. */
+  private readonly unpricedSince = new Map<string, number>();
+
+  /** The exits Delta's private socket told of and the REST reads did not (18 Dec 2026, `EngineDeps.heardFills`). */
+  private async recoverFromHeard(recIn: TradeRecord): Promise<TradeRecord> {
+    let rec = recIn;
+    if (!this.d.heardFills) return rec;
+    const shared = rec.events.flatMap((e) => (e.t === 'exit_submitted' && e.closing?.offset !== undefined ? [e.clientOrderId] : []));
+    const heard = await this.d.heardFills(rec.plan.symbol, clientStem(rec.state.tradeId), shared)
+      .catch((e): HeardOrder[] => { this.note('heard fills', { orderId: rec.state.tradeId, symbol: rec.plan.symbol }, e); return []; });
+    for (const h of heard) {
+      const role = roleFor(rec, h.clientOrderId);
+      if (role === null || role === 'entry' || rec.state.position === 0) continue;
+      rec = await this.absorb(rec, {
+        orderId: h.orderId, clientOrderId: h.clientOrderId, symbol: rec.plan.symbol, productId: rec.state.productId, side: h.side,
+        type: role === 'stop_loss' ? 'stop_limit' : 'limit', size: h.size, filledSize: h.size, averageFillPrice: h.price,
+        limitPrice: null, stopPrice: null, status: 'filled', reduceOnly: true, createdAt: h.at, updatedAt: h.at,
+      }, role);
+    }
+    return rec;
   }
 
   /**
@@ -3814,7 +4115,6 @@ export class TradeEngine {
   private async recoverFromFills(recIn: TradeRecord): Promise<TradeRecord> {
     let rec = recIn;
     if (!this.exchange.getFills) return rec;
-    const stem = clientStem(rec.state.tradeId);
     const began = rec.state.fills.find((f) => f.role === 'entry')?.ts ?? rec.events[0]?.at ?? this.now();
     const fills = await this.exchange.getFills(rec.plan.symbol, began - 60_000).catch(() => null);
     if (!fills?.length) return rec;
@@ -3823,14 +4123,14 @@ export class TradeEngine {
     let asked = 0;
     for (const id of ids) {
       // Another trade's, from an earlier look: not this one's, and not asked again.
-      if (this.orderOwner.has(id) && roleOfClientId(this.orderOwner.get(id) ?? null, stem) === null) continue;
+      if (this.orderOwner.has(id) && roleFor(rec, this.orderOwner.get(id) ?? null) === null) continue;
       if (asked >= FILL_LOOKUPS) break;
       asked++;
       const o = await this.exchange.getOrderById(id).catch(() => null);
       if (!o) continue;
       if (this.orderOwner.size > 5_000) this.orderOwner.clear();
       this.orderOwner.set(id, o.clientOrderId);
-      const role = roleOfClientId(o.clientOrderId, stem);
+      const role = roleFor(rec, o.clientOrderId);
       if (role === null || o.filledSize <= 0) continue;
       rec = await this.absorb(rec, o, role);
     }
@@ -3898,6 +4198,20 @@ export class TradeEngine {
           + 'Nothing written off.', rec.plan);
         return rec;
       }
+      /*
+       * Gone, and the fill that did it not read yet (18 Dec 2026). On 15-16 Dec eleven trades bought back by their own
+       * stops were written off with no price, their losses booked as nothing: Delta's reads went unanswered in the crash,
+       * and "could not read" was taken for "nothing there". The private socket is asked first, which heard every one of
+       * them; and while the order history cannot be read, the trade waits, up to `UNPRICED_FLAT_WAIT_MS`.
+       */
+      rec = await this.recoverFromHeard(rec);
+      if (rec.state.position === 0) { this.unpricedSince.delete(rec.state.tradeId); return rec; }
+      if (this.historyUnread.has(rec.state.tradeId)) {
+        const since = this.unpricedSince.get(rec.state.tradeId) ?? this.now();
+        this.unpricedSince.set(rec.state.tradeId, since);
+        if (this.now() - since < UNPRICED_FLAT_WAIT_MS) return rec;
+      }
+      this.unpricedSince.delete(rec.state.tradeId);
       // Flat twice, and nothing the desk sent explains it: closed on Delta itself. Said out loud.
       this.d.onAlarm?.(rec.state, `${rec.plan.symbol}: Delta shows no position and no buy-back of the desk's explains it -- `
         + 'closed on Delta itself (its app, a liquidation, or a stop the desk did not send). Check Delta\'s order history for the price.', rec.plan);
@@ -3921,10 +4235,23 @@ export class TradeEngine {
    * that was live when the process died. Nothing is re-sent; the point is to
    * pick the existing orders back up, not to trade again.
    */
-  async recover(): Promise<TradeState[]> {
+  /*
+   * In each trade's own queue and the trades without their exits first (18 Dec 2026): the desk's loops and watches now run
+   * beside this, and did not before -- 1,100 trades took some seven minutes, and a sale made meanwhile had no stop. `before`
+   * is waited for ahead of each trade already protected: the caller paces them by Delta's quota, or ends it (false).
+   */
+  async recover(before?: () => Promise<boolean>): Promise<TradeState[]> {
     const out: TradeState[] = [];
-    for (const rec of await this.d.store.open()) {
-      const synced = await this.reconcileInner(rec.state.tradeId);
+    const open = await this.d.store.open();
+    const sure = (r: TradeRecord) => r.state.phase === 'protected' && !missingProtection(r, this.now(), this.stopAtMode);
+    for (const rec of [...open.filter((r) => !sure(r)), ...open.filter(sure)]) {
+      if (before && sure(rec) && !(await before())) break;
+      // Closed meanwhile by a loop running beside this: nothing to read back.
+      if (before) {
+        const now = await this.d.store.get(rec.state.tradeId);
+        if (!now || isDone(now.state)) continue;
+      }
+      const synced = await this.reconcile(rec.state.tradeId);
       if (synced) out.push(synced.state);
     }
     return out;
