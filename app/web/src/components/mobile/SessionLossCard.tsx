@@ -8,7 +8,7 @@ import { cn } from '@/lib/utils';
 /**
  * The session loss limit on the phone's Positions, to read only (owner, 6 Nov 2026: "session loss limit desk update
  * pandra maari iruku and view; phone side position menu la mobile friendly, user friendly view matum"). It is set on the
- * desk's Account card, or the phone's Account screen; here, each account shown: the session now, this session's money
+ * desk's Account card; here, each account shown: the session now, this session's money
  * so far, a bar of the limit used, and what is left before the account is squared off. On "All accounts", two to a row
  * (owner, 7 Nov 2026: "2 account oru row, 2 column kaatu"): each a small tile -- name and money, the bar, what is left.
  */

@@ -3,16 +3,8 @@ import { ago, pct, signedInr, inr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { usePhoneData } from '@/components/mobile/phone-context';
 import { Bar, Empty, Panel, Rupees, Stat, Stats } from '@/components/mobile/parts';
-import { SessionLossLimit } from '@/components/trade/SessionLossLimit';
-import { MoveExitCard } from '@/components/trade/MoveExitCard';
-import { DistanceDeltaCard } from '@/components/trade/DistanceDeltaCard';
-import { DistanceSkipCard } from '@/components/trade/DistanceSkipCard';
-import { BtcLevelDeltaCard } from '@/components/trade/BtcLevelDeltaCard';
-import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
-import { FlowSkipCard } from '@/components/trade/FlowSkipCard';
-import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
-import { CloseTogetherCard } from '@/components/trade/CloseTogetherCard';
-import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
+import { SessionLossCard } from '@/components/mobile/SessionLossCard';
+import { AccountSettingsView } from '@/components/mobile/SettingsView';
 
 /**
  * Account (6 Oct 2026): each broker account's money -- wallet, available, margin, open P&L, today -- and whether
@@ -43,49 +35,11 @@ export function AccountScreen() {
           openUsd={s.unrealisedPnlUsd ?? null} todayUsd={s.today?.netUsd ?? null} positions={s.open.length} chargesUsd={s.today?.chargesUsd ?? null} state={keyState(info)} />
       )}
 
-      {/* The session loss limit of the account shown (4 Nov 2026); on "all accounts", set on each account's own. */}
-      <Panel title="Session loss limit">
-        <SessionLossLimit several={p.shown === 'all'} />
-      </Panel>
+      {/* The session now, against its limit: each account's on "all accounts". */}
+      <SessionLossCard />
 
-      {/* The BTC-move exit (22 Nov 2026): sales near BTC bought back when it runs against them; off by default. */}
-      <Panel title="BTC-move exit">
-        <MoveExitCard several={p.shown === 'all'} />
-      </Panel>
-
-      {/* The weekend delta (14 Dec 2026): the morning's and the afternoon's delta on Saturday and Sunday; off by default. */}
-      <Panel title="Weekend delta">
-        <WeekendDeltaCard several={p.shown === 'all'} />
-      </Panel>
-
-      {/* The distance rules (30 Nov and 7 Dec 2026): a strike further out near BTC, and no sale too far from it. */}
-      <Panel title="Distance rules">
-        <DistanceDeltaCard several={p.shown === 'all'} />
-        <div className="my-1 h-px bg-border" />
-        <DistanceSkipCard several={p.shown === 'all'} />
-      </Panel>
-
-      {/* The afternoon flow skip (11 Dec 2026, on by default): no sale on the side funding favours, nor in a volume surge, from 13:00. */}
-      <Panel title="Afternoon flow skip">
-        <FlowSkipCard several={p.shown === 'all'} />
-      </Panel>
-
-      {/* 12 Dec 2026: the 4-hour trend guard and the wipe-out re-entry skip (both off by default). */}
-      <Panel title="Trend guard & wipe-out skip">
-        <TrendGuardCard several={p.shown === 'all'} />
-        <div className="my-1 h-px bg-border" />
-        <WipeSkipCard several={p.shown === 'all'} />
-      </Panel>
-
-      {/* 18 Dec 2026: the desk's own stop closes of one contract as one order (off by default). */}
-      <Panel title="Stops in a spike">
-        <CloseTogetherCard several={p.shown === 'all'} />
-      </Panel>
-
-      {/* The BTC-level delta (11 Dec 2026; by % below the 30-day high since 13 Dec): the delta by the fall and time session, every figure typed in. */}
-      <Panel title="BTC-level delta">
-        <BtcLevelDeltaCard several={p.shown === 'all'} />
-      </Panel>
+      {/* The account's rules, to read only (owner, 18 Dec 2026): every one of them is changed on the desktop. */}
+      <AccountSettingsView />
 
       <Panel title="Status">
         <ul className="m-0 list-none divide-y divide-[var(--line-soft)] p-0">

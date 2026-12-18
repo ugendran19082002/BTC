@@ -12,7 +12,7 @@ import { OpenLimits } from '@/components/mobile/OpenLimits';
 import { usePhoneData } from '@/components/mobile/phone-context';
 import { Chip, Empty, ListButton, Loading, Panel, Pill, Rupees, Stat, Stats, When } from '@/components/mobile/parts';
 import { GroupTag } from '@/components/strategy/GroupTag';
-import { LeveragePriceCard } from '@/components/strategy/LeveragePrice';
+import { LeverageView } from '@/components/mobile/SettingsView';
 
 /**
  * Strategies (6 Oct 2026, Level 2): what the strategies did today and why. The clock strategies' runs -- placed,
@@ -151,10 +151,8 @@ export function StrategiesScreen() {
       {/* The limits on open trades -- the cap, and each side's own under it -- as bars (components/mobile/OpenLimits). */}
       <OpenLimits shown={p.accountParam === null ? null : a} />
 
-      {/* The leverage each sale goes out at, by the option's price (17 Dec 2026): set here too, on an account's own view. */}
-      <Panel title="Leverage by price">
-        <LeveragePriceCard key={p.accountParam ?? 'all'} several={p.accountParam === null} accounts={p.trading ?? []} />
-      </Panel>
+      {/* The leverage each sale goes out at, by the option's price: to read only here (owner, 18 Dec 2026). */}
+      <LeverageView key={p.accountParam ?? 'all'} />
 
       <Panel title="Today's runs">
         {runs.length === 0 ? <Empty>No scheduled run today yet.</Empty> : (

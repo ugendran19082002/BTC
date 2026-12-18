@@ -138,7 +138,7 @@ export function LeveragePriceEditor({ data, error, refresh, several = false, acc
   );
 }
 
-/** The card on its own, for the phone's Strategies screen. */
+/** The editor on its own, read and kept fresh here; the phone shows the rows to read only (`mobile/SettingsView`, 18 Dec 2026). */
 export function LeveragePriceCard({ several = false, accounts = [] }: { several?: boolean; accounts?: Names }) {
   const { data, error, refresh } = usePoll(getLeveragePrice, 60_000);
   return <LeveragePriceEditor data={data} error={error} refresh={refresh} several={several} accounts={accounts} />;
