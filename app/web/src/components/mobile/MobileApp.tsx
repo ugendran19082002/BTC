@@ -207,8 +207,13 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   const [deskName] = useDeskName();
   useAccentOnPage();
   usePhoneBarOnPage();
-  // The phone's browser tab: the desk's own name, as it changes.
-  useEffect(() => { document.title = deskName; }, [deskName]);
+  // The phone's browser tab, and the name an iPhone gives the app as it is added to the home screen: the desk's own.
+  useEffect(() => {
+    document.title = deskName;
+    let meta = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    if (!meta) { meta = document.createElement('meta'); meta.name = 'apple-mobile-web-app-title'; document.head.appendChild(meta); }
+    meta.content = deskName;
+  }, [deskName]);
   const title = route.sub ? SUB_TITLE[route.sub] : route.tab === 'home' ? deskName : TAB_TITLE[route.tab];
   const s = status.data;
 
@@ -450,7 +455,11 @@ function usePhoneShell() {
       document.head.appendChild(el);
       added.push(el);
     };
-    link('manifest', '/m-manifest.json');
+    // The app's name under its icon is the desk's (the API's manifest); the fixed file when that cannot be read.
+    link('manifest', '/api/m-manifest.json');
+    const manifest = added[added.length - 1] as HTMLLinkElement;
+    manifest.crossOrigin = 'use-credentials';
+    manifest.addEventListener('error', () => { manifest.href = '/m-manifest.json'; }, { once: true });
     link('apple-touch-icon', '/m-icon-192.png');
     const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
     const before = viewport?.content ?? null;

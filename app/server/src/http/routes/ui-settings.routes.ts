@@ -31,10 +31,34 @@ export function registerUiSettingsRoutes(app: FastifyInstance) {
     return { ok: true, key: b.key, ...(await store.set(b.key, b.value, at)) };
   });
 
+  // The phone app's manifest with the desk's own name (18 Dec 2026, owner: "app icon name"): the name under the
+  // home-screen icon. Served here, not as a fixed file, so it follows the name chosen on the desk; asked for with the
+  // sign-in cookie (the page's link is use-credentials), so the name is only given to a signed-in browser.
+  app.get('/api/m-manifest.json', async (_req, reply) => {
+    const kept = (await store.all())[DESK_NAME_KEY]?.value;
+    const name = typeof kept === 'string' && !deskNameProblem(kept) ? kept.replace(/\s+/g, ' ').trim() : 'BTC Desk';
+    return reply.type('application/manifest+json; charset=utf-8').header('Cache-Control', 'no-cache').send(phoneManifest(name));
+  });
+
   app.delete('/api/ui-settings/:key', async (req, reply) => {
     const { key } = req.params as { key: string };
     if (!KEY.test(key)) return refuse(reply, 400, { error: 'No such setting.' });
     await store.remove(key);
     return { ok: true };
   });
+}
+
+/** The phone app's manifest (public/m-manifest.json's, its name the desk's). */
+export function phoneManifest(name: string) {
+  return {
+    id: '/m', name, short_name: name.length > 12 ? name.slice(0, 12).trim() : name,
+    description: 'The desk at a glance: health, today\'s P&L and open positions. Read only.',
+    start_url: '/m', scope: '/m', display: 'standalone', orientation: 'portrait',
+    background_color: '#0a0d10', theme_color: '#0a0d10',
+    icons: [
+      { src: '/m-icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/m-icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/m-icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+  };
 }

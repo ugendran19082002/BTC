@@ -95,3 +95,19 @@ test('[critical] the desk colour: one #rrggbb, kept in small letters; anything e
   assert.equal((await api('DELETE', '/api/ui-settings/desk:phone-bar')).status, 200);
   assert.equal((await api('DELETE', '/api/ui-settings/desk:accent')).status, 200);
 });
+
+test('[critical] the phone app is named after the desk: its manifest carries the chosen name, "BTC Desk" with none', async () => {
+  const none = await app.inject({ method: 'GET', url: '/api/m-manifest.json', headers: cookie });
+  assert.equal(none.statusCode, 200);
+  assert.match(String(none.headers['content-type']), /manifest\+json/);
+  assert.equal(none.json().name, 'BTC Desk');
+  await api('PUT', '/api/ui-settings', { key: 'desk:name', value: 'UGEN' });
+  const named = (await app.inject({ method: 'GET', url: '/api/m-manifest.json', headers: cookie })).json();
+  assert.equal(named.name, 'UGEN');
+  assert.equal(named.short_name, 'UGEN');
+  assert.equal(named.start_url, '/m');
+  assert.equal(named.icons.length, 3);
+  // Not for a browser that is not signed in.
+  assert.equal((await app.inject({ method: 'GET', url: '/api/m-manifest.json' })).statusCode, 401);
+  await api('DELETE', '/api/ui-settings/desk:name');
+});
