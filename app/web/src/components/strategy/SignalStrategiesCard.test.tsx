@@ -69,7 +69,7 @@ describe('signal strategies on the Live screen', () => {
     render(<SignalStrategiesCard />);
     expect(await screen.findByText('SIG')).toBeInTheDocument();
     expect(screen.queryByText('CLOCK')).toBeNull();
-    expect(screen.getByText(/2 methods on 15m · BUY → PE · SELL → CE · .* · 1 lot · perp SL \/ TGT2 \(else TGT1\) · max 2 open · 5:30 AM → 5:29 PM/)).toBeInTheDocument();
+    expect([...screen.getAllByLabelText(/^summary of /)].map((u) => [...u.querySelectorAll('li')].map((li) => li.textContent).join(' · ')).join('\n')).toMatch(/2 methods on 15m · BUY → PE · SELL → CE · .* · 1 lot · perp SL \/ TGT2 \(else TGT1\) · max 2 open · 5:30 AM → 5:29 PM/);
     expect(screen.getByText(/writes down what it would sell, sends nothing/)).toBeInTheDocument();
   });
 

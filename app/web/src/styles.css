@@ -2850,6 +2850,8 @@ section.live-chain {
 .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 10px; align-items: start; min-width: 0; }
 .setting-stack { display: grid; gap: 10px; min-width: 0; }
 .settings-grid[hidden] { display: none; }
+/* A strategy card's folded details: hidden even where a grid or flex class gives the part a display. */
+.strategy-card [hidden] { display: none !important; }
 .setting-card { min-width: 0; display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-xl); background: var(--panel); }
 .setting-card-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
 @container (min-width: 900px) {

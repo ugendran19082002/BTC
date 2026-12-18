@@ -18,7 +18,7 @@ vi.mock('@/api/replay', async (orig) => ({
 }));
 const { rangeFromKept, keptOfRange } = await import('@/components/report/ReplayScreen');
 const { signalRows } = await import('@/components/report/ReplaySignals');
-const { ReplayScreen, partOf, linesOf, sameOrDiff, sessionDayOf, pairTrades, groupChanges, insideDiff, valueText, dayName, span, clockOf, timeLeft, groupDiffs } = await import('@/components/report/ReplayScreen');
+const { ReplayScreen, partOf, linesOf, sameOrDiff, sessionDayOf, pairTrades, groupChanges, insideDiff, valueText, dayName, span, clockOf, timeLeft, groupDiffs, whereText, batchChanges } = await import('@/components/report/ReplayScreen');
 
 const zero = { n: 0, inr: 0 };
 const sum = (o: Omit<Partial<DaySummary>, 'byExit'> & { byExit?: Partial<DaySummary['byExit']> } = {}): DaySummary => ({
@@ -476,5 +476,22 @@ describe('the Replay menu', () => {
     fireEvent.click(screen.getByRole('link', { name: 'Day by day' }));
     expect(screen.getByRole('table', { name: 'Day by day' })).toBeTruthy();
     localStorage.clear();
+  });
+});
+
+describe('the setting changes, in plain words', () => {
+  it('[critical] says where plainly and puts one edit of one setting on one card', () => {
+    expect(whereText(['Desk'])).toBe('Whole desk');
+    expect(whereText(['High', 'Medium', 'Low', 'Income'])).toBe('All 4 accounts');
+    expect(whereText(['High', 'Low'])).toBe('High, Low');
+    expect(whereText(['High 3m time', 'High 5m time', 'Low 3m time'])).toBe('High · 2 strategies, Low · 1 strategy');
+    expect(valueText('stopPct', 50)).toBe('50%');
+    expect(valueText('rearmMin', 10)).toBe('10 min');
+    expect(valueText('rows', { from: 40, leverage: 175 })).toBe('from 40 · leverage 175');
+    const at = Date.parse('2026-12-18T06:14:10Z');
+    const c = (field: string, before: unknown, after: unknown, dt = 0) => ({ id: 1, at: at + dt, kind: 'setting' as const, key: 'signal_burst_sell', accountId: null, field, before, after, source: 'watch' as const, note: '' });
+    const groups = groupChanges([c('hits', 80, 20), c('stopPct', 40, 50, 5_000), c('lots', 6, 5, 120_000)], new Map());
+    const b = batchChanges(groups);
+    expect(b.map((x) => [x.title, x.lines.map((l) => l.part)])).toEqual([['Burst sell', ['Hits needed', 'Stop']], ['Burst sell', ['Lots']]]);
   });
 });

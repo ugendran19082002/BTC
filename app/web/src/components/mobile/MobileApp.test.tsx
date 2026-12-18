@@ -199,7 +199,7 @@ describe('signed in', () => {
     const alert = await screen.findByText('No stop behind this position.');
     expect(alert.closest('[role="alert"]')).not.toBeNull();
     const cards = screen.getAllByText(/^\d{2},\d{3} (CE|PE)$/).map((n) => n.textContent);
-    expect(cards).toEqual(['60,000 PE', '82,000 CE']);
+    expect(cards).toEqual(['BTC 60,000 PE', 'BTC 82,000 CE']);
   });
 
   it('a position opens its whole story, and Back closes it', async () => {

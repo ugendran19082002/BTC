@@ -6,14 +6,14 @@ import type { MtmReport } from '@/types/report';
 import { usePoll } from '@/hooks/usePoll';
 import { usePersisted } from '@/hooks/usePersisted';
 import type { Trade } from '@/types/trade';
-import { clock, contractLabel, pct, price, size } from '@/lib/format';
+import { clock, contractFull, contractLabel, pct, price, size } from '@/lib/format';
 import { isRunning, isWaiting } from '@/lib/trade-events';
 import { lossBudget, positionRisk } from '@/lib/position-risk';
 import { phoneAlerts } from '@/lib/phone-alerts';
 import { todayIst } from '@/lib/report';
 import { cn } from '@/lib/utils';
 import { usePhone } from '@/components/mobile/phone-context';
-import { AreaChart, Bar, Empty, ListButton, Panel, Rupees, SidePill } from '@/components/mobile/parts';
+import { AreaChart, Bar, ContractName, Empty, ListButton, Panel, Rupees, SidePill } from '@/components/mobile/parts';
 import { orderStatusWord } from '@/components/mobile/order-status';
 import { usePressure, usePressureWindow } from '@/components/mobile/usePressure';
 import { usePriceMoves } from '@/components/mobile/usePriceMoves';
@@ -171,10 +171,10 @@ export function HomeScreen() {
                 const limit = t.plan?.entry.limitPrice ?? null;
                 return (
                   <li key={`${t.account?.id ?? ''}-${t.tradeId}`}>
-                    <ListButton onClick={() => p.openTrade(t.tradeId)} label={`${contractLabel(t.symbol)}, waiting to fill: open the order`}>
+                    <ListButton onClick={() => p.openTrade(t.tradeId)} label={`${contractFull(t.symbol)}, waiting to fill: open the order`}>
                       <span className="flex items-center justify-between gap-2">
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="truncate text-[15px] font-semibold">{contractLabel(t.symbol)}</span>
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <ContractName symbol={t.symbol} />
                           <SidePill long={r.long} />
                         </span>
                         <span className="flex shrink-0 items-center gap-1.5 rounded bg-[var(--warn-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warn)]">
@@ -190,21 +190,25 @@ export function HomeScreen() {
               }
               return (
                 <li key={`${t.account?.id ?? ''}-${t.tradeId}`}>
-                  <ListButton onClick={() => p.openTrade(t.tradeId)} label={`${contractLabel(t.symbol)} ${r.long ? 'buy' : 'sell'}: open the trade`}>
+                  <ListButton onClick={() => p.openTrade(t.tradeId)} label={`${contractFull(t.symbol)} ${r.long ? 'buy' : 'sell'}: open the trade`}>
+                    {/* The contract whole on its own line (owner, 18 Dec 2026: "strike name full varala"), the money at its right;
+                        the tags under it, wrapping, so a narrow phone never cuts the name. */}
                     <span className="flex items-center justify-between gap-2">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-[15px] font-semibold">{contractLabel(t.symbol)}</span>
+                      <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <ContractName symbol={t.symbol} />
                         <SidePill long={r.long} />
+                      </span>
+                      <Rupees usd={t.live?.netIfClosedUsd ?? t.live?.unrealisedPnl ?? null} signed size="sm" />
+                    </span>
+                    <span className="mt-1 flex flex-wrap items-center gap-1.5">
                         {/* The delta it was sold at and the time it was sold (owner, 1 Dec 2026), as on the Positions card. */}
                         <DeltaTag delta={t.plan?.signal?.delta} approx={t.plan?.signal?.deltaApprox} />
                         {/* The leverage only where the line has room: a narrow phone keeps the contract whole (it is on the Positions card). */}
-                        <span className="hidden min-[400px]:inline-flex"><LeverageTag leverage={t.plan?.leverage} long={r.long} /></span>
+                        <LeverageTag leverage={t.plan?.leverage} long={r.long} />
                         {soldAt(t) !== null && <span className="shrink-0 rounded bg-muted px-1 py-px text-[11px] tabular-nums text-muted-foreground" aria-label={`sold at ${clock(soldAt(t))}`}>in {clock(soldAt(t))}</span>}
                         {/* The account, on the first line now the second is the rail; it gives way first on a narrow phone. */}
-                        {t.account && p.shown === 'all' && <span className="min-w-0 truncate text-[11.5px] text-muted-foreground">{t.account.name}</span>}
+                        {t.account && p.shown === 'all' && <span className="rounded bg-muted px-1.5 py-px text-[11.5px] font-medium text-foreground">{t.account.name}</span>}
                         {r.problems.length > 0 && <AlertTriangle aria-label="has a problem" className="h-4 w-4 shrink-0 text-[var(--down)]" />}
-                      </span>
-                      <Rupees usd={t.live?.netIfClosedUsd ?? t.live?.unrealisedPnl ?? null} signed size="sm" />
                     </span>
                     {r.stop || r.target ? (
                       <MiniRail entry={t.entryAvgPrice} target={r.target?.level ?? null} stop={r.stop?.level ?? null} current={r.exitPx} nowLabel={r.long ? 'bid' : 'ask'} />

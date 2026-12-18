@@ -204,6 +204,23 @@ export default function App() {
   const tab = asTab(storedTab);
   // A tab opened in a transition keeps the screen on show until the next one is ready, never a blank "Loading" between.
   const openTab = useCallback((t: Tab) => { startTransition(() => setTab(t)); }, [setTab]);
+  // A phone's menu is one sliding row (desk.css): the chosen screen is brought into it, never left off the edge.
+  const menuShown = useRef(false);
+  useEffect(() => {
+    const bring = () => {
+      const on = document.querySelector<HTMLElement>('nav.tabs button.on');
+      const row = on?.closest<HTMLElement>('nav.tabs');
+      if (!on || !row || row.scrollWidth <= row.clientWidth) return;
+      const left = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2;
+      // At once as the page opens (the fonts may still widen the row: once more a moment later); gliding after.
+      row.scrollTo?.({ left: Math.max(0, left), behavior: menuShown.current ? 'smooth' : 'auto' });
+    };
+    const first = !menuShown.current;
+    const f = requestAnimationFrame(bring);
+    const later = first ? setTimeout(() => { bring(); menuShown.current = true; }, 400) : undefined;
+    if (!first) menuShown.current = true;
+    return () => { cancelAnimationFrame(f); if (later) clearTimeout(later); };
+  }, [tab]);
   const openSettings = useCallback(() => openTab('settings'), [openTab]);
   const [deskName] = useDeskName();
   useAccentOnPage();

@@ -1,7 +1,7 @@
 import { createContext, useContext, useId, type ReactNode } from 'react';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { Card, CardTitle } from '@/components/ui/card';
-import { pnlTone, signedInr, signedUsd, inr, usd, usdToInr } from '@/lib/format';
+import { contractExpiry, contractLabel, pnlTone, signedInr, signedUsd, inr, usd, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /**
@@ -313,5 +313,22 @@ export function Select({ label, value, onChange, children }: { label: string; va
         <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
       </span>
     </label>
+  );
+}
+
+/**
+ * A contract named whole, never cut (owner, 18 Dec 2026: "strike name full varala ... size increase"): "BTC 44,000 PE"
+ * large, its expiry small beside it.
+ */
+export function ContractName({ symbol, className }: { symbol: string; className?: string }) {
+  const under = symbol.split('-')[1];
+  const exp = contractExpiry(symbol);
+  return (
+    <span className={cn('inline-flex flex-none items-baseline gap-1.5 whitespace-nowrap', className)} title={symbol}>
+      <span className="text-[16.5px] font-semibold tracking-[-0.01em] text-foreground min-[380px]:text-[17px]">
+        {under && <span className="text-muted-foreground">{under} </span>}{contractLabel(symbol)}
+      </span>
+      {exp && <span className="text-[12px] font-medium text-muted-foreground">{exp}</span>}
+    </span>
   );
 }

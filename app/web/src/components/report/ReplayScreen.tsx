@@ -419,13 +419,23 @@ const FIELD_WORDS: Record<string, string> = {
   'config.signal.maxOpen': 'Max open', 'config.noEntry.windows': 'No-entry windows', 'config.signal.sides': 'Sides', 'config.signal.maxSlPts': 'Max SL points',
   'config.signal.minTgtPts': 'Min TGT points', 'config.strikeStep': 'Strike step', 'config.strikeBlocks': 'Strike blocks', enabled: 'On / off', name: 'Name',
   'config.signal.deltaByVol.low': 'Delta (low vol)', 'config.signal.deltaByVol.medium': 'Delta (medium vol)', 'config.premium.usd': 'Premium $',
+  'config.signal.autoMethods.include.methods': 'Auto methods: added', 'config.signal.autoMethods.exclude.methods': 'Auto methods: left out',
+  // A setting's own parts (18 Dec 2026, owner: "koncha user friendly"): the burst rules and the time tables in words.
+  delta: 'Delta', deltaElse: 'Delta, 2nd time band', deltaElse2: 'Delta, 3rd time band', hits: 'Hits needed', lastEntry: 'Last sale time',
+  maxOpen: 'Most open at once', maxPerDay: 'Most in a day', moveMax: 'BTC move limit', move15Max: '15-min move limit', rearmMin: 'Wait before the next burst',
+  stopPct: 'Stop', targetPct: 'Target', volMax: 'Volume limit', flowMax: 'Flow limit', windowMin: 'Window', blowMax: 'Blow-up limit', ivMax: 'IV limit',
+  lots: 'Lots', legs: 'Legs', mode: 'Mode', on: 'On / off', sizeByTime: 'Lots by time', lateTrail: 'Late trail', alsoRule1: "Also on rule 1's bursts",
+  bursts: 'Bursts', rows: 'Rows', sessions: 'Time rows', from: 'From', 'funding.line': 'Funding line', 'volume.ratio': 'Volume ratio',
 };
+/** Units for a setting's parts: what the bare number means. */
+const FIELD_UNITS: Record<string, string> = { stopPct: '%', targetPct: '%', moveMax: '%', move15Max: '%', blowMax: '%', rearmMin: ' min', windowMin: ' min', volMax: '×' };
 const SETTING_WORDS: Record<string, string> = {
   signal_move_exit: 'BTC move exit', signal_distance_delta: 'Distance rule', signal_distance_skip: 'Distance skip', signal_flow_skip: 'Flow skip',
   signal_trend_guard: 'Trend guard', signal_wipe_skip: 'Wipe-out skip', signal_leverage_by_price: 'Leverage by price', signal_every_swap: 'Every swap', signal_cap_swap: 'Cap swap',
   signal_momentum_guard: 'Momentum guard', signal_reentry: 'Re-entry', signal_zone_fresh_s: 'Zone fresh', signal_max_open: 'Max open',
   signal_strike_max_pct: 'Strike max %', signal_strike_max_fixed: 'Strike max (fixed)', session_loss_limit: 'Session loss limit',
   daily_loss_limit_on: 'Daily loss limit', signal_weekend_delta: 'Weekend delta', signal_btc_level_delta: 'BTC-level delta',
+  signal_burst_buy: 'Burst buy', signal_burst_buy_2: 'Burst buy rule 2', signal_burst_sell: 'Burst sell', signal_stop_together: 'Close stops together',
 };
 const words = (s: string) => s.replace(/^config\./, '').replace(/[._]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^\w/, (c) => c.toUpperCase());
 export function whatChanged(c: SettingChange): string {
@@ -443,7 +453,14 @@ export function whatChanged(c: SettingChange): string {
 export function valueText(field: string, v: unknown): string {
   if (v === null || v === undefined) return '—';
   if (typeof v === 'boolean') return v ? 'on' : 'off';
+  const unit = FIELD_UNITS[field.split('.').pop() ?? ''];
+  if (typeof v === 'number' && unit) return `${+v.toFixed(4)}${unit}`;
   if (typeof v === 'number') return /Pct$|takeProfit|stopLoss/.test(field) && Math.abs(v) <= 10 ? `${+(v * 100).toFixed(2)}%` : String(+v.toFixed(4));
+  // A row of a table, in words: "from 40 · leverage 175", not its JSON.
+  if (isObj(v) && Object.values(v).every((x) => x === null || ['number', 'string', 'boolean'].includes(typeof x))) {
+    const s = Object.entries(v).map(([k, x]) => `${words(k).toLowerCase()} ${valueText(k, x)}`).join(' · ');
+    return s.length > 90 ? `${s.slice(0, 87)}…` : s;
+  }
   if (Array.isArray(v) && v.every((x) => typeof x === 'string')) return v.length <= 4 ? v.join(', ') : `${v.length} items`;
   const s = typeof v === 'string' ? v : JSON.stringify(v);
   return s.length > 70 ? `${s.slice(0, 67)}…` : s;
@@ -510,11 +527,50 @@ export function sessionDayOf(ms: number): string {
   return ist.getUTCHours() * 60 + ist.getUTCMinutes() >= 17 * 60 + 30 ? shift(d, 1) : d;
 }
 
-function whereText(where: string[]): string {
-  if (where.length === 1) return where[0]!;
+/** Where a change was made, said plainly: "Whole desk", "All 4 accounts", "High, Low", "High · 3 strategies". */
+export function whereText(where: string[], accounts = 4): string {
+  if (where.every((w) => w === 'Desk')) return 'Whole desk';
   const by = new Map<string, number>();
   for (const w of where) { const a = w.split(' ')[0]!; by.set(a, (by.get(a) ?? 0) + 1); }
-  return `${where.length} places: ${[...by].map(([a, n]) => `${a} ${n}`).join(', ')}`;
+  const strategies = where.some((w) => w.includes(' '));
+  const all = by.size >= accounts && !by.has('Desk');
+  if (!strategies) return all ? `All ${by.size} accounts` : [...by.keys()].join(', ');
+  const n = where.length;
+  if (all) return `All ${by.size} accounts · ${n} strateg${n === 1 ? 'y' : 'ies'}`;
+  return [...by].map(([a, k]) => `${a} · ${k} strateg${k === 1 ? 'y' : 'ies'}`).join(', ');
+}
+/** The change itself, short: "0.98 → 0.9", "new", "removed", or what differs inside a table. */
+function ChangeText({ g }: { g: Group }) {
+  if (g.note && !/^(new|removed)/.test(g.note) && g.field.endsWith('methods')) return <span>{g.note}</span>;
+  if (g.before === null) return <span className="text-[var(--up)]">{g.after === true ? 'turned on' : g.note.split(',')[0] && !/^new$/.test(g.note.split(',')[0]!) ? g.note.split(',')[0] : `added${g.after !== undefined && typeof g.after !== 'object' ? `: ${valueText(g.field, g.after)}` : ''}`}</span>;
+  if (g.after === null) return <span className="text-[var(--down)]">removed</span>;
+  if (g.before === false && g.after === true) return <span className="text-[var(--up)]">turned on</span>;
+  if (g.before === true && g.after === false) return <span className="text-[var(--down)]">turned off</span>;
+  const inside = insideDiff(g.field, g.before, g.after);
+  if (inside === null) return <span><span className="text-muted-foreground line-through">{valueText(g.field, g.before)}</span> → <b>{valueText(g.field, g.after)}</b></span>;
+  if (inside.length === 0) return <span className="text-muted-foreground">no real difference (only the order it is stored in)</span>;
+  return (
+    <ul className="m-0 grid list-none gap-0.5 p-0">
+      {inside.slice(0, 8).map((x) => <li key={x}>{x}</li>)}
+      {inside.length > 8 && <li className="text-muted-foreground">and {inside.length - 8} more</li>}
+    </ul>
+  );
+}
+
+/** Changes made in the same minute to one setting, in the same places: one card with a line for each part. */
+type Batch = { at: number; title: string; where: string[]; backfill: boolean; lines: { part: string; g: Group }[] };
+export function batchChanges(groups: Group[]): Batch[] {
+  const out: Batch[] = [];
+  for (const g of groups) {
+    const cut = g.what.indexOf(': ');
+    const title = cut >= 0 ? g.what.slice(0, cut) : g.what;
+    const part = cut >= 0 ? g.what.slice(cut + 2) : '';
+    const last = out[out.length - 1];
+    const where = whereText(g.where);
+    if (last && Math.floor(last.at / 60_000) === Math.floor(g.at / 60_000) && last.title === title && whereText(last.where) === where) last.lines.push({ part, g });
+    else out.push({ at: g.at, title, where: g.where, backfill: g.source === 'backfill', lines: [{ part, g }] });
+  }
+  return out;
 }
 
 function Timeline({ changes, names, day }: { changes: SettingChange[] | null; names: Map<number, string>; day: string | null }) {
@@ -528,36 +584,44 @@ function Timeline({ changes, names, day }: { changes: SettingChange[] | null; na
   const byDay = new Map<string, Group[]>();
   for (const g of groups) { const d = sessionDayOf(g.at); (byDay.get(d) ?? byDay.set(d, []).get(d)!).push(g); }
   return (
-    <div className="grid gap-2">
-      {[...byDay].map(([d, gs]) => (
-        <div key={d}>
-          <div className="mb-1 text-[12px] font-semibold">{dayName(d)} session <span className="font-normal text-muted-foreground">· {gs.length} change{gs.length === 1 ? '' : 's'}</span></div>
-          <ol className="m-0 list-none border-l-2 border-border p-0 pl-3 text-[12.5px]">
-            {gs.map((g, i) => {
-              const id = `${d}-${i}`;
-              return (
-                <li key={id} className="relative py-1 before:absolute before:-left-[17px] before:top-[10px] before:h-[8px] before:w-[8px] before:rounded-full before:bg-[var(--accent)]">
-                  <When>{clock(g.at)}</When>{' '}<b>{g.what}</b>{' '}
-                  {g.note && !/^(new|removed)/.test(g.note) && g.field.endsWith('methods')
-                    ? <span>{g.note}</span>
-                    : g.before === null ? <span className="text-[var(--up)]">{g.note.split(',')[0] || 'new'}</span>
-                    : g.after === null ? <span className="text-[var(--down)]">removed</span>
-                    : (() => {
-                        const inside = insideDiff(g.field, g.before, g.after);
-                        if (inside === null) return <span><span className="text-muted-foreground line-through">{valueText(g.field, g.before)}</span> → <b>{valueText(g.field, g.after)}</b></span>;
-                        if (inside.length === 0) return <span className="text-muted-foreground">no real difference (only the order it is stored in)</span>;
-                        return <span>{inside.slice(0, 6).join('; ')}{inside.length > 6 ? `; and ${inside.length - 6} more` : ''}</span>;
-                      })()}
-                  {' '}
-                  <button type="button" className="text-[11.5px] text-muted-foreground underline decoration-dotted" onClick={() => setOpen(open === id ? null : id)}>{whereText(g.where)}</button>
-                  {g.source === 'backfill' && <span className="ml-1"><Badge tone="dim">from the evening snapshot</Badge></span>}
-                  {open === id && <div className="mt-0.5 text-[11.5px] text-muted-foreground">{g.where.join(' · ')}</div>}
-                </li>
-              );
-            })}
-          </ol>
-        </div>
-      ))}
+    <div className="grid gap-4">
+      {[...byDay].map(([d, gs]) => {
+        const batches = batchChanges(gs);
+        return (
+          <section key={d} aria-label={`${dayName(d)} session`}>
+            <h4 className="m-0 mb-2 text-[13px] font-semibold">
+              {dayName(d)} session <span className="font-normal text-muted-foreground">· {gs.length} change{gs.length === 1 ? '' : 's'} in {batches.length} edit{batches.length === 1 ? '' : 's'}</span>
+            </h4>
+            <ol className="m-0 grid list-none gap-2 p-0">
+              {batches.map((b, i) => {
+                const id = `${d}-${i}`;
+                return (
+                  <li key={id} className="rounded-lg border border-solid border-border px-3 py-2.5 text-[12.5px]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[12px] font-semibold text-[var(--accent)]">{clock(b.at)}</span>
+                      <b className="text-[13.5px]">{b.title}</b>
+                      {b.lines.length > 1 && <span className="text-muted-foreground">· {b.lines.length} changes</span>}
+                      <button type="button" className="ml-auto rounded-full bg-muted px-2.5 py-0.5 text-[11.5px] text-muted-foreground" title="Show every place" onClick={() => setOpen(open === id ? null : id)}>
+                        {whereText(b.where)}
+                      </button>
+                      {b.backfill && <Badge tone="dim">from the evening snapshot</Badge>}
+                    </div>
+                    <dl className="m-0 mt-1.5 grid grid-cols-[minmax(0,auto)_1fr] gap-x-4 gap-y-1">
+                      {b.lines.map(({ part, g }, k) => (
+                        <div key={k} className="contents">
+                          <dt className="text-muted-foreground">{part || 'Value'}</dt>
+                          <dd className="m-0 min-w-0 break-words"><ChangeText g={g} /></dd>
+                        </div>
+                      ))}
+                    </dl>
+                    {open === id && <div className="mt-1.5 text-[11.5px] text-muted-foreground">{[...new Set(b.lines.flatMap((l) => l.g.where))].join(' · ')}</div>}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        );
+      })}
     </div>
   );
 }

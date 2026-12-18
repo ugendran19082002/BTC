@@ -347,6 +347,8 @@ export function SignalStrategiesCard({ onSettings }: {
   const [confirmLive, setConfirmLive] = useState<string | null>(null);
   // Deleting needs a second tap too: it cannot be undone.
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  /** Which cards have their details open, where the person chose; else open when the strategy is on. */
+  const [shownFacts, setShownFacts] = useState<Record<string, boolean>>({});
   // The group a new strategy is made in; null: none.
   const [formGroup, setFormGroup] = useState<StrategyGroup | null>(null);
   // The name of a group being made, while its field is open.
@@ -461,8 +463,11 @@ export function SignalStrategiesCard({ onSettings }: {
   /** One strategy's card, as it always was; listed under its group. */
   const card = (s: Strategy) => {
     const live = Boolean(s.config.liveOrders);
+    // A strategy that is off shows its name, switches and summary; its details fold away until asked (18 Dec 2026,
+    // owner: "koncha user friendly" -- nine cards of full text read as one wall). One that is on shows them.
+    const showing = shownFacts[s.id] ?? s.enabled;
     return (
-      <div key={s.id} className={cn('rounded-lg border border-solid px-2.5 py-2', s.enabled ? 'border-[var(--up)]' : 'border-[var(--line)]')}>
+      <div key={s.id} className={cn('strategy-card rounded-lg border border-solid px-3 py-2.5', s.enabled ? 'border-[var(--up)]' : 'border-[var(--line)]')}>
         {/*
           On a phone: the name with Edit, Copy and Delete as icons on one row, and the two switches that matter
           -- on/off and live orders -- side by side under it, each half the width. One row on a wider screen.
@@ -470,7 +475,11 @@ export function SignalStrategiesCard({ onSettings }: {
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 sm:flex sm:flex-wrap sm:justify-between">
           <div className="order-1 flex min-w-0 items-baseline gap-2">
             <span className="truncate text-[13.5px] font-semibold text-foreground">{s.name}</span>
-            <span className={cn('text-[11px]', s.enabled ? 'text-[var(--up)]' : 'text-[var(--dim)]')}>{s.enabled ? 'on' : 'off'}</span>
+            <span className={cn('flex-none rounded-full px-2 py-0.5 text-[11px] font-semibold', s.enabled ? 'bg-[var(--up-bg)] text-[var(--up)]' : 'bg-muted text-[var(--dim)]')}>{s.enabled ? 'on' : 'off'}</span>
+            <button type="button" className="flex-none whitespace-nowrap text-[11.5px] text-[var(--accent)]" aria-expanded={showing}
+                    aria-label={`${showing ? 'Hide' : 'Show'} the details of ${s.name}`} onClick={() => setShownFacts((m) => ({ ...m, [s.id]: !showing }))}>
+              {showing ? 'Hide details' : 'Details'}
+            </button>
           </div>
           <div className="order-3 col-span-2 grid grid-cols-2 gap-1.5 sm:order-2 sm:ml-auto sm:flex">
             <Button size="sm" className="h-9 sm:h-8" variant={s.enabled ? 'outline' : 'default'} disabled={busy === s.id}
@@ -542,15 +551,23 @@ export function SignalStrategiesCard({ onSettings }: {
             </Button>
           </div>
         </div>
-        <p className="m-0 mt-1 text-[11.5px] leading-snug text-muted-foreground">{signalLine(s)}</p>
+        {/* What it is, at a glance: the summary's parts as chips. */}
+        <ul aria-label={`summary of ${s.name}`} className="m-0 mt-1.5 flex list-none flex-wrap gap-1 p-0">
+          {signalLine(s).split(' · ').map((part, i) => (
+            <li key={i} className="rounded-full bg-muted px-2 py-0.5 text-[11.5px] leading-snug text-muted-foreground">{part}</li>
+          ))}
+        </ul>
+        <div hidden={!showing}>
         <RuleNow s={s} />
         <StrategyFacts s={s} volNow={data?.volNow} />
+        </div>
         {/*
           The two numbers changed most often, on the card itself: the same settings as in the form (Edit),
           saved the same way, so neither needs the form opened. They apply to the next signal; what is
           already open keeps its size.
         */}
-        <div role="group" aria-label={`quick settings of ${s.name}`} className="mt-1.5 grid grid-cols-2 items-center gap-x-3 gap-y-1 text-[11.5px] text-muted-foreground sm:flex sm:flex-wrap sm:gap-x-4 sm:gap-y-1.5">
+        <div className="mt-2 rounded-md bg-[color-mix(in_srgb,var(--text)_4%,transparent)] px-2.5 py-2">
+        <div hidden={!showing} role="group" aria-label={`quick settings of ${s.name}`} className="grid grid-cols-2 items-center gap-x-3 gap-y-1 text-[11.5px] text-muted-foreground sm:flex sm:flex-wrap sm:gap-x-4 sm:gap-y-1.5">
           <label className="inline-flex items-center justify-between gap-1.5 sm:justify-start">
             <span className="whitespace-nowrap">Lots per signal</span>
             <NumberCommit
@@ -602,6 +619,7 @@ export function SignalStrategiesCard({ onSettings }: {
           {s.status}
           {!live && ' · writes down what it would sell, sends nothing'}
         </p>
+        </div>
       </div>
     );
   };

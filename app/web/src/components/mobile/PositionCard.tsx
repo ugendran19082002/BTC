@@ -7,7 +7,7 @@ import { Card } from '@/components/ui/card';
 import { clock, contractLabel, countdown, duration, inr, price, signedInr, size, usd, usdToInr } from '@/lib/format';
 import { positionRisk } from '@/lib/position-risk';
 import { cn } from '@/lib/utils';
-import { Rupees, SidePill } from '@/components/mobile/parts';
+import { ContractName, Rupees, SidePill } from '@/components/mobile/parts';
 import { ExitRail } from '@/components/mobile/ExitRail';
 import { isWaiting } from '@/lib/trade-events';
 import { isLongTrade } from '@/lib/long-exits';
@@ -46,7 +46,7 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
     // The contract is never cut -- it says which position this is; on a 320px phone it was "84,500 …" and "× 10"
     // broke over two lines. Narrower than that, the money goes to the line below, on the right (9 Oct 2026).
     <span className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
-      <span className="shrink-0 text-[15px] font-semibold min-[360px]:text-[16px]">{contractLabel(trade.symbol)}</span>
+      <ContractName symbol={trade.symbol} />
       <SidePill long={r.long} />
       <span className="whitespace-nowrap text-[12.5px] text-muted-foreground">× {size(trade.position)}</span>
       <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />
@@ -158,7 +158,7 @@ function WaitingCard({ trade, now, showAccount, onOpen }: { trade: Trade; now: n
     <span className="block w-full">
       {/* As the running card's head: the contract whole, WAITING to the line below when they do not fit. */}
       <span className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
-        <span className="shrink-0 text-[15px] font-semibold min-[360px]:text-[16px]">{contractLabel(trade.symbol)}</span>
+        <ContractName symbol={trade.symbol} />
         <SidePill long={long} />
         <span className="whitespace-nowrap text-[12.5px] text-muted-foreground">× {size(trade.requestedSize)}</span>
         <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />

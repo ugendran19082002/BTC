@@ -168,3 +168,16 @@ export function contractLabel(symbol: string): string {
   const side = symbol.startsWith('P') ? 'PE' : 'CE';
   return Number.isFinite(k) ? `${strike(k)} ${side}` : symbol;
 }
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** A contract's expiry from its symbol (`…-181226` → "18 Dec"); null when the symbol has none. */
+export function contractExpiry(symbol: string): string | null {
+  const m = /-(\d{2})(\d{2})(\d{2})$/.exec(symbol);
+  const mon = m ? MONTHS[Number(m[2]) - 1] : undefined;
+  return m && mon ? `${Number(m[1])} ${mon}` : null;
+}
+/** The contract in full, as a person says it: "BTC 44,000 PE · 18 Dec". */
+export function contractFull(symbol: string): string {
+  const under = symbol.split('-')[1];
+  const exp = contractExpiry(symbol);
+  return `${under ? `${under} ` : ''}${contractLabel(symbol)}${exp ? ` · ${exp}` : ''}`;
+}

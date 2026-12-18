@@ -182,16 +182,44 @@
   :root:root .tabs button .pip { position: absolute; top: 2px; left: calc(50% + 5px); min-width: 16px; height: 16px; font-size: 10px; background: var(--accent-fill); color: var(--accent-ink); }
 }
 /* A phone, or a window as narrow: a dock floating over the foot of the page, where the thumb is. */
+/* A phone opening the desk (owner, 18 Dec 2026: "mobile irunthu desk paakhtu ... responsive super"): the menu is one
+   row at the foot that slides sideways -- twelve screens in two rows were a third of the screen over the page -- and
+   the chosen one is brought into view (App.tsx). The page keeps clear of it. */
 @media (max-width: 760px) {
-  :root:root .app { padding: 10px 10px 150px; }
+  :root:root .app { padding: 10px 10px calc(96px + env(safe-area-inset-bottom)); }
   :root:root .tabs {
-    position: fixed; inset: auto 8px calc(8px + env(safe-area-inset-bottom)) 8px; z-index: 40; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
-    width: auto; margin: 0; padding: 6px; gap: 2px; border-radius: 28px;
+    position: fixed; inset: auto 8px calc(8px + env(safe-area-inset-bottom)) 8px; z-index: 40; display: flex; flex-wrap: nowrap; justify-content: flex-start;
+    width: auto; margin: 0; padding: 5px; gap: 2px; border-radius: 26px; overflow: auto hidden; overscroll-behavior-x: contain;
+    scroll-snap-type: x proximity; scroll-padding-inline: 5px; scrollbar-width: none;
   }
+  :root:root .tabs::-webkit-scrollbar { display: none; }
   :root:root .tabs-group, :root:root .tabs-group + .tabs-group { display: contents; }
-  :root:root .tabs button { min-width: 0; min-height: 50px; padding: 6px 2px; border-radius: 20px; font-size: 10px; line-height: 1.15; text-align: center; white-space: normal; }
-  :root:root .tabs button.on { color: var(--text); background: var(--raised); box-shadow: 0 1px 3px #0000001f; }
+  :root:root .tabs-group + .tabs-group::before { display: none; }
+  :root:root .tabs button {
+    flex: 0 0 auto; min-width: 62px; min-height: 52px; padding: 6px 8px; border-radius: 21px; font-size: 10.5px; line-height: 1.15;
+    text-align: center; white-space: nowrap; scroll-snap-align: start;
+  }
+  :root:root .tabs button.on { color: var(--accent-ink); background: var(--accent-fill); box-shadow: 0 6px 14px -8px var(--accent-fill); }
   :root:root .tabs button.on::before { display: none; }
+}
+/* A phone's header: the name and its switches on one row (smaller round buttons), the price and the day under it. */
+@media (max-width: 560px) {
+  :root:root header.top .top-row:first-child { flex-wrap: nowrap; gap: 8px; }
+  :root:root header.top h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; }
+  :root:root header.top .sub { display: none; }
+  :root:root header.top .top-actions { flex-wrap: nowrap; gap: 5px; flex: none; }
+  :root:root header.top .top-actions .rounded-full, :root:root header.top .top-actions a.rounded-full { width: 34px; height: 34px; min-height: 34px; }
+  :root:root header.top .top-actions :is(.mode-live, .mode-paper, .alertswitch) { height: 34px; min-height: 34px; padding-inline: 10px; font-size: 12.5px; }
+  :root:root .btc-logo.sm { width: 32px; height: 32px; flex: none; }
+  /* The accounts: four equal parts across the width, no icon, nothing cut at the edge. */
+  :root:root .screen-head > .seg-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
+  :root:root .seg-tabs .seg-item { min-width: 0; padding: 0 6px; gap: 4px; font-size: 12.5px; }
+  :root:root .seg-tabs .seg-item > svg { display: none; }
+  :root:root .seg-tabs .seg-item > .rounded-full { min-width: 18px; padding-inline: 4px; font-size: 10.5px; }
+}
+@media (max-width: 370px) {
+  :root:root header.top .top-actions a[href='/m'] { display: none; }
+  :root:root .seg-tabs .seg-item > .rounded-full { display: none; }
 }
 
 /* The screen's name, large, and whose account it is showing. */
