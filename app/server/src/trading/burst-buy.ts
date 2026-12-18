@@ -499,8 +499,12 @@ type Working = {
   late_peak?: number | null;
 };
 const EXIT_WORDS: Record<string, string> = { target: 'target reached', stop: 'stop reached', trail: 'trailed stop reached', late: 'late trail reached', time: 'time held', end: 'session end' };
-/** A daily contract's expiry (17:30 IST, 12:00 UTC on its day), from its `ddmmyy`. */
-export const expiryOf = (contract: string): number => Date.parse(`20${contract.slice(4, 6)}-${contract.slice(2, 4)}-${contract.slice(0, 2)}T12:00:00Z`);
+/**
+ * A daily contract's expiry (17:30 IST, 12:00 UTC on its day), from its `ddmmyy`, in SECONDS, as an order's `expiryTs` and
+ * Delta's own contract are. In milliseconds until 18 Dec 2026, when the first live burst sale was refused on all four accounts:
+ * "Contract expiry does not match the signal." (A burst buy has a gate of its own, which does not look at it.)
+ */
+export const expiryOf = (contract: string): number => Date.parse(`20${contract.slice(4, 6)}-${contract.slice(2, 4)}-${contract.slice(0, 2)}T12:00:00Z`) / 1_000;
 
 async function insert(x: {
   account: number; mode: 'paper' | 'live'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow?: number | null; move4h?: number | null; vol?: number | null;

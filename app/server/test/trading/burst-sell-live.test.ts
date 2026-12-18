@@ -133,7 +133,7 @@ test('[critical] live: one order an account at the leverage, 2% under the newest
   await watch.sell('PE', t0, 100, sellAt);
   assert.deepEqual(d.placed.map((x) => [x.account, x.symbol, x.side, x.strike, x.lots, x.leverage, x.limitPrice, x.stopPct, x.targetPct]), [1, 2].map((a) => [a, SYM, 'CE', 44_000, 15, 20, 1_225, 40, null]));
   assert.equal(d.placed[0]!.stopMaxPoints, Math.floor(45_300 * 0.5 / 20 * 0.9 * 10) / 10, 'nine tenths of the way to the close-out');
-  assert.equal(d.placed[0]!.expiryTs, B.sessionEndOf('151226') + 60_000, '17:30');
+  assert.equal(d.placed[0]!.expiryTs, (B.sessionEndOf('151226') + 60_000) / 1_000, '17:30, in seconds as the contract\'s own');
   const k = await kept();
   assert.deepEqual(k.map((x) => [Number(x.broker_account_id), x.mode, x.status, x.trade_id]), [[1, 'live', 'open', 'T1'], [2, 'live', 'skipped', null], [3, 'live', 'skipped', null]]);
   assert.match(k[1]!.skip_why!, /Not sold: Needs \$33\.98/);
@@ -147,6 +147,34 @@ test('[critical] live: one order an account at the leverage, 2% under the newest
   await again.watch.sell('PE', t0, 100, sellAt);
   await again.watch.sell('PE', t0, 100, sellAt);
   assert.equal(none.placed.length, 1);
+  await clear();
+});
+
+test('[critical] the watcher\'s own order through the engine\'s real gate: taken, sold, its stop at Delta (18 Dec 2026: refused on all four accounts, the expiry sent in milliseconds)', async () => {
+  await clear();
+  const expiryTs = Date.parse('2026-12-15T12:00:00Z') / 1_000, product = { ...ceProduct(), symbol: SYM, strike: 44_000, expiryTs };
+  const r = rig({ stopAt: 'exchange', products: [product], spot: 45_300, quotes: [quote(SYM, 1_300, 1_310)] });
+  const seen: unknown[] = [];
+  const desk: BurstSellDesk = {
+    place: async (x) => {
+      // As `TradingService.burstSellDesk` asks it.
+      const res = await r.engine.open(orderPlan({
+        symbol: x.symbol, optionSide: x.side, strike: x.strike, expiryTs: x.expiryTs, lots: x.lots, action: 'sell', origin: 'burst-sell', strategyName: x.name, leverage: x.leverage, limitPrice: x.limitPrice,
+        timeoutMs: 30_000, marketFallback: false, stopLossPct: x.stopPct / 100, ...(x.stopMaxPoints !== null ? { stopMaxPoints: x.stopMaxPoints } : {}), ...(x.targetPct !== null ? { takeProfitPct: x.targetPct / 100 } : {}),
+      }, 't-watch'));
+      seen.push(res.ok ? 'ok' : res.precheck);
+      return res.ok ? { ok: true, tradeId: 't-watch' } : { ok: false, why: JSON.stringify(res.precheck) };
+    },
+    close: async () => undefined, moveStop: async () => undefined, trade: async () => null,
+  };
+  const { watch } = world({ ...desks(), desk: () => desk }, [1], { stopPct: 50, targetPct: 30, lots: 5 });
+  await watch.sell('PE', t0, 100, sellAt);
+  assert.deepEqual(seen, ['ok']);
+  assert.deepEqual((await kept()).map((x) => [x.status, x.skip_why, x.trade_id]), [['open', null, 't-watch']]);
+  await r.engine.poll('t-watch');
+  const held = (await r.store.get('t-watch'))!;
+  assert.equal(held.state.position < 0, true, 'sold');
+  assert.equal((await r.ex.getOpenOrders(SYM)).some((o) => o.reduceOnly && o.stopPrice !== null), true, 'its stop is at Delta');
   await clear();
 });
 

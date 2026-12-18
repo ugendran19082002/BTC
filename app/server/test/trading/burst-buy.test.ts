@@ -614,7 +614,7 @@ test('[critical] live: each row its own buy on the desk at the offer + 2%, its f
   });
   await w.buy('CE', e - 30_000, 130, e);
   assert.deepEqual(placed.map((p) => [p.lots, p.limitPrice, p.name]), [[4, 102, 'Burst buy CE row 1/3'], [9, 102, 'Burst buy CE row 2/3'], [3, 102, 'Burst buy CE row 3/3']]);
-  assert.equal(placed[0]!.expiryTs, Date.parse('2026-12-15T12:00:00Z'), 'the day\'s contract, 17:30 IST');
+  assert.equal(placed[0]!.expiryTs, Date.parse('2026-12-15T12:00:00Z') / 1_000, 'the day\'s contract, 17:30 IST, in seconds');
   let r = await legRows();
   assert.deepEqual(r.map((x) => [x.leg, x.status, x.trade_id]), [[1, 'open', 'T1'], [2, 'skipped', null], [3, 'open', 'T2']]);
   assert.match(r[1]!.skip_why!, /^Delta refused the buy: Needs \$95/);
