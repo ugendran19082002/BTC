@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { getLeveragePrice, saveLeveragePrice, type LeveragePriceSetting, type LeveragePriceView } from '@/api/desk';
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Switch } from '@/components/ui/switch';
 import { usePoll } from '@/hooks/usePoll';
 import { inr } from '@/lib/format';
@@ -138,33 +137,8 @@ export function LeveragePriceEditor({ data, error, refresh, several = false, acc
   );
 }
 
-/** The editor on its own, read and kept fresh here; the phone shows the rows to read only (`mobile/SettingsView`, 18 Dec 2026). */
+/** The editor, read and kept fresh here: in the desktop's Settings; the phone shows the rows to read only (`mobile/SettingsView`, 18 Dec 2026). */
 export function LeveragePriceCard({ several = false, accounts = [] }: { several?: boolean; accounts?: Names }) {
   const { data, error, refresh } = usePoll(getLeveragePrice, 60_000);
   return <LeveragePriceEditor data={data} error={error} refresh={refresh} several={several} accounts={accounts} />;
-}
-
-/** The pill on the Strategy screen's limits row: on or off at a glance, the rows on a tap. */
-export function LeveragePrice({ several = false, accounts = [] }: { several?: boolean; accounts?: Names }) {
-  const { data, error, refresh } = usePoll(getLeveragePrice, 60_000);
-  if (!data?.setting) return null;   // a server from before it
-  const onCount = data.accounts.filter((a) => a.on).length;
-  const on = several ? onCount > 0 : data.setting.on;
-  const words = several ? (onCount ? `on for ${onCount} of ${data.accounts.length}` : 'off · 200×')
-    : on ? `on · ${[...data.setting.rows.map((r) => r.leverage), data.setting.below].reduce((a, b) => Math.min(a, b))}×–${Math.max(data.setting.below, ...data.setting.rows.map((r) => r.leverage))}×` : 'off · 200×';
-  return (
-    <Popover>
-      <PopoverTrigger
-        className="desk-badge-pill inline-flex cursor-pointer items-center gap-1.5" title="The leverage each sale goes out at, by the option's price: this account's"
-        style={on
-          ? { background: 'color-mix(in srgb, var(--accent) 12%, transparent)', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 30%, transparent)' }
-          : { background: 'color-mix(in srgb, var(--text) 5%, transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
-      >
-        <span>Leverage by price</span><span className={cn(!on && 'text-muted-foreground')}>{words}</span>
-      </PopoverTrigger>
-      <PopoverContent aria-label="Leverage by option price" collisionPadding={8} className="max-h-[var(--radix-popover-content-available-height)] w-[min(26rem,calc(100vw-16px))] overflow-y-auto">
-        <LeveragePriceEditor data={data} error={error} refresh={refresh} several={several} accounts={accounts} />
-      </PopoverContent>
-    </Popover>
-  );
 }

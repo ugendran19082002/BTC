@@ -226,7 +226,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
               {(['inr', 'pct'] as const).map((u) => (
                 <button
                   key={u} type="button" aria-pressed={s.unit === u} onClick={() => row(i, { unit: u })}
-                  className={cn('h-9 min-w-[36px] border-0 px-2 font-[inherit] text-[13px]', s.unit === u ? 'bg-[var(--accent-fill)] font-semibold text-foreground' : 'bg-transparent text-muted-foreground')}
+                  className={cn('h-9 min-w-[36px] border-0 px-2 font-[inherit] text-[13px]', s.unit === u ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
                 >
                   {u === 'inr' ? '₹' : '%'}
                 </button>
@@ -279,7 +279,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
                   const { pauseAt: _drop, ...rest } = d;
                   return c === null ? rest : { ...rest, pauseAt: c };
                 })}
-                className={cn('h-9 min-w-[44px] border-0 px-2 font-[inherit] text-[13px]', pauseAt === c ? 'bg-[var(--accent-fill)] font-semibold text-foreground' : 'bg-transparent text-muted-foreground')}
+                className={cn('h-9 min-w-[44px] border-0 px-2 font-[inherit] text-[13px]', pauseAt === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
               >
                 {c === null ? 'Off' : `${c}%`}
               </button>
@@ -301,7 +301,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
               <button
                 key={c ?? 'off'} type="button" aria-pressed={(soft?.at ?? null) === c}
                 onClick={() => setSoft(c === null ? null : { at: c, share: soft?.share ?? SOFT_SHARE_DEFAULT })}
-                className={cn('h-9 min-w-[44px] border-0 px-2 font-[inherit] text-[13px]', (soft?.at ?? null) === c ? 'bg-[var(--accent-fill)] font-semibold text-foreground' : 'bg-transparent text-muted-foreground')}
+                className={cn('h-9 min-w-[44px] border-0 px-2 font-[inherit] text-[13px]', (soft?.at ?? null) === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
               >
                 {c === null ? 'Off' : `${c}%`}
               </button>
@@ -313,7 +313,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
                 <button
                   key={c} type="button" aria-pressed={soft.share === c}
                   onClick={() => setSoft({ at: soft.at, share: c })}
-                  className={cn('h-9 min-w-[56px] border-0 px-2 font-[inherit] text-[13px]', soft.share === c ? 'bg-[var(--accent-fill)] font-semibold text-foreground' : 'bg-transparent text-muted-foreground')}
+                  className={cn('h-9 min-w-[56px] border-0 px-2 font-[inherit] text-[13px]', soft.share === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
                 >
                   worst {c}%
                 </button>
@@ -333,7 +333,7 @@ export function SessionLossLimit({ several = false }: { several?: boolean }) {
           {base && base.maxOpen > 0 && base.perPositionUsd !== null
             ? <>% is of &ldquo;At most open&rdquo; <b className="text-foreground">{base.maxOpen}</b> × {rupees(base.perPositionUsd * USDINR)} margin a position ({base.source === 'delta' ? 'Delta\'s, measured' : 'the desk\'s model'}) = <b className="text-foreground">{rupees(baseInr!)}</b>, read when each session begins. Not the wallet.</>
             : base && base.maxOpen === 0
-              ? <span className="text-[var(--down)]">% needs &ldquo;At most open&rdquo; set on this account (Strategy screen): with none, a % session has no limit.</span>
+              ? <span className="text-[var(--down)]">% needs &ldquo;At most open&rdquo; set on this account (Settings, Limits): with none, a % session has no limit.</span>
               : 'Pricing the margin a position takes…'}
         </p>
       )}

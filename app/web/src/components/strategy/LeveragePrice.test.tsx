@@ -8,7 +8,7 @@ vi.mock('@/api/desk', async (orig) => ({
   ...(await orig<typeof import('@/api/desk')>()),
   getLeveragePrice: (...a: unknown[]) => getLeveragePrice(...a), saveLeveragePrice: (...a: unknown[]) => saveLeveragePrice(...a),
 }));
-const { LeveragePrice, LeveragePriceCard, fromLeverageDraft, marginPerLot, stopRoom } = await import('@/components/strategy/LeveragePrice');
+const { LeveragePriceCard, fromLeverageDraft, marginPerLot, stopRoom } = await import('@/components/strategy/LeveragePrice');
 const ROWS = [{ from: 150, leverage: 25 }, { from: 130, leverage: 50 }, { from: 110, leverage: 75 }, { from: 50, leverage: 100 }, { from: 40, leverage: 150 }, { from: 30, leverage: 175 }];
 const OFF = { on: false, rows: ROWS, below: 200 };
 const view = (over = {}) => ({
@@ -74,21 +74,10 @@ describe('Leverage by option price', () => {
     expect(screen.queryByRole('switch')).toBeNull();
   });
 
-  it('the pill says off, or the range it uses, and opens the rows', async () => {
-    const { unmount } = render(<LeveragePrice />);
-    fireEvent.click(await screen.findByRole('button', { name: /Leverage by price.*off · 200×/ }));
-    expect(await screen.findByRole('table', { name: 'Leverage rows' })).toBeInTheDocument();
-    unmount();
-    getLeveragePrice.mockResolvedValue(view({ setting: { ...OFF, on: true } }));
-    render(<LeveragePrice />);
-    expect(await screen.findByRole('button', { name: /on · 25×–200×/ })).toBeInTheDocument();
-  });
-
-  it('a server from before it shows no pill; the figures are the server\'s own', async () => {
+  it('a server from before it says so; the figures are the server\'s own', async () => {
     getLeveragePrice.mockResolvedValue({});
-    const { container } = render(<LeveragePrice />);
-    await waitFor(() => expect(getLeveragePrice).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
+    render(<LeveragePriceCard />);
+    expect(await screen.findByText('Leverage by price: not on this server yet.')).toBeInTheDocument();
     expect(marginPerLot(45_000, 200)).toBeCloseTo(0.225); expect(stopRoom(45_000, 200)).toBe(101);
   });
 });

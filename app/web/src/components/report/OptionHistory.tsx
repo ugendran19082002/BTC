@@ -191,7 +191,7 @@ export function OptionHistory() {
       key={label} type="button" aria-pressed={on} onClick={onClick} title={title}
       className={cn(
         'h-9 min-w-[44px] rounded-md border border-solid px-2.5 font-[inherit] text-[13px]',
-        on ? 'border-[var(--accent)] bg-[var(--accent-fill)] font-semibold text-foreground' : 'border-border bg-transparent text-muted-foreground',
+        on ? 'border-[var(--accent)] bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'border-border bg-transparent text-muted-foreground',
       )}
     >
       {label}

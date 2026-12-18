@@ -98,7 +98,7 @@ export function Chips<T extends number | string | null>({ label, value, choices,
         {choices.map((c) => (
           <button
             key={String(c)} type="button" aria-pressed={value === c} onClick={() => { setOpen(false); setWhy(null); onPick(c); }}
-            className={cn('h-9 min-w-[52px] border-0 px-2 font-[inherit] text-[13px]', value === c ? 'bg-[var(--accent-fill)] font-semibold text-foreground' : 'bg-transparent text-muted-foreground')}
+            className={cn('h-9 min-w-[52px] border-0 px-2 font-[inherit] text-[13px]', value === c ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
           >
             {word(c)}
           </button>
@@ -106,7 +106,7 @@ export function Chips<T extends number | string | null>({ label, value, choices,
         {custom && (
           <button
             type="button" aria-pressed={isCustom} onClick={() => { setOpen(true); setWhy(null); }}
-            className={cn('h-9 min-w-[64px] border-0 px-2 font-[inherit] text-[13px]', isCustom ? 'bg-[var(--accent-fill)] font-semibold text-foreground' : 'bg-transparent text-muted-foreground')}
+            className={cn('h-9 min-w-[64px] border-0 px-2 font-[inherit] text-[13px]', isCustom ? 'bg-[var(--accent-fill)] font-semibold text-[var(--accent-ink)]' : 'bg-transparent text-muted-foreground')}
           >
             {isCustom ? `Custom · ${word(value)}` : 'Custom'}
           </button>

@@ -1,9 +1,9 @@
 import { accountScope, canMakeForAccount } from '@/lib/account-scope';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import { AlertTriangle, Bot, CheckCircle2, Copy, CopyPlus, FolderInput, FolderPlus, Loader2, Pencil, Plus, Trash2, XCircle } from 'lucide-react';
-import { cloneStrategy, createGroup, deleteStrategies, deleteStrategy, getStrategies, moveToGroup, orderGroups, saveStrategy, setCapSwap, setSignalSwap, setMomentumGuard, setReentry, setScheduler, setSideMax, setSignalMaxOpen, setStrikeFixed, setStrikeFull, setStrikeMax, setStrategyEnabled, setZoneFresh, takeIntoGroup } from '@/api/strategy';
-import { MAX_GLOBAL_OPEN, MAX_SIGNAL_OPEN, ruleTfWords, type Strategy, type StrategyGroup, type StrategyStatus, type VolLevelNow } from '@/types/strategy';
+import { cloneStrategy, createGroup, deleteStrategies, deleteStrategy, getStrategies, moveToGroup, orderGroups, saveStrategy, setScheduler, setStrategyEnabled, takeIntoGroup } from '@/api/strategy';
+import { MAX_SIGNAL_OPEN, ruleTfWords, type Strategy, type StrategyGroup, type StrategyStatus, type VolLevelNow } from '@/types/strategy';
 import { usePoll } from '@/hooks/usePoll';
 import { Button } from '@/components/ui/button';
 import { SignalStrategyForm } from '@/components/strategy/SignalStrategyForm';
@@ -11,14 +11,8 @@ import { copySources } from '@/components/strategy/SignalRuleEditor';
 import { SignalTradeHistory } from '@/components/strategy/SignalTradeHistory';
 import { StrategyGroupSection } from '@/components/strategy/StrategyGroupSection';
 import { CopyStrategiesSheet } from '@/components/strategy/CopyStrategiesSheet';
-import { SideMax } from '@/components/strategy/SideMax';
-import { StrikeMax } from '@/components/strategy/StrikeMax';
-import { ZoneFresh } from '@/components/strategy/ZoneFresh';
-import { MomentumGuard } from '@/components/strategy/MomentumGuard';
-import { DistanceRuleChip } from '@/components/strategy/DistanceRuleChip';
-import { CapSwap, SignalSwap } from '@/components/strategy/CapSwap';
-import { LeveragePrice } from '@/components/strategy/LeveragePrice';
-import { Reentry } from '@/components/strategy/Reentry';
+import { NumberCommit } from '@/components/strategy/MaxOpen';
+import { StrategyGlance } from '@/components/strategy/StrategyGlance';
 import type { AccountLimits } from '@/components/strategy/GroupLimits';
 import { refreshGroupIndex } from '@/hooks/useGroupOf';
 import { defaultGroupFor, groupNameProblem, groupSections, moved, moveTargets } from '@/lib/strategy-groups';
@@ -27,7 +21,7 @@ import { time12 } from '@/lib/time';
 import { noEntryWords } from '@/lib/strategy-no-entry';
 import { slFilters, tgtFilters } from '@/types/strategy';
 import { blockNow, hoursLabel, istMinuteOf, pickWords } from '@/lib/strategy-blocks';
-import { globalMaxOpenProblem, marginPerLotUsd, roomLeft, signalTotals, usageNow, usageOf, type Usage } from '@/lib/strategy-totals';
+import { marginPerLotUsd, roomLeft, signalTotals, usageNow, usageOf, type Usage } from '@/lib/strategy-totals';
 import { inr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { SessionRecomputeOffer } from '@/components/strategy/SessionRecomputeOffer';
@@ -322,105 +316,6 @@ function UsageLine({ name, u }: { name: string; u: Usage }) {
   );
 }
 
-/**
- * The desk-wide "at most open at once" (4 Oct 2026).
- *
- * Each strategy has its own limit, and five strategies each allowed ten is
- * fifty positions on an account whose margin carries a handful: the order that
- * does not fit is refused by Delta, and that is a penalty. So one number over
- * all of them, counted against every open position and working order the desk
- * holds; a signal past it is skipped and the history says so. 0 is no limit.
- *
- * Typed, and saved when the field is left or Enter is pressed -- it sits in a
- * header, where a Save button of its own would be one more thing to miss.
- */
-function GlobalMaxOpen({ value, allowed, openNow, busy, onSave, onInvalid }: {
-  value: number;
-  /** What the strategies switched on allow between them: the sum of their own limits. */
-  allowed: number;
-  openNow: number; busy: boolean; onSave: (n: number) => Promise<boolean>; onInvalid: (message: string) => void;
-}) {
-  /*
-   * With no limit set, the field shows what the strategies allow between them:
-   * that is the limit in force, and the number a lower one is typed against.
-   * Typing that sum back is "no extra limit" again (saved as 0), so it goes on
-   * following the strategies as they change.
-   */
-  const shown = value > 0 ? value : allowed;
-  const full = value > 0 && openNow >= value;
-  return (
-    <label
-      className="desk-badge-pill inline-flex items-center gap-1.5"
-      title="One limit over every strategy: a signal is not taken while the desk already holds this many open trades -- positions and working orders, whichever strategy opened them. Each strategy's own limit still applies. It starts at what the strategies allow between them, and cannot be set above that."
-      style={full
-        ? { background: 'color-mix(in_srgb,_var(--accent)_10%,_transparent)', color: 'var(--accent)', border: '1px solid color-mix(in_srgb,_var(--accent)_30%,_transparent)' }
-        : { background: 'color-mix(in_srgb,_var(--text)_5%,_transparent)', color: 'var(--text)', border: '1px solid var(--line)' }}
-    >
-      <span>At most open</span>
-      <NumberCommit
-        label="At most open at once, all strategies"
-        value={shown}
-        busy={busy}
-        problem={(n) => globalMaxOpenProblem(n, allowed, MAX_GLOBAL_OPEN)}
-        onInvalid={onInvalid}
-        onSave={(n) => { const next = allowed > 0 && n === allowed ? 0 : n; return next !== value ? onSave(next) : Promise.resolve(true); }}
-        className="h-6 w-11"
-      />
-      <span aria-label="open now, of the limit">
-        {value > 0 ? `${openNow} of ${value} open` : allowed > 0 ? `all the strategies allow · ${openNow} open` : `no limit · ${openNow} open`}
-      </span>
-    </label>
-  );
-}
-
-/**
- * A whole number typed in place and saved when the field is left or Enter is
- * pressed -- for the numbers that sit on a card, where opening a form to change
- * one is a detour and a Save button of its own would be one more thing to miss.
- *
- * Digits only. A number the rule refuses is said (`onInvalid`, in the rule's own
- * words) and put back, never sent; an unchanged one is not sent either; one the
- * server refuses goes back to what is saved, so the field never shows a number
- * the desk is not using. It follows the server's number, but not while it is
- * being typed into.
- */
-function NumberCommit({ label, value, busy, problem, onSave, onInvalid, className }: {
-  /** Read by screen readers, and what a test finds it by. */
-  label: string;
-  value: number;
-  busy?: boolean;
-  /** Why this number cannot be saved, or null. */
-  problem: (n: number) => string | null;
-  /** Saves it; answers whether it was taken. */
-  onSave: (n: number) => Promise<boolean>;
-  onInvalid: (message: string) => void;
-  className?: string;
-}) {
-  const [text, setText] = useState(String(value));
-  const typing = useRef(false);
-  useEffect(() => { if (!typing.current) setText(String(value)); }, [value]);
-  const commit = () => {
-    typing.current = false;
-    const n = text.trim() === '' ? NaN : Number(text);
-    const bad = problem(n);
-    if (bad) { onInvalid(bad); setText(String(value)); return; }
-    if (n !== value) void onSave(n).then((taken) => { if (!taken) setText(String(value)); });
-  };
-  return (
-    <input
-      aria-label={label}
-      inputMode="numeric"
-      value={text}
-      disabled={busy}
-      onFocus={() => { typing.current = true; }}
-      onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ''))}
-      onBlur={commit}
-      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
-      className={cn('m-0 rounded border border-solid border-border bg-[var(--bg)] px-1 text-center font-[inherit] text-[12px] tabular-nums text-foreground disabled:opacity-50', className)}
-    />
-  );
-}
-
 /** One line: the methods and way, the leg rule, the strike, lots, exits. */
 export function signalLine(s: Strategy): string {
   const c = s.config;
@@ -438,9 +333,9 @@ export function signalLine(s: Strategy): string {
   ].join(' · ');
 }
 
-export function SignalStrategiesCard({ accounts = [] }: {
-  /** The trading accounts' names, for a setting listed by account. */
-  accounts?: readonly { id: number; name: string }[];
+export function SignalStrategiesCard({ onSettings }: {
+  /** Opens the account's Settings: its limits, guards, swaps and re-entry are changed there (18 Dec 2026). */
+  onSettings?: () => void;
 } = {}) {
   const { data, refresh } = usePoll<StrategyStatus>(getStrategies, 5_000);
   const [open, setOpen] = useFold('signal-strategies');
@@ -725,70 +620,6 @@ export function SignalStrategiesCard({ accounts = [] }: {
           </div>
         </div>
         <div className="desk-section-badges">
-          {/* The desk's one number over all of them, left of the switch it works beside. */}
-          {data && data.signalMaxOpen !== undefined && (
-            <GlobalMaxOpen
-              value={data.signalMaxOpen}
-              allowed={allowedAll}
-              openNow={data.openNow ?? 0}
-              busy={busy === 'max-open'}
-              onSave={(n) => act('max-open', () => setSignalMaxOpen(n))}
-              onInvalid={setFailed}
-            />
-          )}
-          {/* Each side's own limit, beside the limit it is a per cent of. Absent on a server from before them. */}
-          {data && data.signalMaxOpen !== undefined && data.openBySide && data.signalSideMaxPct && (
-            <SideMax
-              pct={data.signalSideMaxPct}
-              cap={data.signalMaxOpen}
-              open={data.openBySide}
-              busy={busy === 'side-max'}
-              onSave={(side, pct) => act('side-max', () => setSideMax(side, pct))}
-              onInvalid={setFailed}
-            />
-          )}
-          {/* The most on one strike (22 Oct 2026), and the strike holding the most now. Absent on a server from before it. */}
-          {data && data.signalStrikeMaxPct !== undefined && data.signalMaxOpen !== undefined && (
-            <StrikeMax
-              pct={data.signalStrikeMaxPct}
-              fixed={data.signalStrikeFixed ?? null}
-              cap={data.signalMaxOpen}
-              busiest={data.busiestStrike ?? null}
-              full={data.signalStrikeFull}
-              busy={busy === 'strike-max'}
-              onSave={(n) => act('strike-max', () => setStrikeMax(n))}
-              // The fixed rule (26 Nov 2026), offered where the server says it has it.
-              onSaveFixed={data.signalStrikeFixed !== undefined ? (n) => act('strike-max', () => setStrikeFixed(n)) : undefined}
-              onSaveFull={(mode) => act('strike-max', () => setStrikeFull(mode))}
-              onInvalid={setFailed}
-            />
-          )}
-          {/* How late a zone fill may still be entered, by time frame (28 Oct 2026). Absent on a server from before it. */}
-          {data?.signalZoneFreshS && (
-            <ZoneFresh seconds={data.signalZoneFreshS} busy={busy === 'zone-fresh'} onSave={(ch) => act('zone-fresh', () => setZoneFresh(ch))} />
-          )}
-          {/* The entry guards: momentum (30 Oct 2026), IV spike and thin bid (21 Nov 2026). Absent on a server from before them. */}
-          {data?.signalMomentumGuard && (
-            <MomentumGuard guard={data.signalMomentumGuard} now={data.signalMomentumGuard.now} ivNow={data.signalMomentumGuard.ivNow} busy={busy === 'momentum-guard'}
-                           onSave={(g) => act('momentum-guard', () => setMomentumGuard(g))} />
-          )}
-          {/* Sold again after an option SL or target (1 Nov 2026). Absent on a server from before it. */}
-          {data?.signalReentry && (
-            <Reentry reentry={data.signalReentry} today={data.signalReentry.today ?? null} busy={busy === 'reentry'}
-                     onSave={(r) => act('reentry', () => setReentry(r))} />
-          )}
-          {/* Swap at full cap: a trade that has kept its % bought back to make room for a new signal (16 Nov 2026). Absent on a server from before it. */}
-          {data?.signalCapSwap && (
-            <CapSwap swap={data.signalCapSwap} busy={busy === 'cap-swap'} onSave={(w) => act('cap-swap', () => setCapSwap(w))} />
-          )}
-          {/* Swap on every signal, this account's: a trade that has kept its % bought back before each new signal (20 Nov 2026). */}
-          {data?.signalSwap && accountScope() !== null && (
-            <SignalSwap swap={data.signalSwap} busy={busy === 'signal-swap'} onSave={(w) => act('signal-swap', () => setSignalSwap(w))} />
-          )}
-          {/* The leverage each sale goes out at, by the option's price, this account's (17 Dec 2026); on all accounts, which have it on. */}
-          {data && <LeveragePrice several={accountScope() === null} accounts={accounts} />}
-          {/* The distance rule, this account's (30 Nov 2026): the 0.14 strike's distance now and what the rule does with it. */}
-          {data && accountScope() !== null && <DistanceRuleChip />}
           {data && (
             <span className="desk-badge-pill"
                   style={data.schedulerOn
@@ -840,6 +671,7 @@ export function SignalStrategiesCard({ accounts = [] }: {
           )}
         </div>
       </div>
+      {data && <StrategyGlance data={data} allowed={allowedAll} oneAccount={accountScope() !== null} onSettings={onSettings} />}
       {/* After a lot change saved while a session runs: the offer to work its limit out again (20 Nov 2026). */}
       <div className="mb-2 empty:hidden"><SessionRecomputeOffer /></div>
 

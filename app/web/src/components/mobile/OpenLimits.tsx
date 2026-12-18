@@ -104,7 +104,7 @@ export function OpenLimits({ shown }: { /** The chosen account's read, already o
       <div className="grid gap-4">
         {blocks.map((b) => <LimitsBlock key={b.id} d={b.d} title={every ? b.name : undefined} />)}
       </div>
-      <p className="m-0 mt-2.5 text-[11.5px] text-muted-foreground">CE and PE each have their own limit; together they stay within &ldquo;at most open&rdquo;. A strike at its most skips its next signal. Set on the desk&apos;s Strategy screen.</p>
+      <p className="m-0 mt-2.5 text-[11.5px] text-muted-foreground">CE and PE each have their own limit; together they stay within &ldquo;at most open&rdquo;. A strike at its most skips its next signal. Set on the desktop, in the Settings menu.</p>
     </Panel>
   );
 }

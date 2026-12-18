@@ -1,7 +1,8 @@
 import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import {
-  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange, History, Zap, TrendingDown,
+  Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange, History, SlidersHorizontal, Zap, TrendingDown,
+  type LucideIcon,
 } from 'lucide-react';
 import { NotSignedIn } from '@/api/client';
 import { getCandles, getChain, getExpiries, getHealth, getSpot } from '@/api/desk';
@@ -59,6 +60,7 @@ import { Button } from '@/components/ui/button';
  */
 const screenChunks = {
   OrdersPanel: () => import('@/components/trade/OrdersPanel'),
+  SettingsScreen: () => import('@/components/settings/SettingsScreen'),
   ReportPanel: () => import('@/components/report/ReportPanel'),
   MethodReport: () => import('@/components/report/MethodReport'),
   MarketReport: () => import('@/components/report/MarketReport'),
@@ -76,6 +78,7 @@ const PositionsCard = lazy(() => import('@/components/trade/PositionsCard').then
 const AccountCard = lazy(() => import('@/components/trade/AccountCard').then((m) => ({ default: m.AccountCard })));
 const OrdersPanel = memo(lazy(() => screenChunks.OrdersPanel().then((m) => ({ default: m.OrdersPanel }))));
 const SignalStrategiesCard = lazy(() => import('@/components/strategy/SignalStrategiesCard').then((m) => ({ default: m.SignalStrategiesCard })));
+const SettingsScreen = lazy(() => screenChunks.SettingsScreen().then((m) => ({ default: m.SettingsScreen })));
 const ReportPanel = memo(lazy(() => screenChunks.ReportPanel().then((m) => ({ default: m.ReportPanel }))));
 const MethodReport = memo(lazy(() => screenChunks.MethodReport().then((m) => ({ default: m.MethodReport }))));
 const MarketReport = memo(lazy(() => screenChunks.MarketReport().then((m) => ({ default: m.MarketReport }))));
@@ -107,7 +110,7 @@ const Board = memo(ChainTable);
 /** One empty list, so "no bars yet" is the same prop every render. */
 const NO_BARS: never[] = [];
 
-type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'replay' | 'burst' | 'burst-sell' | 'errors';
+type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'replay' | 'burst' | 'burst-sell' | 'settings' | 'errors';
 
 /** Of two answers to the same question, the one that arrived last; either may be missing. */
 function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | null): T | null {
@@ -118,16 +121,38 @@ function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | nu
 
 /** A tab remembered from an older build may no longer exist; it falls back to Live. */
 /*
- * Every tab, and the type is not enough: this list is what a click is checked
- * against at runtime. Settings was added to the type and to the nav but not to
- * this line on 18 September, so clicking it fell straight back to Live. A tab
- * that exists in three places and not in the fourth is invisible.
+ * The menu: every screen, in the order and the groups it shows them (18 Dec 2026). The buttons are drawn from this and
+ * a click is checked against it (`TABS`), so a screen cannot be in one and not the other: Settings once was, on
+ * 18 September, and clicking it fell straight back to Live.
  */
-// In the menu's own order. Strategy is first (4 Oct 2026): the signal strategies are what the desk trades.
+// Strategy is first (4 Oct 2026): the signal strategies are what the desk trades.
 // Replay (15 Dec 2026): each day's real trades beside the same day replayed with that day's settings.
 // Burst buy (15 Dec 2026, owner: "thaniya buy burst menu"): one setting for the whole desk, every account's buys.
 // Burst sell (17 Dec 2026, owner: "burst buy maari burst Sell menu"): the other side's deep option sold at a burst, on paper or live.
-export const TABS: readonly Tab[] = ['strategy', 'desk', 'trade', 'orders', 'pnl', 'methods', 'market', 'replay', 'burst', 'burst-sell', 'errors'];
+// Settings (18 Dec 2026): the account's limits, guards, strike rules, exits and swaps, from Strategy and Positions.
+const MENU: readonly { group: string; screens: readonly { tab: Tab; label: string; icon: LucideIcon }[] }[] = [
+  { group: 'Trading', screens: [
+    { tab: 'strategy', label: 'Strategy', icon: Bot },
+    { tab: 'desk', label: 'Live', icon: Activity },
+    { tab: 'trade', label: 'Positions', icon: Briefcase },
+    { tab: 'orders', label: 'Orders', icon: ListOrdered },
+    { tab: 'pnl', label: 'P&L', icon: BarChart3 },
+  ] },
+  { group: 'Bursts', screens: [
+    { tab: 'burst', label: 'Burst buy', icon: Zap },
+    { tab: 'burst-sell', label: 'Burst sell', icon: TrendingDown },
+  ] },
+  { group: 'Reports', screens: [
+    { tab: 'methods', label: 'Methods', icon: ListChecks },
+    { tab: 'market', label: 'Market report', icon: CalendarRange },
+    { tab: 'replay', label: 'Replay', icon: History },
+  ] },
+  { group: 'Desk', screens: [
+    { tab: 'settings', label: 'Settings', icon: SlidersHorizontal },
+    { tab: 'errors', label: 'Logs', icon: AlertTriangle },
+  ] },
+];
+export const TABS: readonly Tab[] = MENU.flatMap((g) => g.screens.map((x) => x.tab));
 /** The screen a browser that remembers none opens on. */
 export const FIRST_TAB: Tab = 'strategy';
 export const asTab = (v: string): Tab => (TABS as readonly string[]).includes(v) ? (v as Tab) : 'desk';
@@ -174,6 +199,8 @@ export default function App() {
   const tab = asTab(storedTab);
   // A tab opened in a transition keeps the screen on show until the next one is ready, never a blank "Loading" between.
   const openTab = useCallback((t: Tab) => { startTransition(() => setTab(t)); }, [setTab]);
+  const openSettings = useCallback(() => openTab('settings'), [openTab]);
+  const [settingsSection, setSettingsSection] = usePersisted<string>('settings:section', 'limits');
   // A ticket is a seed plus an open flag: the sheet animates closed with its contents still on screen.
   const [ticket, setTicket] = useState<TicketSeed | null>(null);
   const [ticketOpen, setTicketOpen] = useState(false);
@@ -368,9 +395,10 @@ export default function App() {
   const accountNames = useMemo(() => accountList.map((a) => ({ id: a.id, name: a.name })), [accountsPoll.data]);
   const accountsKnown = accountsPoll.data !== null || accountsPoll.error !== null;
   const [accountChoice, setAccountChoice] = usePersisted<AccountChoice | null>('account:shown', null);
+  // Settings too (18 Dec 2026): each figure there is one account's.
   // Strategy is by account only: a strategy belongs to one, so "All accounts" is not a tab there (owner, 5 Oct 2026).
   // The choice itself is kept, so Positions, Orders and P&L are still on "All accounts" when gone back to.
-  const withAll = tab !== 'strategy';
+  const withAll = tab !== 'strategy' && tab !== 'settings';
   const shown = shownAccount(accountList, accountChoice, withAll);
   const shownId = shown === 'all' ? null : shown;
   setAccountScope(shownId, shown === 'all' && accountList.length > 0);
@@ -383,7 +411,7 @@ export default function App() {
   const otherTrading = shownOther && shownOther.trading !== false && shownOther.active ? shownOther : null;
   const otherPoll = usePoll(
     () => getTradeStatus(otherTrading!.id).then((status) => ({ id: otherTrading!.id, status })),
-    1_000, { enabled: signedIn === true && tab === 'trade' && otherTrading !== null, deps: [otherTrading?.id ?? null] },
+    1_000, { enabled: signedIn === true && (tab === 'trade' || tab === 'settings') && otherTrading !== null, deps: [otherTrading?.id ?? null] },
   );
   const otherTrade = otherTrading && otherPoll.data?.id === otherTrading.id ? otherPoll.data.status : null;
   /*
@@ -414,7 +442,7 @@ export default function App() {
   );
   const dayOfAll = dayPoll.data?.key === tradingKey ? dayPoll.data.status : null;
   const mergedDay = onAllPositions ? allTrade ?? dayOfAll : dayOfAll ?? allTrade;
-  const accountScreens = tab === 'strategy' || tab === 'trade' || tab === 'orders' || tab === 'pnl' || tab === 'replay';
+  const accountScreens = tab === 'strategy' || tab === 'trade' || tab === 'orders' || tab === 'pnl' || tab === 'replay' || tab === 'settings';
   const { data: polledTick, updatedAt: polledTickAt } = usePoll(getSpot, 1_000, { enabled: polls });
   const trade = newer(stream.status, stream.statusAt, polledTrade, polledTradeAt);
   const tick = useMemo(() => {
@@ -654,47 +682,23 @@ export default function App() {
         </div>
       )}
 
+      <div className="shell">
       <nav className="tabs" aria-label="Screens">
-        <button className={tab === 'strategy' ? 'on' : ''} onClick={() => openTab('strategy')}>
-          <Bot aria-hidden /> <span>Strategy</span>
-        </button>
-        <button className={tab === 'desk' ? 'on' : ''} onClick={() => openTab('desk')}>
-          <Activity aria-hidden /> <span>Live</span>
-        </button>
-        <button className={tab === 'trade' ? 'on' : ''} onClick={() => openTab('trade')}>
-          <Briefcase aria-hidden /> <span>Positions</span>
-          {/* What is open on the whole desk -- every trading account's, as the header's Today is. */}
-          {headerDay && headerDay.open.length > 0 && <span className="pip">{headerDay.open.length}</span>}
-        </button>
-        <button className={tab === 'orders' ? 'on' : ''} onClick={() => openTab('orders')}>
-          <ListOrdered aria-hidden /> <span>Orders</span>
-        </button>
-        <button className={tab === 'pnl' ? 'on' : ''} onClick={() => openTab('pnl')}>
-          <BarChart3 aria-hidden /> <span>P&L</span>
-        </button>
-        <button className={tab === 'methods' ? 'on' : ''} onClick={() => openTab('methods')}>
-          <ListChecks aria-hidden /> <span>Methods</span>
-        </button>
-        {/* Menus of their own (owner, 13 Oct 2026): they were under Methods for an hour, a long scroll from the top. */}
-        <button className={tab === 'market' ? 'on' : ''} onClick={() => openTab('market')}>
-          <CalendarRange aria-hidden /> <span>Market report</span>
-        </button>
-        <button className={tab === 'replay' ? 'on' : ''} onClick={() => openTab('replay')}>
-          <History aria-hidden /> <span>Replay</span>
-        </button>
-        <button className={tab === 'burst' ? 'on' : ''} onClick={() => openTab('burst')}>
-          <Zap aria-hidden /> <span>Burst buy</span>
-        </button>
-        <button className={tab === 'burst-sell' ? 'on' : ''} onClick={() => openTab('burst-sell')}>
-          <TrendingDown aria-hidden /> <span>Burst sell</span>
-        </button>
-        <button className={tab === 'errors' ? 'on' : ''} onClick={() => openTab('errors')}>
-          <AlertTriangle aria-hidden /> <span>Logs</span>
-          {errors && errors.summary.unresolved > 0 && (
-            <span className="pip pip-bad">{errors.summary.unresolved}</span>
-          )}
-        </button>
+        {MENU.map((g) => (
+          <div key={g.group} role="group" aria-label={g.group} className="tabs-group">
+            <span className="tabs-group-name" aria-hidden>{g.group}</span>
+            {g.screens.map(({ tab: t, label, icon: Icon }) => (
+              <button key={t} type="button" className={tab === t ? 'on' : ''} aria-current={tab === t ? 'page' : undefined} onClick={() => openTab(t)}>
+                <Icon aria-hidden /> <span>{label}</span>
+                {/* What is open on the whole desk -- every trading account's, as the header's Today is. */}
+                {t === 'trade' && headerDay && headerDay.open.length > 0 && <span className="pip">{headerDay.open.length}</span>}
+                {t === 'errors' && errors && errors.summary.unresolved > 0 && <span className="pip pip-bad">{errors.summary.unresolved}</span>}
+              </button>
+            ))}
+          </div>
+        ))}
       </nav>
+      <main className="screen">
 
       {accountScreens && (
         <AccountTabs accounts={accountList} value={shown} onChange={setAccountChoice} withAll={withAll}
@@ -874,7 +878,7 @@ export default function App() {
           // All accounts: every trading account's figures added, and every one's positions in one list.
           <div className="flex flex-col gap-3" key="positions-all">
             <ErrorBoundary where="Account">
-              <AccountCard status={allTrade} />
+              <AccountCard status={allTrade} onSettings={openSettings} />
             </ErrorBoundary>
             <ErrorBoundary where="Positions">
               <PositionsCard trades={allTrade?.open ?? []} onChanged={() => void allPoll.refresh()} />
@@ -889,7 +893,7 @@ export default function App() {
           // Another account that is trading: its own desk's account figures and positions.
           <div className="flex flex-col gap-3" key={`positions-${otherTrading.id}`}>
             <ErrorBoundary where="Account">
-              <AccountCard status={otherTrade} />
+              <AccountCard status={otherTrade} onSettings={openSettings} />
             </ErrorBoundary>
             <ErrorBoundary where="Positions">
               <PositionsCard trades={otherTrade?.open ?? []} onChanged={() => void otherPoll.refresh()} />
@@ -898,7 +902,7 @@ export default function App() {
         ) : (
         <div className="flex flex-col gap-3">
           <ErrorBoundary where="Account">
-            <AccountCard status={trade} />
+            <AccountCard status={trade} onSettings={openSettings} />
           </ErrorBoundary>
           <ErrorBoundary where="Positions">
             <PositionsCard trades={trade?.open ?? []} onChanged={() => void refreshTrade()} />
@@ -914,7 +918,13 @@ export default function App() {
         // screen (4 Oct 2026); they sat under Entry setups on Live. Placement only: the card is the same card.
         // Only the signal strategies: the time-of-day strategies and their run log left this screen the same day.
         <ErrorBoundary where="Signal strategies">
-          <SignalStrategiesCard key={`strategies-${shown}`} accounts={accountNames} />
+          <SignalStrategiesCard key={`strategies-${shown}`} onSettings={openSettings} />
+        </ErrorBoundary>
+      ) : tab === 'settings' ? (
+        <ErrorBoundary where="Settings">
+          <SettingsScreen key={`settings-${shown}`} account={accountList.length > 1 ? accountList.find((a) => a.id === shownId)?.name ?? null : null}
+                          status={otherTrading ? otherTrade : shownOther ? null : trade} live={trade?.mode === 'live'}
+                          section={settingsSection} onSection={setSettingsSection} />
         </ErrorBoundary>
       ) : tab === 'pnl' ? (
         <ErrorBoundary where="Profit and loss">
@@ -965,6 +975,8 @@ export default function App() {
         </ErrorBoundary>
       )}
       </Suspense>
+      </main>
+      </div>
 
       {inspecting && snap && (
         <Suspense fallback={null}>

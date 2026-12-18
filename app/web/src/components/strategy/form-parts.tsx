@@ -502,7 +502,7 @@ export function DeltaFields({ rule, onChange, error }: { rule: DeltaRule; onChan
             <button
               key={d} type="button" aria-pressed={rule.max === d} onClick={() => onChange({ ...rule, max: d })}
               className={cn('m-0 h-9 min-w-[2.75rem] appearance-none rounded-md border border-solid px-2 font-[inherit] text-[12px] font-medium tabular-nums',
-                rule.max === d ? 'border-[var(--accent)] bg-[var(--accent-fill)] text-white' : 'border-[var(--line)] bg-transparent text-muted-foreground')}
+                rule.max === d ? 'border-[var(--accent)] bg-[var(--accent-fill)] text-[var(--accent-ink)]' : 'border-[var(--line)] bg-transparent text-muted-foreground')}
             >
               {d.toFixed(2)}
             </button>
@@ -534,7 +534,7 @@ export function SigmaFields({ rule, onChange, error }: { rule: SigmaRule; onChan
             <button
               key={k} type="button" aria-pressed={rule.k === k} onClick={() => onChange({ ...rule, k })}
               className={cn('m-0 h-9 min-w-[2.75rem] appearance-none rounded-md border border-solid px-2 font-[inherit] text-[12px] font-medium tabular-nums',
-                rule.k === k ? 'border-[var(--accent)] bg-[var(--accent-fill)] text-white' : 'border-[var(--line)] bg-transparent text-muted-foreground')}
+                rule.k === k ? 'border-[var(--accent)] bg-[var(--accent-fill)] text-[var(--accent-ink)]' : 'border-[var(--line)] bg-transparent text-muted-foreground')}
             >
               {k}σ
             </button>

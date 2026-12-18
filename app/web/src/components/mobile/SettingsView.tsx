@@ -14,7 +14,7 @@ import { Empty, Panel, Pill } from '@/components/mobile/parts';
 /**
  * The account's settings on the phone, to read only (owner, 18 Dec 2026: "mobile view only ... option on pandra maari
  * vena"): each rule on or off and its figures, a line each. Nothing here is pressed or typed into, and nothing on this
- * screen can save: the same settings are changed on the desktop -- the Account card, and the Strategy screen for the leverage.
+ * screen can save: the same settings are changed on the desktop, in its Settings menu.
  */
 export type Line = [label: string, value: string];
 const n2 = (x: number) => x.toFixed(2);
@@ -132,7 +132,7 @@ export function AccountSettingsView() {
         <Read name="Close stops together" get={getCloseTogether} off="The desk closes them one by one." lines={togetherLines} />
         <Read name="BTC-level delta" get={getBtcLevelDelta} off="Each strategy's own delta at every BTC level." lines={levelLines} now={levelNow} />
       </div>
-      <p className="m-0 mt-3 text-[12px] text-muted-foreground">Change these on the desktop, in the Account card.</p>
+      <p className="m-0 mt-3 text-[12px] text-muted-foreground">Change these on the desktop, in the Settings menu.</p>
     </Panel>
   );
 }
@@ -156,7 +156,7 @@ export function LeverageView() {
   return (
     <Panel title="Leverage" right={<span className="text-[11.5px] text-muted-foreground">view only</span>}>
       {body}
-      <p className="m-0 mt-2 text-[12px] text-muted-foreground">Change it on the desktop&apos;s Strategy screen.</p>
+      <p className="m-0 mt-2 text-[12px] text-muted-foreground">Change it on the desktop, in the Settings menu.</p>
     </Panel>
   );
 }

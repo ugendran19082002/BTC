@@ -128,7 +128,7 @@ test('[critical] the gate itself: a spent budget refuses, the same order goes th
   // Said as it is, not as "$-82 left".
   assert.equal(refused.precheck.ok ? '' : refused.precheck.failures[0]!.message,
     'Today\'s loss budget is used up: $87.00 lost against a budget of $5.00. '
-    + 'New orders wait for tomorrow, a larger budget, or the budget switched off (Account card).');
+    + 'New orders wait for tomorrow, a larger budget, or the budget switched off (Settings, Limits).');
 
   const off = rig({ limits: { maxDailyLossUsd: Infinity } });
   off.setDayPnl(-87);

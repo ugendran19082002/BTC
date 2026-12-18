@@ -58,7 +58,7 @@ export type RiskLimits = {
    * and a gate that can never fire is worse than no gate because it reads as
    * protection. See dailyLossLimitFor().
    *
-   * `Infinity` is the budget switched off (13 Oct 2026, the Account card): no day's loss refuses an order, and
+   * `Infinity` is the budget switched off (13 Oct 2026; Settings, Limits): no day's loss refuses an order, and
    * nothing below is special-cased for it -- no worst case is more than it.
    */
   maxDailyLossUsd: number;
@@ -110,7 +110,7 @@ function lossRefusal(worst: string, limitUsd: number, dayPnlUsd: number, places:
   const room = limitUsd + Math.min(0, dayPnlUsd);
   if (room > 0) return `Worst case $${worst} exceeds the $${room.toFixed(places)} left in today's loss budget.`;
   return `Today's loss budget is used up: $${Math.max(0, -dayPnlUsd).toFixed(2)} lost against a budget of $${limitUsd.toFixed(2)}. `
-    + 'New orders wait for tomorrow, a larger budget, or the budget switched off (Account card).';
+    + 'New orders wait for tomorrow, a larger budget, or the budget switched off (Settings, Limits).';
 }
 
 export const DEFAULT_LIMITS: RiskLimits = {

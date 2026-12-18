@@ -21,7 +21,11 @@ const ANSWER_HOLDS_MS = 5_000;
  * The status poll is the authority for what is shown. The server's answer to a change made here stands in for
  * it for a few seconds, so the switch does not flick back while the next poll is on its way.
  */
-export function LossBudget({ status, dense = false }: { status: TradeStatus; dense?: boolean }) {
+export function LossBudget({ status, dense = false, readOnly = false }: {
+  status: TradeStatus; dense?: boolean;
+  /** To read only: on Positions, where it is changed in Settings (18 Dec 2026). */
+  readOnly?: boolean;
+}) {
   const combined = status.combined ?? null;
   const [answer, setAnswer] = useState<LossLimit | null>(null);
   const [known, setKnown] = useState<LossLimit | null>(null);
@@ -83,7 +87,7 @@ export function LossBudget({ status, dense = false }: { status: TradeStatus; den
   return (
     // The switch sits over the list's corner, not inside it: a <dl> holds names and values only.
     <div className="relative">
-      {!combined && (
+      {!combined && !readOnly && (
         <button
           type="button" role="switch" aria-checked={on} aria-label="Daily loss limit" disabled={busy}
           title={on ? 'On: new orders stop when today\'s losses reach the limit. Tap to switch off.' : 'Off: today\'s losses stop no order. Tap to switch on.'}
@@ -135,7 +139,7 @@ export function LossBudget({ status, dense = false }: { status: TradeStatus; den
         </p>
       )}
 
-      {!combined && !editing && (
+      {!combined && !readOnly && !editing && (
         <button
           type="button" aria-label="Edit the daily loss limit"
           className="m-0 mt-1 inline-flex min-h-8 appearance-none items-center border-0 bg-transparent p-0 font-[inherit] text-[12px] text-[var(--accent)] underline underline-offset-2"

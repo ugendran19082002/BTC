@@ -2771,3 +2771,113 @@ section.live-chain {
   .m-toast, .m-breathe, .m-arrive { animation: none; }
   .m-toast-time { animation: none; transform: scaleX(0); }
 }
+
+/* ══ The desktop shell (18 Dec 2026, owner: "entire desk ui upgrade, window responsive") ═══════════════════════════════
+   One menu, four shapes, by the room there is -- every screen in sight in each, none hidden past an edge:
+   a phone two rows of six · a narrow window wrapped rows · a laptop a rail of icons with their names under them ·
+   a wide window a full side menu, by group. The screen beside it takes the rest. */
+.shell, .screen { min-width: 0; }
+.tabs-group { display: contents; }
+.tabs-group-name { display: none; }
+.tabs { flex-wrap: wrap; }
+.tabs button { font-family: inherit; }
+.tabs button:focus-visible, .settings-nav button:focus-visible, .setting-row-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 760px) {
+  .tabs { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .tabs button { min-width: 0; min-height: 48px; justify-content: flex-start; font-size: 10px; line-height: 1.15; text-align: center; white-space: normal; }
+  .app { padding-bottom: 128px; }
+}
+@media (min-width: 1000px) {
+  /* One line: the name, the price and the day beside it, the switches at the right. */
+  header.top { flex-wrap: nowrap; }
+  header.top .top-row:first-child { display: contents; }
+  header.top .top-row-2 { order: 1; width: auto; }
+  header.top .top-actions { order: 2; }
+  .shell { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 10px; align-items: start; }
+  .tabs {
+    position: sticky; top: 8px; z-index: 5; flex-direction: column; flex-wrap: nowrap; gap: 0; margin: 0; padding: 5px;
+    max-height: calc(100dvh - 16px); overflow: hidden auto; background: var(--panel);
+  }
+  .tabs-group { display: flex; flex-direction: column; gap: 2px; }
+  .tabs-group + .tabs-group { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
+  .tabs button { flex-direction: column; gap: 3px; min-height: 46px; padding: 6px 2px; font-size: 10.5px; line-height: 1.15; text-align: center; }
+  .tabs button svg { width: 17px; height: 17px; }
+  .tabs button .pip { position: absolute; top: 3px; left: calc(50% + 5px); margin: 0; }
+}
+@media (min-width: 1500px) {
+  .shell { grid-template-columns: 182px minmax(0, 1fr); gap: 12px; }
+  .tabs { padding: 8px; }
+  .tabs-group-name { display: block; padding: 4px 10px; font-size: 10.5px; font-weight: 600; color: var(--dim); }
+  .tabs button { flex-direction: row; justify-content: flex-start; gap: 10px; min-height: 36px; padding: 7px 10px; font-size: 13px; text-align: left; }
+  .tabs button .pip { position: static; margin-left: auto; }
+}
+
+/* ── Settings: the sections at the side, or over them where there is no side ── */
+.settings { container-type: inline-size; min-width: 0; }
+.settings-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.settings-head-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; border-radius: 9px; background: var(--accent-soft); color: var(--accent); }
+.settings-body { display: grid; gap: 10px; min-width: 0; }
+.settings-nav { display: flex; flex-wrap: wrap; gap: 4px; align-self: start; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.settings-nav button {
+  display: flex; align-items: center; gap: 9px; margin: 0; padding: 8px 11px; min-height: 38px; border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.settings-nav button svg { flex: none; color: var(--muted); }
+.settings-nav button:hover { background: var(--hover); }
+.settings-nav button[aria-current] { background: var(--accent-soft); border-color: var(--accent-line); }
+.settings-nav button[aria-current] svg { color: var(--accent); }
+.settings-nav b { display: block; font-size: 13px; font-weight: 600; }
+.settings-nav small { display: none; margin-top: 1px; font-size: 11.5px; line-height: 1.35; color: var(--muted); }
+.settings-says { margin: 2px 2px 8px; font-size: 12.5px; color: var(--muted); }
+.settings-failed { margin: 0 0 8px; padding: 8px 11px; border: 1px solid var(--down); border-radius: 7px; font-size: 12.5px; color: var(--down); }
+/* As many columns as fit, by the room Settings has and not the window's: a card is never narrower than it can be read. */
+.settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: 10px; align-items: start; min-width: 0; }
+.setting-stack { display: grid; gap: 10px; min-width: 0; }
+.settings-grid[hidden] { display: none; }
+.setting-card { min-width: 0; display: grid; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.setting-card-title { margin: 0; font-size: 13.5px; font-weight: 600; color: var(--text); }
+@container (min-width: 900px) {
+  .settings-body { grid-template-columns: 224px minmax(0, 1fr); gap: 12px; }
+  .settings-nav { position: sticky; top: 8px; flex-direction: column; flex-wrap: nowrap; }
+  .settings-nav button { align-items: flex-start; }
+  .settings-nav button svg { margin-top: 2px; }
+  .settings-nav small { display: block; }
+  .settings-says { display: none; }
+}
+@container (max-width: 520px) {
+  .settings-nav { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .setting-card { padding: 12px; }
+}
+/* The limits' fields, pills elsewhere: here a row each, name at the left, figure at the right. */
+/* A time shown whole, on a 12-hour browser too. */
+.setting-card input[type="time"] { min-width: 7.6rem; }
+.setting-fields { display: grid; gap: 8px; min-width: 0; }
+.setting-fields > [role="group"]:not(.desk-badge-pill) { display: grid; gap: 8px; }
+.setting-fields .desk-badge-pill {
+  display: flex; flex-wrap: wrap; width: 100%; box-sizing: border-box; gap: 8px; padding: 8px 11px; border-radius: 8px;
+  font-family: inherit; font-size: 12.5px; font-weight: 500;
+}
+.setting-fields .desk-badge-pill > :first-child { min-width: 92px; font-weight: 600; }
+.setting-fields .desk-badge-pill > :last-child { margin-left: auto; text-align: right; color: var(--muted); }
+.setting-fields input, .setting-fields select { height: 30px; font-size: 13px; }
+.setting-fields label input { width: 60px; }
+
+/* A setting that opens where it stands: its name and what it is now, the form under it. */
+.setting-row { min-width: 0; border: 1px solid var(--line); border-radius: 8px; }
+.setting-row-trigger {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; width: 100%; min-height: 44px; margin: 0; padding: 9px 36px 9px 12px;
+  position: relative; border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer;
+}
+.setting-row-trigger:hover { background: var(--hover); }
+.setting-row-trigger > :first-child { font-size: 13px; font-weight: 600; }
+.setting-row-trigger > :nth-child(2) { min-width: 0; margin-left: auto; font-size: 12.5px; color: var(--state, var(--muted)); white-space: normal; }
+.setting-row-chevron { position: absolute; right: 12px; top: 15px; width: 15px; height: 15px; color: var(--dim); transition: transform 0.15s; }
+.setting-row[data-open="true"] .setting-row-chevron { transform: rotate(180deg); }
+.setting-row-body { display: grid; gap: 10px; max-width: 34rem; padding: 4px 12px 12px; }
+@media (prefers-reduced-motion: reduce) { .setting-row-chevron { transition: none; } }
+
+/* Where the account stands against its limits and guards, over the strategies: to read. */
+.glance { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 12.5px; }
+.glance-fact { white-space: nowrap; }
+.glance .desk-badge-pill { max-width: 100%; border-radius: 8px; font-family: inherit; white-space: normal; }
+@media (max-width: 560px) { .glance-fact { white-space: normal; } }
