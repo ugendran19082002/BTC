@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useSynced } from '@/hooks/useSynced';
-import { contrast, HEX } from '@/lib/accent';
+import { accentTokens, contrast, HEX, useAccent } from '@/lib/accent';
+import { setFavicon } from '@/lib/favicon';
 
 /**
  * The phone's dark parts in a colour of the owner's choosing (18 Dec 2026, owner: "mobile black color change pandra ui
@@ -36,10 +37,12 @@ export function phoneBarTokens(hex: string): Record<string, string> {
     '--dock-on-ink': pillInk,
     '--m-solid': bar,
     '--m-solid-ink': darkBar ? '#ffffff' : '#000000',
+    '--m-logo': bar,
+    '--m-logo-ink': darkBar ? '#ffffff' : '#000000',
   };
 }
 
-const NAMES = ['--dock', '--dock-ink', '--dock-on', '--dock-on-ink', '--m-solid', '--m-solid-ink'];
+const NAMES = ['--m-logo', '--m-logo-ink', '--dock', '--dock-ink', '--dock-on', '--dock-on-ink', '--m-solid', '--m-solid-ink'];
 export function applyPhoneBar(hex: string | null, root: HTMLElement = document.documentElement) {
   for (const n of NAMES) root.style.removeProperty(n);
   if (!hex || !HEX.test(hex)) return;
@@ -55,5 +58,11 @@ export function usePhoneBar() {
 /** On the phone: keeps its bar in the chosen colour; taken off as the phone closes, so the desk never wears it. */
 export function usePhoneBarOnPage() {
   const [hex] = usePhoneBar();
+  const [accent] = useAccent();
   useEffect(() => { applyPhoneBar(hex); return () => applyPhoneBar(null); }, [hex]);
+  // The tab icon: the phone's bar colour, else its colour, else the orange (the desk's own hook leaves it to this one).
+  useEffect(() => {
+    if (hex) setFavicon(hex, phoneBarTokens(hex)['--m-logo-ink']);
+    else setFavicon(accent, accent ? accentTokens(accent, 'dark')['--accent-ink'] : undefined);
+  }, [hex, accent]);
 }

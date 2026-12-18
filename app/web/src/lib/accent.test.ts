@@ -39,3 +39,17 @@ describe('the phone bar colour', () => {
     expect(root.style.getPropertyValue('--dock')).toBe('');
   });
 });
+
+import { faviconSvg, setFavicon } from '@/lib/favicon';
+describe('the logo and the tab icon', () => {
+  it('[critical] wear the chosen colour on the desk and the phone, orange with none', () => {
+    expect(accentTokens('#2f6fed', 'dark')['--logo']).toBe('#2f6fed');
+    expect(phoneBarTokens('#14532d')['--m-logo']).toBe('#14532d');
+    expect(faviconSvg('#14532d', '#ffffff')).toContain('fill="#14532d"');
+    document.head.innerHTML = '<link rel="icon" href="x">';
+    setFavicon('#14532d');
+    expect(decodeURIComponent(document.querySelector('link[rel="icon"]')!.getAttribute('href')!)).toContain('#14532d');
+    setFavicon(null);
+    expect(decodeURIComponent(document.querySelector('link[rel="icon"]')!.getAttribute('href')!)).toContain('#f7931a');
+  });
+});

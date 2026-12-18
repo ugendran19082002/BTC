@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useSynced } from '@/hooks/useSynced';
 import { useTheme } from '@/lib/theme';
+import { setFavicon } from '@/lib/favicon';
 
 /**
  * The desk's own colour (18 Dec 2026, owner: "color change pandra maari venum ui backend db, profile popup, mobile side
@@ -59,6 +60,9 @@ export function accentTokens(hex: string, theme: 'dark' | 'light'): Record<strin
     '--accent-soft': `color-mix(in srgb, ${fill} ${theme === 'dark' ? 16 : 13}%, transparent)`,
     '--accent-line': `color-mix(in srgb, ${fill} 45%, transparent)`,
     '--ring': `${fill}80`,
+    // The ₹ logo in the chosen colour, its sign in the colour that reads on it.
+    '--logo': fill,
+    '--logo-ink': ink,
     // What is chosen: the phone gives it its own colour (green) by default; a colour chosen here is worn there too.
     '--chosen': fill,
     '--chosen-ink': ink,
@@ -68,7 +72,7 @@ export function accentTokens(hex: string, theme: 'dark' | 'light'): Record<strin
   };
 }
 
-const NAMES = ['--accent', '--accent-fill', '--accent-ink', '--accent-soft', '--accent-line', '--ring', '--chosen', '--chosen-ink', '--chosen-text', '--chosen-soft', '--chosen-line'];
+const NAMES = ['--logo', '--logo-ink', '--accent', '--accent-fill', '--accent-ink', '--accent-soft', '--accent-line', '--ring', '--chosen', '--chosen-ink', '--chosen-text', '--chosen-soft', '--chosen-line'];
 /** Put the colour on the page (on the root's own style, over every sheet), or take it off for the default. */
 export function applyAccent(hex: string | null, theme: 'dark' | 'light', root: HTMLElement = document.documentElement) {
   for (const n of NAMES) root.style.removeProperty(n);
@@ -84,8 +88,11 @@ export function useAccent() {
 }
 
 /** Once on each app: keeps the page in the chosen colour as it and the theme change. */
-export function useAccentOnPage() {
+export function useAccentOnPage({ favicon = true }: { favicon?: boolean } = {}) {
   const [hex] = useAccent();
   const { theme } = useTheme();
-  useEffect(() => { applyAccent(hex, theme === 'light' ? 'light' : 'dark'); }, [hex, theme]);
+  useEffect(() => {
+    applyAccent(hex, theme === 'light' ? 'light' : 'dark');
+    if (favicon) setFavicon(hex, hex ? accentTokens(hex, 'dark')['--accent-ink'] : undefined);
+  }, [hex, theme, favicon]);
 }

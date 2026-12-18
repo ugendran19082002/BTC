@@ -1522,7 +1522,8 @@ td.liq-normal, td.liq-none { color: var(--dim); }
    glance beside it; stacked on a phone. */
 .btc-logo {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
-  width: 42px; height: 42px; border-radius: 999px; background: #f7931a; color: #fff;
+  /* The screen's own colour when one is chosen (lib/accent.ts, lib/phone-bar.ts), else the orange. */
+  width: 42px; height: 42px; border-radius: 999px; background: var(--logo, #f7931a); color: var(--logo-ink, #fff);
   font-size: 24px; font-weight: 700; line-height: 1;
 }
 .btc-logo.sm { width: 20px; height: 20px; font-size: 12px; }

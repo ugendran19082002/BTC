@@ -205,7 +205,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   }), [me, status.data, status.error, status.updatedAt, glance.data, glance.error, all, trading, shown, now, slowPerp, go, openTrade, signOut, onSignedOut]);
   // Home wears the desk's own name, as the desk's header does (read here; it is chosen on the desk).
   const [deskName] = useDeskName();
-  useAccentOnPage();
+  useAccentOnPage({ favicon: false });
   usePhoneBarOnPage();
   // The phone's browser tab, and the name an iPhone gives the app as it is added to the home screen: the desk's own.
   useEffect(() => {

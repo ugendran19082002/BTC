@@ -85,7 +85,7 @@
 :root:root .m-phone .m-round { width: 42px; height: 42px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--text); box-shadow: var(--card-shadow); }
 :root:root .m-phone .m-round:active { transform: scale(0.94); background: var(--panel-2); }
 :root:root .m-phone .m-head .m-round + .m-round { margin-left: 6px; }
-:root:root .m-phone .m-head .btc-logo.sm { width: 34px; height: 34px; border-radius: 11px; font-size: 19px; }
+:root:root .m-phone .m-head .btc-logo.sm { width: 34px; height: 34px; border-radius: 11px; font-size: 19px; background: var(--m-logo, var(--logo, #f7931a)); color: var(--m-logo-ink, var(--logo-ink, #fff)); }
 :root:root .m-phone .m-head span.rounded { border-radius: 999px; padding: 4px 9px; }
 
 /* ── The page ─────────────────────────────────────────────────────────────── */
