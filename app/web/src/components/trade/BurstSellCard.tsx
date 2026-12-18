@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
  * The margin is worked out from what is typed, before it is saved: BTC ÷ leverage for each lot, at each time band's lots,
  * for each account, beside the account's free balance.
  */
-type Text = Record<'hits' | 'windowMin' | 'flowMax' | 'blowMax' | 'volMax' | 'moveMax' | 'move15Max' | 'ivMax' | 'rearmMin' | 'delta' | 'deltaElse' | 'deltaElse2' | 'leverage' | 'lots' | 'stopPct' | 'costAfterPct' | 'trailAfter' | 'trailOver' | 'targetPct' | 'firstEntry' | 'lastEntry', string>;
+type Text = Record<'hits' | 'windowMin' | 'flowMax' | 'blowMax' | 'volMax' | 'moveMax' | 'move15Max' | 'ivMax' | 'rearmMin' | 'delta' | 'deltaElse' | 'deltaElse2' | 'leverage' | 'lots' | 'maxOpen' | 'maxPerDay' | 'stopPct' | 'costAfterPct' | 'trailAfter' | 'trailOver' | 'targetPct' | 'firstEntry' | 'lastEntry', string>;
 type Draft = Text & { on: boolean; mode: BurstSellSetting['mode']; accounts: number[] | null; size: SizeDraft };
 /** Lots by time as the replay found it: 150% before 11:00, then 100%. */
 const SIZE_BANDS = [{ until: '11:00', pct: '150' }, { until: '', pct: '100' }];
@@ -31,6 +31,7 @@ const str = (n: number | null | undefined) => (n == null ? '' : String(n));
 const toDraft = (s: BurstSellSetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin),
   flowMax: str(s.flowMax), blowMax: str(s.blowMax), volMax: str(s.volMax), moveMax: str(s.moveMax), move15Max: str(s.move15Max), ivMax: str(s.ivMax), delta: String(s.delta), deltaElse: str(s.deltaElse), deltaElse2: str(s.deltaElse2), leverage: String(s.leverage), lots: String(s.lots), accounts: s.accounts?.length ? [...s.accounts] : null,
+  maxOpen: str(s.maxOpen), maxPerDay: str(s.maxPerDay),
   stopPct: String(s.stopPct), costAfterPct: str(s.costAfterPct), trailAfter: str(s.trail?.afterPct), trailOver: str(s.trail?.overLowPct), targetPct: str(s.targetPct),
   size: sizeDraftOf(s.sizeByTime, SIZE_BANDS), firstEntry: s.firstEntry ?? '', lastEntry: s.lastEntry,
 });
@@ -61,6 +62,8 @@ export function fromSellDraft(d: Draft): { setting: BurstSellSetting | null; why
   if (!blank(d.deltaElse2) && !(within(d.deltaElse2, 0.5, 0.99) && n(d.deltaElse2) < n(d.deltaElse))) return no('The last delta to take is 0.50 or more and under the one before it, or blank (skip).');
   if (!whole(d.leverage, 1, 200)) return no('The leverage is a whole number, 1 to 200.');
   if (!whole(d.lots, 1, 500)) return no('The lots are a whole number, 1 to 500.');
+  if (!blank(d.maxOpen) && !whole(d.maxOpen, 1, 100)) return no('The most open at once is a whole number, 1 to 100, or blank (no limit).');
+  if (!blank(d.maxPerDay) && !whole(d.maxPerDay, 1, 100)) return no('The most sales a day is a whole number, 1 to 100, or blank (no limit).');
   if (!within(d.stopPct, 5, 300)) return no('The stop is 5% to 300% over the price sold.');
   if (!blank(d.costAfterPct) && !within(d.costAfterPct, 1, 95)) return no('The stop goes to the price sold after the offer is 1% to 95% under it, or blank (never).');
   const trail = !blank(d.trailAfter) || !blank(d.trailOver);
@@ -73,6 +76,7 @@ export function fromSellDraft(d: Draft): { setting: BurstSellSetting | null; why
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin),
       flowMax: blank(d.flowMax) ? null : n(d.flowMax), blowMax: blank(d.blowMax) ? null : n(d.blowMax), volMax: blank(d.volMax) ? null : n(d.volMax),
       moveMax: blank(d.moveMax) ? null : n(d.moveMax), move15Max: blank(d.move15Max) ? null : n(d.move15Max), ivMax: blank(d.ivMax) ? null : n(d.ivMax), delta: n(d.delta), ...(blank(d.deltaElse) ? {} : { deltaElse: n(d.deltaElse) }), ...(blank(d.deltaElse2) ? {} : { deltaElse2: n(d.deltaElse2) }), leverage: n(d.leverage), lots: n(d.lots), ...(d.accounts?.length ? { accounts: [...d.accounts].sort((x, y) => x - y) } : {}),
+      ...(blank(d.maxOpen) ? {} : { maxOpen: n(d.maxOpen) }), ...(blank(d.maxPerDay) ? {} : { maxPerDay: n(d.maxPerDay) }),
       stopPct: n(d.stopPct), costAfterPct: blank(d.costAfterPct) ? null : n(d.costAfterPct), trail: trail ? { afterPct: n(d.trailAfter), overLowPct: n(d.trailOver) } : null, targetPct: blank(d.targetPct) ? null : n(d.targetPct),
       ...(size?.bands ? { sizeByTime: size.bands } : {}), ...(blank(d.firstEntry) ? {} : { firstEntry: d.firstEntry }), lastEntry: d.lastEntry,
     },
@@ -86,6 +90,11 @@ const exitWords = (s: BurstSellSetting) => [
   ...(s.costAfterPct === null ? [] : [`at the price sold once ${s.costAfterPct}% under it`]),
   ...(s.trail === null ? [] : [`then ${s.trail.overLowPct}% over the lowest from −${s.trail.afterPct}%`]),
 ].join(', ');
+/** The limits in words; none set: ''. */
+const limitWords = (s: BurstSellSetting) => [
+  s.maxOpen == null ? '' : `${s.maxOpen} open at once`,
+  s.maxPerDay == null ? '' : `${s.maxPerDay} a day`,
+].filter(Boolean).join(' and ');
 /** Its own checks in words; none set: ''. */
 const sellChecks = (s: BurstSellSetting) => [
   s.flowMax === null ? '' : `the flow is calm (under ${s.flowMax})`,
@@ -100,6 +109,7 @@ export const burstSellWords = (s: BurstSellSetting) =>
   `${s.lots} lots on ${s.accounts?.length ? 'each account chosen' : 'every account'} at ${s.leverage}×, at the bid${s.sizeByTime?.length ? ` (lots by time: ${sizeWords(s.sizeByTime)})` : ''}. ` +
   `Bought back at the stop, ${s.stopPct}% over the price sold${s.costAfterPct === null ? '' : `; once the offer is ${s.costAfterPct}% under it, the stop goes to the price sold`}${s.trail === null ? '' : `; from ${s.trail.afterPct}% under it, the stop stays ${s.trail.overLowPct}% over the lowest offer`}${s.targetPct === null ? '' : `; or at ${s.targetPct}% under the price sold`}; else at the session's end. ` +
   `The stop is always kept inside the price where Delta would close the sale. One sale a burst; the same side again after ${s.rearmMin} min; ${s.firstEntry ? `no sale before ${s.firstEntry} or ` : 'no sale '}from ${s.lastEntry}. ` +
+  (limitWords(s) ? `At most ${limitWords(s)} on each account; a burst over that is skipped. ` : '') +
   (s.mode === 'live'
     ? 'Live: a real sale on Delta on each account, 2% under the bid with 30 s to fill (sent again up to twice, never more than 10% under the first bid), its stop resting at Delta from the fill. It counts in the session loss limit, as every sale does.'
     : 'Paper: nothing is sent to Delta.');
@@ -296,7 +306,7 @@ export function BurstSellStatus({ accounts = [] }: { accounts?: Names }) {
   return (
     <section aria-label="Burst sell status" className="grid min-w-0 gap-2.5">
       <p className="m-0 text-[12.5px] leading-relaxed">
-        <ModeBadge on={s.on} mode={s.mode} /> <span className="text-muted-foreground">Δ{s.delta}{s.deltaElse != null && ` (else ${s.deltaElse}${s.deltaElse2 == null ? '' : `, else ${s.deltaElse2}`})`} · {s.leverage}× · {s.lots} lots an account · {exitWords(s)}</span>
+        <ModeBadge on={s.on} mode={s.mode} /> <span className="text-muted-foreground">Δ{s.delta}{s.deltaElse != null && ` (else ${s.deltaElse}${s.deltaElse2 == null ? '' : `, else ${s.deltaElse2}`})`} · {s.leverage}× · {s.lots} lots an account · {exitWords(s)}{limitWords(s) && ` · at most ${limitWords(s)}`}</span>
       </p>
       <Now v={data} />
       <Totals v={data} />
@@ -377,13 +387,15 @@ export function BurstSellCard({ accounts = [] }: { accounts?: Names }) {
             on="On: the lots × the time band's % at the sale." off="Off: the same lots at any time."
           />
         </Section>
-        <Section title="When to sell" hint="Its own trigger: how many of the desk's stops on one side make a burst, and between which times it is sold.">
+        <Section title="When to sell" hint="Its own trigger: how many of the desk's stops on one side make a burst, and between which times it is sold. The two limits are for each account.">
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <Field {...text('hits')} label="Hits (all accounts)" name="Hits" />
             <Field {...text('windowMin')} label="Within min" unit="min" />
             <Field {...text('rearmMin')} label="Again after" unit="min" />
             <Field {...text('firstEntry')} label="First sale" type="time" />
             <Field {...text('lastEntry')} label="Last sale" type="time" />
+            <Field {...text('maxPerDay')} label="Most sales a day" name="Max a day" hint="no limit" />
+            <Field {...text('maxOpen')} label="Most open at once" name="Max open" hint="no limit" />
           </div>
         </Section>
       </div>

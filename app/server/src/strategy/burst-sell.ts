@@ -48,6 +48,9 @@ export type BurstSell = {
   lots: number;
   /** The accounts that sell; missing or null: every account the desk runs. */
   accounts?: number[] | null;
+  /** The most sales an account holds at once, and the most it makes in a session (17:30 to 17:29) (owner, 18 Dec 2026: "max limit 2 vai"). Missing or null: no limit. */
+  maxOpen?: number | null;
+  maxPerDay?: number | null;
   stopPct: number;
   costAfterPct: number | null;
   trail: BurstSellTrail | null;
@@ -116,6 +119,8 @@ export function burstSellProblems(raw: unknown): string[] {
   if (a !== null && a !== undefined && (!Array.isArray(a) || a.length < 1 || a.length > 50 || !a.every((x) => int(x, 1, 2 ** 31 - 1)) || new Set(a).size !== a.length)) {
     bad.push('The accounts are one or more accounts, each once, or every account.');
   }
+  if (v.maxOpen !== undefined && v.maxOpen !== null && !int(v.maxOpen, 1, 100)) bad.push('The most open at once is a whole number, 1 to 100, or blank (no limit).');
+  if (v.maxPerDay !== undefined && v.maxPerDay !== null && !int(v.maxPerDay, 1, 100)) bad.push('The most sales a day is a whole number, 1 to 100, or blank (no limit).');
   bad.push(...sizeBandProblems(v.sizeByTime));
   if (typeof v.lastEntry !== 'string' || !HM.test(v.lastEntry)) bad.push('The last sale is a time, HH:MM (IST).');
   else if (v.firstEntry !== undefined && v.firstEntry !== null) {
@@ -129,6 +134,7 @@ export const keptBurstSell = (raw: BurstSell): BurstSell => { const v = withTrig
   on: v.on, mode: v.mode, hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin,
   flowMax: v.flowMax ?? null, blowMax: v.blowMax ?? null, volMax: v.volMax ?? null, moveMax: v.moveMax ?? null, move15Max: v.move15Max ?? null, ivMax: v.ivMax ?? null, delta: v.delta, ...(typeof v.deltaElse === 'number' ? { deltaElse: v.deltaElse } : {}), ...(typeof v.deltaElse2 === 'number' ? { deltaElse2: v.deltaElse2 } : {}), leverage: v.leverage, lots: v.lots,
   ...(Array.isArray(v.accounts) ? { accounts: [...v.accounts].sort((x, y) => x - y) } : {}),
+  ...(typeof v.maxOpen === 'number' ? { maxOpen: v.maxOpen } : {}), ...(typeof v.maxPerDay === 'number' ? { maxPerDay: v.maxPerDay } : {}),
   stopPct: v.stopPct, costAfterPct: v.costAfterPct, trail: v.trail ? { afterPct: v.trail.afterPct, overLowPct: v.trail.overLowPct } : null, targetPct: v.targetPct,
   ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}),
   ...(typeof v.firstEntry === 'string' ? { firstEntry: v.firstEntry } : {}), lastEntry: v.lastEntry,
@@ -142,6 +148,13 @@ export function parseBurstSell(raw: string | null | undefined): BurstSell {
   } catch {
     return BURST_SELL_DEFAULT;
   }
+}
+
+/** Why an account may not sell one more, from the sales it holds now and those it has made this session; null: it may. */
+export function sellLimitFail(s: Pick<BurstSell, 'maxOpen' | 'maxPerDay'>, has: { open: number; today: number }): string | null {
+  if (typeof s.maxPerDay === 'number' && has.today >= s.maxPerDay) return `limit: ${has.today} sold today, the most a day is ${s.maxPerDay}`;
+  if (typeof s.maxOpen === 'number' && has.open >= s.maxOpen) return `limit: ${has.open} open now, the most at once is ${s.maxOpen}`;
+  return null;
 }
 
 /** The side sold at a burst: the other one. */

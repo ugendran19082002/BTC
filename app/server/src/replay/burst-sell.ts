@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { rows } from '../db/pool.js';
 import { USDINR } from '../domain/score.js';
 import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots } from '../strategy/burst-buy.js';
-import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, type BurstSell } from '../strategy/burst-sell.js';
+import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLimitFail, sellLiquidation, sellSideOf, sellStopAt, type BurstSell } from '../strategy/burst-sell.js';
 import { measureBurst } from '../trading/burst-buy.js';
 import { burstSellMoney } from '../trading/burst-sell.js';
 import { initialMarginPerContract } from '../trading/margin.js';
@@ -62,6 +62,10 @@ export async function replayBurstSellDay(hits: readonly BurstHit[], setting: Bur
     if (lots <= 0) { skip(`lots by time: ${pct}% of ${s.lots} lots at this time is none`); continue; }
     const on = accounts.filter((id) => !s.accounts || s.accounts.includes(id));
     if (!on.length) { skip('no account to sell on is running'); continue; }
+    // The limits, as the desk has them. Every account sells the same bursts here, so one account's count is every one's.
+    const mine = out.filter((r) => r.status !== 'skipped' && r.account === on[0]);
+    const full = sellLimitFail(s, { open: mine.filter((r) => r.exitAt === null || r.exitAt > sellAt).length, today: mine.length });
+    if (full) { skip(full); continue; }
     const x = await exitOf(d, k.symbol, s, entry, liq, sellAt, endAt);
     const money = x ? burstSellMoney(entry, x.ask, lots, k.spot, x.spot) : null;
     const marginInr = initialMarginPerContract({ spot: k.spot, premium: entry, leverage: s.leverage }) * lots * USDINR;

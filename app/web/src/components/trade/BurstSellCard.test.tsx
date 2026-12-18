@@ -90,6 +90,26 @@ describe('Burst sell', () => {
     await waitFor(() => expect(saveBurstSell).toHaveBeenCalledWith({ ...SET, delta: 0.9, deltaElse: 0.8, deltaElse2: 0.7 }));
   });
 
+  it('[critical] the limits (18 Dec 2026, "max limit 2"): typed, saved, said; blank: none, not sent; a wrong one refused', async () => {
+    const { unmount } = render(<BurstSellCard accounts={NAMES} />);
+    const open = await screen.findByLabelText('Burst sell max open'), day = screen.getByLabelText('Burst sell max a day');
+    expect(open).toHaveValue(null);
+    fireEvent.change(open, { target: { value: '0' } });
+    expect(screen.getByText(/most open at once is a whole number/)).toBeInTheDocument();
+    fireEvent.change(open, { target: { value: '2' } });
+    fireEvent.change(day, { target: { value: '2.5' } });
+    expect(screen.getByText(/most sales a day is a whole number/)).toBeInTheDocument();
+    fireEvent.change(day, { target: { value: '2' } });
+    expect(screen.getByText(/At most 2 open at once and 2 a day on each account/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstSell).toHaveBeenCalledWith({ ...SET, maxOpen: 2, maxPerDay: 2 }));
+    unmount();
+    expect(burstSellWords(SET)).not.toMatch(/At most/);
+    getBurstSell.mockResolvedValue(view({ ...SET, maxPerDay: 3 }));
+    render(<BurstSellStatus accounts={NAMES} />);
+    expect(await screen.findByText(/at most 3 a day/)).toBeInTheDocument();
+  });
+
   it('[critical] the margin each account needs: BTC ÷ leverage a lot, at each time band\'s lots, beside its free balance -- enough, short, or not read', async () => {
     render(<BurstSellCard accounts={NAMES} />);
     const table = await screen.findByRole('table', { name: 'Burst sell margin' });

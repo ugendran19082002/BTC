@@ -29,6 +29,7 @@ test('[critical] the setting: off until set, paper until live is chosen, every n
     [{ stopPct: 0 }, /stop is 5% to 300%/], [{ costAfterPct: 99 }, /price sold after/], [{ trail: { afterPct: 30 } }, /trail starts/], [{ targetPct: 100 }, /target/],
     [{ accounts: [] }, /accounts/], [{ accounts: [1, 1] }, /accounts/], [{ lastEntry: '25:00' }, /last sale is a time/], [{ firstEntry: '15:00' }, /before the last sale/],
     [{ sizeByTime: [{ until: '11:00', pct: 150 }] }, /./], [{ rearmMin: -1 }, /Again/],
+    [{ maxOpen: 0 }, /most open at once/], [{ maxOpen: 1.5 }, /most open at once/], [{ maxPerDay: 0 }, /most sales a day/], [{ maxPerDay: '2' }, /most sales a day/],
   ] as const) assert.match(S.burstSellProblems({ ...on, ...bad }).join(' '), why, JSON.stringify(bad));
   assert.deepEqual(S.burstSellProblems({ ...on, costAfterPct: null, trail: null, targetPct: 40, sizeByTime: null, firstEntry: null }), []);
   assert.deepEqual(S.parseBurstSell(JSON.stringify(on)), on);
@@ -150,6 +151,49 @@ test('[critical] puts stopped out: a deep call sold on each account at the bid, 
   // The other side is its own burst; after 11:00 the plain lots.
   await w.sell('CE', t0 + 70 * 60_000, 100, sellAt + 70 * 60_000);
   assert.deepEqual((await kept()).slice(2).map((x) => [x.side, x.symbol, x.lots]), [['PE', 'P-BTC-46600-151226', 10], ['PE', 'P-BTC-46600-151226', 10]]);
+  await clear();
+});
+
+test('[critical] the limits (18 Dec 2026, "max limit 2"): kept with the setting, blank none; an account at either sells no more, said; the others still do', async () => {
+  const lim = { maxOpen: 2, maxPerDay: 3 };
+  assert.deepEqual(S.parseBurstSell(JSON.stringify({ ...on, ...lim })), { ...on, ...lim });
+  assert.equal('maxOpen' in S.parseBurstSell(JSON.stringify({ ...on, maxOpen: null, maxPerDay: null })), false);
+  assert.equal(S.sellLimitFail({}, { open: 50, today: 50 }), null, 'none set: no limit, as before');
+  assert.equal(S.sellLimitFail(lim, { open: 1, today: 2 }), null);
+  assert.match(S.sellLimitFail(lim, { open: 2, today: 2 })!, /2 open now, the most at once is 2/);
+  assert.match(S.sellLimitFail(lim, { open: 0, today: 3 })!, /3 sold today, the most a day is 3/);
+
+  await clear();
+  const MIN = 60_000;
+  const go = (w: ReturnType<typeof watcher>, side: 'PE' | 'CE', min: number) => w.sell(side, t0 + min * MIN, 100, sellAt + min * MIN);
+  const said = async () => (await kept()).map((x) => [x.broker_account_id === null ? null : Number(x.broker_account_id), x.status, x.skip_why]);
+  // At most 1 open: the second burst is one record, no account sells.
+  const one = watcher({ setting: { maxOpen: 1, rearmMin: 0 } });
+  await go(one, 'PE', 0);
+  await go(one, 'CE', 5);
+  assert.deepEqual(await said(), [[1, 'open', null], [2, 'open', null], [null, 'skipped', 'limit: 1 open now, the most at once is 1']]);
+  // Account 1's is bought back: account 1 sells again, account 2 does not.
+  await query("UPDATE burst_sells SET status = 'closed' WHERE broker_account_id = 1");
+  await go(one, 'CE', 10);
+  assert.deepEqual((await said()).slice(3).sort((a, b) => Number(a[0]) - Number(b[0])), [[1, 'open', null], [2, 'skipped', 'limit: 1 open now, the most at once is 1']]);
+
+  // At most 2 a day: closed ones count, skipped ones do not; another session's and the other mode's do not.
+  await clear();
+  const two = watcher({ accounts: [1], setting: { maxPerDay: 2, rearmMin: 0 } });
+  await go(two, 'PE', 0);
+  await query("UPDATE burst_sells SET status = 'closed'");
+  await query("INSERT INTO burst_sells (broker_account_id, mode, rule_no, burst_side, side, trigger_at, hits, status, end_at) SELECT 1, 'paper', 0, 'PE', 'CE', 1, 1, 'closed', end_at - 86400000 FROM burst_sells LIMIT 1");
+  await query("INSERT INTO burst_sells (broker_account_id, mode, rule_no, burst_side, side, trigger_at, hits, status, end_at) SELECT 1, 'live', 0, 'PE', 'CE', 1, 1, 'closed', end_at FROM burst_sells WHERE trigger_at > 1 LIMIT 1");
+  await query("INSERT INTO burst_sells (broker_account_id, mode, rule_no, burst_side, side, trigger_at, hits, status) VALUES (1, 'paper', 0, 'PE', 'CE', 1, 1, 'skipped')");
+  await go(two, 'CE', 5);
+  await go(two, 'PE', 10);
+  const day = (await kept()).filter((x) => Number((x as unknown as { trigger_at: string }).trigger_at) > 1).map((x) => [x.status, x.skip_why]);
+  assert.deepEqual(day, [['closed', null], ['open', null], ['skipped', 'limit: 2 sold today, the most a day is 2']]);
+  // Two bursts judged at the same moment: the second sees the first.
+  await clear();
+  const both = watcher({ accounts: [1], setting: { maxOpen: 1, rearmMin: 0 } });
+  await Promise.all([go(both, 'PE', 0), go(both, 'CE', 0)]);
+  assert.deepEqual((await kept()).map((x) => x.status), ['open', 'skipped']);
   await clear();
 });
 

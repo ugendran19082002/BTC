@@ -4,7 +4,7 @@ import { deskLockOk } from '../db/desk-lock.js';
 import { USDINR } from '../domain/score.js';
 import { kindOfTrade } from '../replay/real.js';
 import { BurstCounter, burstCheckFail, sessionEndOf, sizePctAt, sizedLots, type BookRow } from '../strategy/burst-buy.js';
-import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLiquidation, sellSideOf, sellStopAt, sellStopStart, SELL_STOP_ROOM, type BurstSell, type SellExitWhy } from '../strategy/burst-sell.js';
+import { keptBurstSell, pickSell, sellDeltaWords, sellExitAt, sellLimitFail, sellLiquidation, sellSideOf, sellStopAt, sellStopStart, SELL_STOP_ROOM, type BurstSell, type SellExitWhy } from '../strategy/burst-sell.js';
 import { BURST_CHASE_END_MS, BURST_CHASE_MAX, BURST_CHASE_MS, BURST_CHASE_TRIES, BURST_SLIP, burstMoney, dbDeps, expiryOf, measureBurst, type BurstDeps } from './burst-buy.js';
 import { initialMarginPerContract } from './margin.js';
 
@@ -24,7 +24,8 @@ import { initialMarginPerContract } from './margin.js';
  * by the sell's own hits and window (17 Dec 2026; before, the burst buy's rules'). At a trigger, a moment after the burst
  * buy's own buy, the burst is judged by the sell's own checks (`measureBurst`, `burstCheckFail`); passed, the other side's
  * deep option is sold on each account, one record each; failed, the trigger is written down once as skipped, with why. A
- * side sold is not sold again within `rearmMin`.
+ * side sold is not sold again within `rearmMin`. An account at its limit (`maxOpen` held now, `maxPerDay` made this session,
+ * counted here from its records of the same mode, an order still waiting for its fill with them) is skipped, saying so.
  *
  * Every 10 seconds each open sale is walked through the offers since its last look, its lowest kept for the stop, and bought
  * back at the first of its stop, its target, the session's end -- or the close-out, where a jump went past the stop. An
@@ -213,8 +214,15 @@ export class BurstSellWatch {
     if (k.ask! >= sellStopAt(s, entry, liq, entry)) return skip(`the offer ${k.ask} is already at the stop for a sale at ${entry}`);
     const pct = sizePctAt(s, sellAt, endAt), lots = sizedLots(s.lots, pct);
     if (lots <= 0) return skip(`lots by time: ${pct}% of ${s.lots} lots at this time is none`);
-    const accounts = this.d.accounts().filter((id) => !s.accounts || s.accounts.includes(id));
-    if (!accounts.length) return skip('no account to sell on is running');
+    const running = this.d.accounts().filter((id) => !s.accounts || s.accounts.includes(id));
+    if (!running.length) return skip('no account to sell on is running');
+    // The limits, account by account. The triggers are judged in turn, so the sale before this one is already on record; a count
+    // that cannot be read throws, and nothing is sold.
+    const full = await atLimit(s, running, endAt);
+    if (full.size === running.length && new Set(full.values()).size === 1) return skip([...full.values()][0]!);
+    for (const [account, skipWhy] of full) await insert({ ...base, account, status: 'skipped', skipWhy });
+    const accounts = running.filter((id) => !full.has(id));
+    if (!accounts.length) return;
     const row = {
       ...base, symbol: k.symbol, strike: Number(k.symbol.split('-')[2]), delta: k.delta, lots, leverage: s.leverage,
       marginUsd: initialMarginPerContract({ spot: k.spot, premium: entry, leverage: s.leverage }) * lots, entryAt: sellAt, entry, spotIn: k.spot, liq, endAt, checkedAt: sellAt + 10_000,
@@ -373,6 +381,21 @@ export class BurstSellWatch {
 /** Which of the rule's stops Delta's stop was, by where it stood. */
 const stopNameOf = (s: BurstSell, entry: number, liq: number | null, stop: number | null): SellExitWhy =>
   (stop === null || stop >= sellStopStart(s, entry, liq) - 0.2 ? 'stop' : Math.abs(stop - entry) < 0.2 ? 'cost' : 'trail');
+
+/** The accounts that may not sell one more, and why: from the records of the setting's mode, held now and sold in the session ending `endAt`. */
+async function atLimit(s: BurstSell, accounts: readonly number[], endAt: number): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  if (s.maxOpen == null && s.maxPerDay == null) return out;
+  const has = new Map((await rows<{ account: string; open: string; today: string }>(
+    `SELECT broker_account_id AS account, count(*) FILTER (WHERE status IN ('open', 'closing')) AS open, count(*) FILTER (WHERE end_at = $2) AS today
+       FROM burst_sells WHERE mode = $1 AND status <> 'skipped' AND (status IN ('open', 'closing') OR end_at = $2) AND broker_account_id IS NOT NULL GROUP BY 1`,
+    [s.mode, endAt])).map((r) => [Number(r.account), { open: Number(r.open), today: Number(r.today) }]));
+  for (const id of accounts) {
+    const why = sellLimitFail(s, has.get(id) ?? { open: 0, today: 0 });
+    if (why) out.set(id, why);
+  }
+  return out;
+}
 
 async function insert(x: {
   mode: 'paper' | 'live'; tradeId?: string; account: number | null; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number; flow: number; blow: number | null; move4h: number | null; vol: number | null;

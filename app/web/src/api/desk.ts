@@ -432,6 +432,8 @@ export type BurstSellSetting = {
   on: boolean; mode: 'paper' | 'live'; hits: number; windowMin: number; rearmMin: number;
   /** Its own checks, as the burst buy's; each null: off. */
   flowMax: number | null; blowMax: number | null; volMax: number | null; moveMax: number | null; move15Max: number | null; ivMax: number | null; delta: number; deltaElse?: number | null; deltaElse2?: number | null; leverage: number; lots: number; accounts?: number[] | null;
+  /** The most sales an account holds at once, and makes a day; missing or null: no limit. */
+  maxOpen?: number | null; maxPerDay?: number | null;
   stopPct: number; costAfterPct: number | null; trail: { afterPct: number; overLowPct: number } | null; targetPct: number | null;
   sizeByTime?: { until: string | null; pct: number }[] | null; firstEntry?: string | null; lastEntry: string;
 };

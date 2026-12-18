@@ -52,6 +52,18 @@ test('[critical] the same answer as the paper desk: one burst, the same book and
   await query('DELETE FROM burst_sells');
 });
 
+test('[critical] the limits (18 Dec 2026), as the desk has them: no more than so many open at once, or a day; blank, all sold', async () => {
+  const hits = [...burst('PE', '10:00'), ...burst('CE', '10:30'), ...burst('PE', '11:30')];
+  const paths = deps({ [CALL]: [['10:20', 3_900], ['11:00', 6_000], ['12:00', 3_900]], [PUT]: [['10:40', 3_900], ['13:00', 3_900]] });
+  const run = async (x: object) => (await R.replayBurstSellDay(hits, { ...on, ...x }, [1, 2], paths)).map((r) => [r.account, r.burst, r.status === 'skipped' ? r.skipWhy : r.status]);
+  const sold = (b: 'PE' | 'CE') => [1, 2].map((a) => [a, b, 'sold']);
+  assert.deepEqual(await run({}), [...sold('PE'), ...sold('CE'), ...sold('PE')]);
+  // The first call is stopped out at 11:00, so at 11:30 only the put is open.
+  assert.deepEqual(await run({ maxOpen: 2 }), [...sold('PE'), ...sold('CE'), ...sold('PE')]);
+  assert.deepEqual(await run({ maxOpen: 1 }), [...sold('PE'), [null, 'CE', 'limit: 1 open now, the most at once is 1'], ...sold('PE')]);
+  assert.deepEqual(await run({ maxPerDay: 2 }), [...sold('PE'), ...sold('CE'), [null, 'PE', 'limit: 2 sold today, the most a day is 2']]);
+});
+
 test('[critical] not sold: its own check failing, after the last sale, too few stops, targets; the re-arm; held to the end; open while the day trades', async () => {
   const none = deps({});
   const skipped = await R.replayBurstSellDay(burst('PE', '10:00'), { ...on, flowMax: 0 }, [1, 2], none);
