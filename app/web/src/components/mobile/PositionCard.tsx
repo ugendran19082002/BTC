@@ -67,8 +67,10 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
         </div>
       )}
 
+      {/* 44px to the finger (24 and 10 over and under it), yet as tall as its own lines: where the money goes to a second line
+          on a narrow phone, the line under it moves down rather than being written over (18 Dec 2026). */}
       {onOpen
-        ? <button type="button" onClick={onOpen} aria-label={`${contractLabel(trade.symbol)}: what happened`} className="-my-[10px] flex min-h-[44px] w-full items-center border-0 bg-transparent p-0 text-left font-[inherit] text-foreground">{head}</button>
+        ? <button type="button" onClick={onOpen} aria-label={`${contractLabel(trade.symbol)}: what happened`} className="relative flex min-h-[24px] w-full items-center border-0 bg-transparent p-0 text-left font-[inherit] text-foreground before:absolute before:inset-x-0 before:-inset-y-[10px] before:content-['']">{head}</button>
         : head}
       {/* Who placed it: the strategy as a tag, first, then the signal and the account. */}
       <PlacedLine plan={trade.plan} rest={[signal, showAccount && trade.account ? trade.account.name : null]} className="mt-0.5" />
