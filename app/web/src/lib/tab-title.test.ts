@@ -21,4 +21,9 @@ describe('the tab title', () => {
     expect(tabTitle({ signedIn: false, spot: 78_000, dayMoveUsd: 88, todayInr: '+₹4,354' })).toBe('BTC Desk');
     expect(tabTitle({ signedIn: true, spot: null, dayMoveUsd: null, todayInr: null })).toBe('BTC Desk');
   });
+
+  it('writes the desk\'s own name when one is chosen', () => {
+    expect(tabTitle({ signedIn: true, spot: 78_000, dayMoveUsd: null, todayInr: null, name: 'Ugendran Desk' })).toBe('78,000 · Ugendran Desk');
+    expect(tabTitle({ signedIn: false, spot: null, dayMoveUsd: null, todayInr: null, name: 'Ugendran Desk' })).toBe('Ugendran Desk');
+  });
 });

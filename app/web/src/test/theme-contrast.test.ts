@@ -72,7 +72,8 @@ it('the light theme gives its own value to every ground and every colour that is
  * tokens and keeps a fallback for each); the four strategy families' badges (solid, white text, the same in both themes).
  */
 const ALLOWED = [/^#fff(fff)?$/i, /^#000000[0-9a-f]{2}$/i, /^rgba\(0, ?0, ?0, ?[\d.]+\)$/, /^#f7931a$/i, /^#c86800$/i, /^rgba\(247, ?147, ?26, ?[\d.]+\)$/];
-const FREE_FILES = new Set(['styles.css', 'lib/theme.ts', 'components/desk/chart/scene.ts', 'lib/heat-table-image.ts']);
+// The desk colour's swatches and helper (18 Dec 2026) are colours by design; lib/accent.test.ts holds every one to 4.5:1.
+const FREE_FILES = new Set(['styles.css', 'lib/theme.ts', 'components/desk/chart/scene.ts', 'lib/heat-table-image.ts', 'lib/accent.ts', 'components/ui/accent-picker.tsx']);
 const FAMILIES = new Set(['#475569', '#7c3aed', '#db2777']);
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((f) => {

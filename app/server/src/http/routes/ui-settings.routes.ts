@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { KEY, MAX_KEYS, MAX_VALUE_BYTES, uiSettings } from '../../ui/settings.js';
+import { ACCENT_KEY, accentProblem, DESK_NAME_KEY, deskNameProblem, KEY, MAX_KEYS, MAX_VALUE_BYTES, uiSettings } from '../../ui/settings.js';
 import { refuse } from '../refuse.js';
 
 /** The screen's own choices, one row each (`ui/settings.ts`): read all at once as a page opens, set one at a time. */
@@ -12,6 +12,16 @@ export function registerUiSettingsRoutes(app: FastifyInstance) {
     const b = (req.body ?? {}) as { key?: unknown; value?: unknown; at?: unknown };
     if (typeof b.key !== 'string' || !KEY.test(b.key)) return refuse(reply, 400, { error: 'A setting\'s key is a name of letters, digits and . _ : - (at most 100).' });
     if (b.value === undefined) return refuse(reply, 400, { error: 'A setting needs a value; delete it to go back to the default.' });
+    if (b.key === DESK_NAME_KEY) {
+      const why = deskNameProblem(b.value);
+      if (why) return refuse(reply, 400, { error: why });
+      b.value = (b.value as string).replace(/\s+/g, ' ').trim();
+    }
+    if (b.key === ACCENT_KEY) {
+      const why = accentProblem(b.value);
+      if (why) return refuse(reply, 400, { error: why });
+      b.value = (b.value as string).toLowerCase();
+    }
     const json = JSON.stringify(b.value);
     if (Buffer.byteLength(json) > MAX_VALUE_BYTES) return refuse(reply, 413, { error: `A setting is at most ${MAX_VALUE_BYTES / 1024} KB.` });
     const now = Date.now();

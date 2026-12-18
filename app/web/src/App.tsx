@@ -35,6 +35,8 @@ import { LoginPage } from '@/components/desk/LoginPage';
 import { LivePrice } from '@/components/desk/LivePrice';
 import { TODAY_MOVE } from '@/types/desk';
 import { tabTitle } from '@/lib/tab-title';
+import { useDeskName } from '@/lib/desk-name';
+import { useAccentOnPage } from '@/lib/accent';
 import { TF_SECONDS, withLiveBar, withLtp } from '@/lib/live-bar';
 import { pnlTone, signedInr, usdToInr } from '@/lib/format';
 import type { ChartTf } from '@/components/desk/PriceChart';
@@ -203,6 +205,8 @@ export default function App() {
   // A tab opened in a transition keeps the screen on show until the next one is ready, never a blank "Loading" between.
   const openTab = useCallback((t: Tab) => { startTransition(() => setTab(t)); }, [setTab]);
   const openSettings = useCallback(() => openTab('settings'), [openTab]);
+  const [deskName] = useDeskName();
+  useAccentOnPage();
   const [settingsSection, setSettingsSection] = usePersisted<string>('settings:section', 'limits');
   // A ticket is a seed plus an open flag: the sheet animates closed with its contents still on screen.
   const [ticket, setTicket] = useState<TicketSeed | null>(null);
@@ -623,8 +627,8 @@ export default function App() {
   const todayNetUsd = headerDay ? (headerDay.today?.netUsd ?? (headerDay.realisedTodayUsd ?? 0) + (headerDay.unrealisedPnlUsd ?? 0)) : null;
   const todayInr = todayNetUsd === null ? null : pnlTone(todayNetUsd) ? signedInr(usdToInr(todayNetUsd)) : '₹0';
   useEffect(() => {
-    document.title = tabTitle({ signedIn: signedIn === true, spot: liveSpot, dayMoveUsd: sinceOpenUsd, todayInr });
-  }, [signedIn, liveSpot, sinceOpenUsd, todayInr]);
+    document.title = tabTitle({ signedIn: signedIn === true, spot: liveSpot, dayMoveUsd: sinceOpenUsd, todayInr, name: deskName });
+  }, [signedIn, liveSpot, sinceOpenUsd, todayInr, deskName]);
 
   if (signedIn === null) return <Loading />;
   if (stage === 'setup') return <TwoStepSetup onDone={() => setSignedIn(true)} onRestart={() => setSignedIn(false)} />;
@@ -642,8 +646,9 @@ export default function App() {
     <div className="app">
       <header className="top">
         <div className="top-row">
-          <span className="btc-logo sm" aria-hidden="true">₿</span>
-          <h1>BTC Desk</h1>
+          {/* The rupee (owner, 18 Dec 2026): the account and every figure that matters are in rupees. */}
+          <span className="btc-logo sm" aria-hidden="true">₹</span>
+          <h1>{deskName}</h1>
           <span className="sub">
             Delta Exchange India{days !== null && <> · {days} days tested</>}
           </span>

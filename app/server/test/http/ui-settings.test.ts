@@ -69,3 +69,25 @@ test('back to the default: the row removed', async () => {
   assert.equal((await api('DELETE', '/api/ui-settings/report:from')).status, 200);
   assert.equal((await api('GET', '/api/ui-settings')).body.settings['report:from'], undefined);
 });
+
+test('[critical] the desk name: kept trimmed, refused when empty, too long or not words', async () => {
+  const ok = await api('PUT', '/api/ui-settings', { key: 'desk:name', value: '  Ugendran   Desk ' });
+  assert.equal(ok.status, 200);
+  const all = (await api('GET', '/api/ui-settings')).body;
+  assert.equal(all.settings['desk:name']?.value, 'Ugendran Desk');
+  for (const value of ['', '   ', 'x'.repeat(31), 42, '<b>x</b>']) {
+    const r = await api('PUT', '/api/ui-settings', { key: 'desk:name', value });
+    assert.equal(r.status, 400, JSON.stringify(value));
+  }
+  assert.equal(((await api('GET', '/api/ui-settings')).body).settings['desk:name']?.value, 'Ugendran Desk');
+  assert.equal((await api('DELETE', '/api/ui-settings/desk:name')).status, 200);
+});
+
+test('[critical] the desk colour: one #rrggbb, kept in small letters; anything else refused', async () => {
+  assert.equal((await api('PUT', '/api/ui-settings', { key: 'desk:accent', value: '#2F6FED' })).status, 200);
+  assert.equal((await api('GET', '/api/ui-settings')).body.settings['desk:accent']?.value, '#2f6fed');
+  for (const value of ['red', '#fff', 'url(x)', '#2f6fed; color:red', 7, null]) {
+    assert.equal((await api('PUT', '/api/ui-settings', { key: 'desk:accent', value })).status, 400, JSON.stringify(value));
+  }
+  assert.equal((await api('DELETE', '/api/ui-settings/desk:accent')).status, 200);
+});

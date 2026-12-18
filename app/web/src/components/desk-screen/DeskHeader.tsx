@@ -27,7 +27,7 @@ export function DeskHeader({
   return (
     <header className="desk-header desk-header-row">
       <div className="desk-logo-box">
-        <div className="desk-btc-icon">₿</div>
+        <div className="desk-btc-icon">₹</div>
         <div className="desk-title-group">
           <h1>BTC Live Desk</h1>
           <span>Delta Exchange India · Options</span>

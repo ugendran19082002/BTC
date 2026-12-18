@@ -5,6 +5,7 @@ import { Panel, Pill, Row, Rows } from '@/components/mobile/parts';
 import { ago, stamp } from '@/lib/format';
 import { DeskSwitch } from '@/components/mobile/DeskSwitch';
 import { ThemeSwitch } from '@/components/ui/theme-switch';
+import { AccentPicker } from '@/components/ui/accent-picker';
 
 /**
  * Status and settings (6 Oct 2026): the desk's health in full, who is signed in and how, which build the server
@@ -21,6 +22,10 @@ export function SettingsScreen() {
 
       <Panel title="Theme">
         <ThemeSwitch />
+        <div className="mt-3 grid gap-1.5">
+          <span className="text-[13px] font-semibold text-foreground">Colour</span>
+          <AccentPicker viewOnly={p.me.scope === 'view'} />
+        </div>
       </Panel>
 
       <Panel title="This phone">

@@ -18,6 +18,8 @@ import { Chip, Chips, Loading, Panel } from '@/components/mobile/parts';
 import { ErrorBoundary } from '@/components/layout/ErrorBoundary';
 // The phone's own look (18 Dec 2026): its tokens and frame, loaded with the phone alone.
 import './phone.css';
+import { useDeskName } from '@/lib/desk-name';
+import { useAccentOnPage } from '@/lib/accent';
 
 /*
  * Home and the More list come with the phone; every other screen is a chunk of its own (10 Oct 2026), so the
@@ -200,7 +202,10 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
     accounts: all, trading, shown, accountParam: shown === 'all' ? null : shown, now, perp: slowPerp, perpLive: false, go, openTrade,
     signOut: () => void signOut(), onSignedOut,
   }), [me, status.data, status.error, status.updatedAt, glance.data, glance.error, all, trading, shown, now, slowPerp, go, openTrade, signOut, onSignedOut]);
-  const title = route.sub ? SUB_TITLE[route.sub] : TAB_TITLE[route.tab];
+  // Home wears the desk's own name, as the desk's header does (read here; it is chosen on the desk).
+  const [deskName] = useDeskName();
+  useAccentOnPage();
+  const title = route.sub ? SUB_TITLE[route.sub] : route.tab === 'home' ? deskName : TAB_TITLE[route.tab];
   const s = status.data;
 
   return (
@@ -213,7 +218,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
               <button type="button" aria-label="Back to More" onClick={() => go({ tab: 'more', sub: null })} className="m-round -ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-md border-0 bg-transparent text-foreground active:bg-muted">
                 <ArrowLeft className="h-5 w-5" />
               </button>
-            ) : <span className="btc-logo sm" aria-hidden="true">₿</span>}
+            ) : <span className="btc-logo sm" aria-hidden="true">₹</span>}
             <h1 className="m-0 truncate whitespace-nowrap text-[17px] font-semibold">{title}</h1>
             <span className={cn(
               'whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-semibold',

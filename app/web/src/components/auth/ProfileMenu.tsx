@@ -11,6 +11,9 @@ import { ago, stamp } from '@/lib/format';
 import { usePersisted } from '@/hooks/usePersisted';
 import { cn } from '@/lib/utils';
 import { ThemeSwitch } from '@/components/ui/theme-switch';
+import { Input } from '@/components/ui/input';
+import { AccentPicker } from '@/components/ui/accent-picker';
+import { cleanDeskName, DEFAULT_DESK_NAME, DESK_NAME_MAX, useDeskName } from '@/lib/desk-name';
 
 /**
  * The profile button in the header, and the account sheet behind it.
@@ -84,6 +87,13 @@ export function ProfileMenu({ username, onSignedOut }: { username: string | null
             <span className="text-[13px] font-semibold text-foreground">Theme</span>
             <ThemeSwitch />
           </div>
+
+          <div className="mb-3 grid gap-1.5">
+            <span className="text-[13px] font-semibold text-foreground">Colour</span>
+            <AccentPicker />
+          </div>
+
+          <DeskNameField />
 
           <Section id="password" title="Change password" icon={<KeyRound className="h-4 w-4" />} defaultOpen>
             <ChangePasswordForm username={name} onChanged={() => load()} />
@@ -218,6 +228,34 @@ function NewCodes({ onDone }: { onDone: () => void }) {
       <CodeInput value={code} onChange={setCode} disabled={busy} invalid={Boolean(error)} label="code to make new recovery codes" />
       {error && <p role="alert" className="m-0 text-[12.5px] text-[var(--down)]">{error}</p>}
       <Button type="submit" variant="outline" className="h-10" disabled={busy || code.length !== 6}>Make new recovery codes</Button>
+    </form>
+  );
+}
+
+/**
+ * The desk's name (18 Dec 2026, owner: "BTC DESK name edit pandra maari ui backend db"): typed here, kept by the desk for
+ * every screen and the phone (`lib/desk-name.ts`). Saved on Save or Enter, never half-typed.
+ */
+export function DeskNameField() {
+  const [name, setName, resetName] = useDeskName();
+  const [text, setText] = useState(name);
+  useEffect(() => { setText(name); }, [name]);
+  const clean = cleanDeskName(text);
+  const changed = clean !== null && clean !== name;
+  const why = text.trim() === '' ? 'A name is needed.' : clean === null ? `At most ${DESK_NAME_MAX} letters.` : null;
+  return (
+    <form className="mb-3 grid gap-1.5" onSubmit={(e) => { e.preventDefault(); if (changed && clean) setName(clean); }}>
+      <label htmlFor="desk-name" className="text-[13px] font-semibold text-foreground">Desk name</label>
+      <div className="flex gap-2">
+        <Input id="desk-name" value={text} maxLength={DESK_NAME_MAX + 10} onChange={(e) => setText(e.target.value)} aria-invalid={why ? true : undefined} className="min-w-0 flex-1" />
+        <Button type="submit" size="sm" className="h-9 flex-none" disabled={!changed}>Save</Button>
+        {name !== DEFAULT_DESK_NAME && (
+          <Button type="button" variant="outline" size="sm" className="h-9 flex-none" onClick={() => resetName()} title={`Back to ${DEFAULT_DESK_NAME}`}>Reset</Button>
+        )}
+      </div>
+      <span className={cn('text-[11.5px]', why ? 'text-[var(--down)]' : 'text-[var(--dim)]')}>
+        {why ?? 'In the header, the browser tab and the phone, on every device.'}
+      </span>
     </form>
   );
 }

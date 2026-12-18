@@ -34,6 +34,25 @@ export const MAX_KEYS = 500;
 
 export type UiSetting = { value: unknown; updatedAt: number };
 
+/**
+ * The desk's name (18 Dec 2026, owner: "BTC DESK name edit"): the one choice with a shape the server holds it to, since
+ * every screen and the phone write it as their title -- words, 1-30 letters once trimmed. Null when it is fine, else why not.
+ */
+export const DESK_NAME_KEY = 'desk:name';
+export const DESK_NAME_MAX = 30;
+/** The desk's colour (18 Dec 2026): one #rrggbb, or the key deleted for the default. */
+export const ACCENT_KEY = 'desk:accent';
+export const accentProblem = (value: unknown): string | null =>
+  typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? null : 'The colour is one #rrggbb.';
+export function deskNameProblem(value: unknown): string | null {
+  if (typeof value !== 'string') return 'The desk name is words.';
+  const s = value.replace(/\s+/g, ' ').trim();
+  if (!s) return 'The desk name cannot be empty.';
+  if (s.length > DESK_NAME_MAX) return `The desk name is at most ${DESK_NAME_MAX} letters.`;
+  if (/[<>\u0000-\u001f]/.test(s)) return 'The desk name is plain words: no < > or control characters.';
+  return null;
+}
+
 export class UiSettings {
   readonly ready: Promise<void>;
   constructor() { this.ready = migrate(MIGRATIONS).then(() => {}); }

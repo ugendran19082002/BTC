@@ -15,8 +15,10 @@ export function tabTitle(t: {
   dayMoveUsd: number | null;
   /** Today's net, in rupees, signed. Null before the server has answered. */
   todayInr: string | null;
+  /** The desk's own name (`lib/desk-name.ts`); "BTC Desk" when none is given. */
+  name?: string;
 }): string {
-  const name = 'BTC Desk';
+  const name = t.name ?? 'BTC Desk';
   if (!t.signedIn || t.spot === null) return name;
   const parts = [Math.round(t.spot).toLocaleString('en-IN')];
   if (t.dayMoveUsd !== null) parts[0] += ` ${t.dayMoveUsd >= 0 ? '+' : '−'}${Math.abs(Math.round(t.dayMoveUsd))}`;
