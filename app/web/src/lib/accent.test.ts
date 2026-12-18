@@ -21,3 +21,21 @@ describe('the desk colour', () => {
     expect(root.style.getPropertyValue('--accent')).toBe('');
   });
 });
+
+import { applyPhoneBar, PHONE_BAR_PRESETS, phoneBarTokens } from '@/lib/phone-bar';
+describe('the phone bar colour', () => {
+  it('[critical] the chosen menu item and the chosen pill read on any bar colour', () => {
+    for (const hex of [...PHONE_BAR_PRESETS.flatMap((p) => (p.hex ? [p.hex] : [])), '#ffff00', '#ffffff', '#000000', '#808080', '#e8711a']) {
+      const t = phoneBarTokens(hex);
+      expect(contrast(t['--dock-on-ink']!, t['--dock-on']!), `menu pill on ${hex}`).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(t['--m-solid-ink']!, t['--m-solid']!), `chip on ${hex}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+  it('is taken off for the default', () => {
+    const root = document.createElement('div');
+    applyPhoneBar('#1e3a5f', root);
+    expect(root.style.getPropertyValue('--dock')).toBe('#1e3a5f');
+    applyPhoneBar(null, root);
+    expect(root.style.getPropertyValue('--dock')).toBe('');
+  });
+});

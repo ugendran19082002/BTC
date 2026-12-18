@@ -42,6 +42,8 @@ export const DESK_NAME_KEY = 'desk:name';
 export const DESK_NAME_MAX = 30;
 /** The desk's colour (18 Dec 2026): one #rrggbb, or the key deleted for the default. */
 export const ACCENT_KEY = 'desk:accent';
+/** The phone's menu bar colour (18 Dec 2026): held to the same shape. */
+export const PHONE_BAR_KEY = 'desk:phone-bar';
 export const accentProblem = (value: unknown): string | null =>
   typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value) ? null : 'The colour is one #rrggbb.';
 export function deskNameProblem(value: unknown): string | null {

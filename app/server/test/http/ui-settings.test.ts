@@ -88,6 +88,10 @@ test('[critical] the desk colour: one #rrggbb, kept in small letters; anything e
   assert.equal((await api('GET', '/api/ui-settings')).body.settings['desk:accent']?.value, '#2f6fed');
   for (const value of ['red', '#fff', 'url(x)', '#2f6fed; color:red', 7, null]) {
     assert.equal((await api('PUT', '/api/ui-settings', { key: 'desk:accent', value })).status, 400, JSON.stringify(value));
+    assert.equal((await api('PUT', '/api/ui-settings', { key: 'desk:phone-bar', value })).status, 400, `bar ${JSON.stringify(value)}`);
   }
+  assert.equal((await api('PUT', '/api/ui-settings', { key: 'desk:phone-bar', value: '#1E3A5F' })).status, 200);
+  assert.equal((await api('GET', '/api/ui-settings')).body.settings['desk:phone-bar']?.value, '#1e3a5f');
+  assert.equal((await api('DELETE', '/api/ui-settings/desk:phone-bar')).status, 200);
   assert.equal((await api('DELETE', '/api/ui-settings/desk:accent')).status, 200);
 });

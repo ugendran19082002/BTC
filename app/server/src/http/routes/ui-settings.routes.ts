@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { ACCENT_KEY, accentProblem, DESK_NAME_KEY, deskNameProblem, KEY, MAX_KEYS, MAX_VALUE_BYTES, uiSettings } from '../../ui/settings.js';
+import { ACCENT_KEY, accentProblem, PHONE_BAR_KEY, DESK_NAME_KEY, deskNameProblem, KEY, MAX_KEYS, MAX_VALUE_BYTES, uiSettings } from '../../ui/settings.js';
 import { refuse } from '../refuse.js';
 
 /** The screen's own choices, one row each (`ui/settings.ts`): read all at once as a page opens, set one at a time. */
@@ -17,7 +17,7 @@ export function registerUiSettingsRoutes(app: FastifyInstance) {
       if (why) return refuse(reply, 400, { error: why });
       b.value = (b.value as string).replace(/\s+/g, ' ').trim();
     }
-    if (b.key === ACCENT_KEY) {
+    if (b.key === ACCENT_KEY || b.key === PHONE_BAR_KEY) {
       const why = accentProblem(b.value);
       if (why) return refuse(reply, 400, { error: why });
       b.value = (b.value as string).toLowerCase();
