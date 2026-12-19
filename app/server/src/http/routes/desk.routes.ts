@@ -546,11 +546,13 @@ export function registerDeskRoutes(app: FastifyInstance) {
    */
   app.post('/api/reload', { config: { auth: 'public' as AuthLevel } }, async (req, reply) => {
     if (!req.signedIn && !fromInside(req)) return refuse(reply, 401, { error: 'not signed in' });
-    return {
-      days: reloadDays(),
-      calibrationBuckets: reloadCalibration(),
-      horizons: reloadHorizons(),
-    };
+    // A step at a time, the desk's thread let go between them: it looks at every open trade's stop (19 Dec 2026).
+    const breathe = () => new Promise<void>((done) => { setImmediate(done); });
+    const days = reloadDays();
+    await breathe();
+    const calibrationBuckets = reloadCalibration();
+    await breathe();
+    return { days, calibrationBuckets, horizons: reloadHorizons() };
   });
 
   /** Allowed setting keys and their valid values. */
