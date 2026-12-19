@@ -1,7 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { query, rows, closePool } from '../../src/db/pool.js';
-import { settingsSchema } from '../../src/db/settings.js';
+import { SettingsCache } from '../../src/db/settings.js';
 import { StrategyStore } from '../../src/strategy/store.js';
 import { DEFAULT_CONFIG, tfLabel } from '../../src/strategy/types.js';
 
@@ -12,7 +12,7 @@ import { DEFAULT_CONFIG, tfLabel } from '../../src/strategy/types.js';
 after(() => closePool());
 
 test('[critical] the step takes the update out of each strategy and leaves its methods, its settings and the log', async () => {
-  await settingsSchema();
+  await new SettingsCache().load();
   let store = await StrategyStore.open();
   const signal = { mode: 'single', tf: '5m', tfs: ['5m'], methods: ['bos', 'breakout', 'pullback'], target: 'tp1', maxOpen: 9, action: 'sell' };
   const base = { ...DEFAULT_CONFIG, trigger: 'signal', lots: 2, signal };
