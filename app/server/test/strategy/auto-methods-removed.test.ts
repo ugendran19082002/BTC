@@ -22,7 +22,7 @@ test('[critical] the step takes the update out of each strategy and leaves its m
   // As the database was: the update's settings in one strategy, the skipped days in the settings, the step not yet run.
   await query(`UPDATE strategies SET config = jsonb_set(config, '{signal,autoMethods}', '{"on":true,"at":"21:00","exclude":{"on":true,"methods":["bos"]}}') WHERE id = 'with'`);
   await query(`INSERT INTO settings (key, value) VALUES ('auto_methods_skip_days', '["2026-11-04"]'), ('strike_max', '20') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
-  const raw = () => rows<{ id: string; enabled: boolean; config: { signal: Record<string, unknown> }; updated_at: string }>("SELECT id, enabled, config, updated_at FROM strategies ORDER BY id");
+  const raw = () => rows<{ id: string; enabled: boolean; config: { signal: Record<string, unknown> }; updated_at: string }>("SELECT id, enabled, config, updated_at FROM strategies WHERE id IN ('with', 'without') ORDER BY id");
   const before = await raw();
   // Read before the step has run: not there either.
   assert.equal('autoMethods' in (await store.get('with'))!.config.signal!, false);
