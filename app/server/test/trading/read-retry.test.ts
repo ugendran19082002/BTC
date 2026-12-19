@@ -342,3 +342,9 @@ test('[critical] Delta\'s own reason for a cancel it made is read off the order'
   const got = await new DeltaExchange(creds).getOrderById('6');
   assert.deepEqual([got?.status, got?.reason], ['cancelled', 'reduce_only_order_cancelled']);
 });
+
+/** 19 Dec 2026: read as "no fills", a refused read would let an entry that filled be given up (`entryLost`). */
+test('[critical] the fills that cannot be read are an error, never "no fills"', async () => {
+  routes([[/\/v2\/products\/C-BTC-84600-141026/, product('C-BTC-84600-141026', 7)]]);
+  await assert.rejects(new DeltaExchange(creds).getFills('C-BTC-84600-141026', Date.parse('2026-10-13T17:30:00Z')));
+});
