@@ -10,17 +10,19 @@ import type { TradeStatus } from '@/types/trade';
  * times.
  */
 
-/** The bottom bar's screens; trade history beside Orders (owner, 19 Oct 2026: "out of More, next to Orders"). */
-export type Tab = 'home' | 'pnl' | 'positions' | 'orders' | 'history' | 'more';
-export type Sub = 'history' | 'pairs' | 'report' | 'price' | 'pressure' | 'account' | 'market' | 'strategies' | 'method-log' | 'ledger' | 'alerts' | 'settings' | 'burst' | 'burst-sell';
+/** The bottom bar's screens. Orders is the first line of More since 19 Dec 2026 (owner: "orders menu into the More menu"). */
+export type Tab = 'home' | 'pnl' | 'positions' | 'history' | 'more';
+export type Sub = 'orders' | 'history' | 'pairs' | 'report' | 'price' | 'pressure' | 'account' | 'market' | 'strategies' | 'method-log' | 'ledger' | 'alerts' | 'settings' | 'burst' | 'burst-sell';
 export type Route = { tab: Tab; sub: Sub | null; trade: string | null };
 
-export const TABS: readonly Tab[] = ['home', 'pnl', 'positions', 'orders', 'history', 'more'];
-export const SUBS: readonly Sub[] = ['history', 'pairs', 'report', 'price', 'pressure', 'account', 'market', 'strategies', 'method-log', 'ledger', 'alerts', 'settings', 'burst', 'burst-sell'];
+export const TABS: readonly Tab[] = ['home', 'pnl', 'positions', 'history', 'more'];
+export const SUBS: readonly Sub[] = ['orders', 'history', 'pairs', 'report', 'price', 'pressure', 'account', 'market', 'strategies', 'method-log', 'ledger', 'alerts', 'settings', 'burst', 'burst-sell'];
 
-/** The route in a URL's query: `?tab=orders`, `?tab=more&sub=account`, `?trade=<id>` (the Telegram link). */
+/** The route in a URL's query: `?tab=history`, `?tab=more&sub=account`, `?trade=<id>` (the Telegram link). */
 export function routeOf(search: string): Route {
   const q = new URLSearchParams(search);
+  // A link or a bookmark from when Orders was a tab of its own still opens it.
+  if (q.get('tab') === 'orders') return { tab: 'more', sub: 'orders', trade: q.get('trade')?.trim() || null };
   const tab = (TABS as readonly string[]).includes(q.get('tab') ?? '') ? (q.get('tab') as Tab) : 'home';
   const sub = tab === 'more' && (SUBS as readonly string[]).includes(q.get('sub') ?? '') ? (q.get('sub') as Sub) : null;
   const trade = q.get('trade')?.trim() || null;

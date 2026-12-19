@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Bell, History, Home, IndianRupee, Layers, ListOrdered, Menu, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Bell, History, Home, IndianRupee, Layers, Menu, RefreshCw } from 'lucide-react';
 import { NotSignedIn } from '@/api/client';
 import { getMe, logout, type Me } from '@/api/session';
 import { getAccounts } from '@/api/accounts';
@@ -75,7 +75,7 @@ import { cn } from '@/lib/utils';
  *
  * Signed in view-only, so the server refuses every write this device could send (http/app.ts, `viewRefuses`)
  * -- the screens have no trading buttons, and a lost phone is not trusted to keep to its screens. Five tabs at the
- * thumb -- Home, P&L, Positions, Orders, More (history, account, market, strategies, alerts, status) -- and any
+ * thumb -- Home, P&L, Positions, History, More (orders, account, market, strategies, alerts, status) -- and any
  * trade's whole story one tap away, or one tap from a Telegram alert (`/m?trade=<id>`). The route lives in the
  * URL, so the phone's back button does what it should. Everything polls only while the screen is on, and says
  * how old it is. No trading logic runs here: the server is the one source of truth.
@@ -125,12 +125,11 @@ const TAB_ITEMS: { tab: Tab; label: string; icon: typeof Home }[] = [
   { tab: 'home', label: 'Home', icon: Home },
   { tab: 'pnl', label: 'P&L', icon: IndianRupee },
   { tab: 'positions', label: 'Positions', icon: Layers },
-  { tab: 'orders', label: 'Orders', icon: ListOrdered },
-  // Trade history beside Orders (owner, 19 Oct 2026: "out of More, in the main menu, next to Orders").
+  // Trade history in the main menu (owner, 19 Oct 2026); Orders is in More since 19 Dec 2026.
   { tab: 'history', label: 'History', icon: History },
   { tab: 'more', label: 'More', icon: Menu },
 ];
-const TAB_TITLE: Record<Tab, string> = { home: DEFAULT_DESK_NAME, pnl: 'P&L', positions: 'Positions', orders: 'Orders', history: 'Trade history', more: 'More' };
+const TAB_TITLE: Record<Tab, string> = { home: DEFAULT_DESK_NAME, pnl: 'P&L', positions: 'Positions', history: 'Trade history', more: 'More' };
 
 function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   usePrefetchTabs();
@@ -181,7 +180,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
     { enabled: known, deps: [shown, trading.map((a) => a.id).join(',')] },
   );
   const glance = usePoll(getGlance, GLANCE_MS);
-  // Orders and History counts under their tabs (22 Nov 2026), as Positions has its open count: one cheap count, every 30 s.
+  // History's count under its tab (22 Nov 2026), as Positions has its open count, and Orders' on its line in More: one cheap count, every 30 s.
   const tabCounts = usePoll(() => getTabCounts(shown === 'all' ? null : shown), 30_000, { deps: [shown] });
   // What changed since the last reading, as toasts over whatever screen is open.
   const live = useTradeToasts(status.data?.open, `${shown}|${trading.map((a) => a.id).join(',')}`);
@@ -249,11 +248,11 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
           </div>
         }
         nav={
-          <nav aria-label="Screens" className="m-nav grid grid-cols-6">
+          <nav aria-label="Screens" className="m-nav grid grid-cols-5">
             {TAB_ITEMS.map((t) => {
               const on = route.tab === t.tab;
               const badge = t.tab === 'positions' ? (s?.open.length ?? 0)
-                : t.tab === 'orders' ? (tabCounts.data?.orders ?? 0) : t.tab === 'history' ? (tabCounts.data?.closed ?? 0) : 0;
+                : t.tab === 'history' ? (tabCounts.data?.closed ?? 0) : 0;
               return (
                 <button
                   key={t.tab} type="button" aria-current={on ? 'page' : undefined} onClick={() => go({ tab: t.tab, sub: null })}
@@ -270,7 +269,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         }
       >
         {/* The Market report reads one account's orders too (29 Oct 2026: it had none of these, and read whatever was chosen elsewhere). */}
-        {trading.length > 1 && route.tab !== 'more' || (route.tab === 'more' && route.sub && ['history', 'account', 'strategies', 'report', 'ledger'].includes(route.sub) && trading.length > 1) ? (
+        {trading.length > 1 && route.tab !== 'more' || (route.tab === 'more' && route.sub && ['orders', 'history', 'account', 'strategies', 'report', 'ledger'].includes(route.sub) && trading.length > 1) ? (
           <Chips label="Accounts">
             <Chip on={shown === 'all'} onClick={() => setChoice('all')}>All accounts</Chip>
             {trading.map((a) => <Chip key={a.id} on={shown === a.id} onClick={() => setChoice(a.id)}>{a.name}</Chip>)}
@@ -293,7 +292,7 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
         {route.tab === 'home' ? <HomeScreen />
           : route.tab === 'pnl' ? <PnlScreen />
             : route.tab === 'positions' ? <PositionsScreen />
-              : route.tab === 'orders' ? <OrdersScreen />
+              : route.sub === 'orders' ? <OrdersScreen />
                 // Its own tab now; a link from before (`?tab=more&sub=history`) still opens it.
                 : route.tab === 'history' || route.sub === 'history' ? <HistoryScreen />
                   : route.sub === 'pairs' ? <SignalPairsScreen />
@@ -309,12 +308,12 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
                           : route.sub === 'settings' ? <SettingsScreen />
                           : route.sub === 'burst' ? <BurstBuyScreen />
                           : route.sub === 'burst-sell' ? <BurstSellScreen />
-                            : <MoreScreen />}
+                            : <MoreScreen orders={tabCounts.data?.orders ?? 0} />}
         </Suspense>
         </ErrorBoundary>
       </Frame>
       {route.trade && <ErrorBoundary key={route.trade} where="This trade"><Suspense fallback={null}><TradeDetail tradeId={route.trade} onClose={closeTrade} onSignedOut={onSignedOut} /></Suspense></ErrorBoundary>}
-      <Toasts toasts={live.toasts} onOpen={(t) => (t.tradeId ? openTrade(t.tradeId) : go({ tab: 'orders', sub: null }))} onDismiss={live.dismiss} />
+      <Toasts toasts={live.toasts} onOpen={(t) => (t.tradeId ? openTrade(t.tradeId) : go({ tab: 'more', sub: 'orders' }))} onDismiss={live.dismiss} />
       </PerpProvider>
     </PhoneContext.Provider>
   );

@@ -224,7 +224,7 @@ export function HomeScreen() {
         )}
       </Panel>
 
-      <Panel title="Latest order" right={<button type="button" onClick={() => p.go({ tab: 'orders' })} className="-my-[13px] inline-flex min-h-[44px] min-w-[44px] items-center justify-end border-0 bg-transparent p-0 font-[inherit] text-[12.5px] text-[var(--accent)]">All →</button>}>
+      <Panel title="Latest order" right={<button type="button" onClick={() => p.go({ tab: 'more', sub: 'orders' })} className="-my-[13px] inline-flex min-h-[44px] min-w-[44px] items-center justify-end border-0 bg-transparent p-0 font-[inherit] text-[12.5px] text-[var(--accent)]">All →</button>}>
         {!latest ? <Empty>{orders.data ? 'No order today.' : 'Reading orders…'}</Empty> : (
           <ListButton onClick={() => p.openTrade(latest.tradeId)} label="Open the latest order">
             <span className="flex items-center justify-between gap-2">

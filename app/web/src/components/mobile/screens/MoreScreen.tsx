@@ -1,4 +1,4 @@
-import { Activity, ArrowDownUp, Bell, BookOpen, Bot, CalendarRange, Gauge, Landmark, LineChart, ListChecks, Settings, TrendingDown, Zap } from 'lucide-react';
+import { Activity, ArrowDownUp, Bell, BookOpen, Bot, CalendarRange, Gauge, Landmark, LineChart, ListChecks, ListOrdered, Settings, TrendingDown, Zap } from 'lucide-react';
 import { usePhone, type Sub } from '@/components/mobile/phone-context';
 import { Panel, ListButton } from '@/components/mobile/parts';
 import { phoneAlerts } from '@/lib/phone-alerts';
@@ -7,6 +7,7 @@ import { DeskSwitch } from '@/components/mobile/DeskSwitch';
 /** More (6 Oct 2026): the screens that do not need a tab of their own, one tap each. */
 
 const ITEMS: { sub: Sub; label: string; hint: string; icon: typeof Bell }[] = [
+  { sub: 'orders', label: 'Orders', hint: 'The day\'s orders: asked, filled, cancelled, rejected', icon: ListOrdered },
   { sub: 'ledger', label: 'Ledger', hint: 'Each day\'s profit, loss and charges, checked against Delta', icon: BookOpen },
   { sub: 'pairs', label: 'Signal history pairs', hint: 'Best and worst method + time frame', icon: ArrowDownUp },
   { sub: 'report', label: 'Market report', hint: 'Each expiry day\'s market type, and the best pairs on it', icon: CalendarRange },
@@ -23,10 +24,11 @@ const ITEMS: { sub: Sub; label: string; hint: string; icon: typeof Bell }[] = [
 ];
 
 export const SUB_TITLE: Record<Sub, string> = {
-  history: 'Trade history', pairs: 'Signal pairs', report: 'Market report', price: 'Price change', pressure: 'Pressure', account: 'Account', market: 'Market', strategies: 'Strategies', 'method-log': 'Method updates', ledger: 'Ledger', alerts: 'Alerts', settings: 'Status', burst: 'Burst buy', 'burst-sell': 'Burst sell',
+  orders: 'Orders', history: 'Trade history', pairs: 'Signal pairs', report: 'Market report', price: 'Price change', pressure: 'Pressure', account: 'Account', market: 'Market', strategies: 'Strategies', 'method-log': 'Method updates', ledger: 'Ledger', alerts: 'Alerts', settings: 'Status', burst: 'Burst buy', 'burst-sell': 'Burst sell',
 };
 
-export function MoreScreen() {
+/** `orders`: today's count, as it stood under the Orders tab before the screen moved here. */
+export function MoreScreen({ orders = 0 }: { orders?: number }) {
   const p = usePhone();
   const alerts = phoneAlerts(p.status, p.glance, p.perp).length;
   return (
@@ -41,6 +43,7 @@ export function MoreScreen() {
                   <span className="min-w-0">
                     <span className="block text-[15px] font-medium">
                       {it.label}
+                      {it.sub === 'orders' && orders > 0 && <span className="ml-2 rounded-full bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">{orders}</span>}
                       {it.sub === 'alerts' && alerts > 0 && <span className="ml-2 rounded-full bg-[var(--down)] px-1.5 text-[11px] font-semibold text-white">{alerts}</span>}
                     </span>
                     <span className="line-clamp-2 text-[12.5px] leading-snug text-muted-foreground">{it.hint}</span>

@@ -7,7 +7,7 @@ import { quickPicks } from '@/lib/custom-range';
 import { todayIst } from '@/lib/report';
 
 /**
- * The phone (6 Oct 2026): signs in view only, then five tabs -- Home, P&L, Positions, Orders, More -- every one
+ * The phone (6 Oct 2026): signs in view only, then five tabs -- Home, P&L, Positions, History, More -- every one
  * reading the desk and none able to change it, and any trade's journal one tap away or one Telegram link away.
  */
 
@@ -116,6 +116,8 @@ beforeEach(() => {
 
 const signedIn = () => getMe.mockResolvedValue({ required: true, signedIn: true, username: 'desk', stage: 'full', scope: 'view' });
 const tab = (name: string) => fireEvent.click(within(screen.getByRole('navigation', { name: 'Screens' })).getByRole('button', { name: new RegExp(`^${name}`) }));
+/** Orders, opened the way it is now: More, then its line (19 Dec 2026). */
+const openOrders = async () => { tab('More'); fireEvent.click(await screen.findByRole('button', { name: /^Orders/ })); };
 
 describe('signing in', () => {
   it('[critical] asks for a view-only sign-in, and says what that means', async () => {
@@ -158,29 +160,31 @@ describe('signed in', () => {
     await waitFor(() => expect(screen.getByText('Daily loss limit').parentElement!).toHaveTextContent('Daily loss limitOff'), { timeout: 5_000 });
   });
 
-  it('[critical] trade history in the main menu, beside Orders -- not under More (19 Oct 2026)', async () => {
+  it('[critical] trade history in the main menu (19 Oct 2026); Orders under More, not in the main menu (19 Dec 2026)', async () => {
     render(<MobileApp />);
     const bar = await screen.findByRole('navigation', { name: 'Screens' });
-    expect(within(bar).getAllByRole('button').map((b) => b.textContent!.replace(/\d+$/, ''))).toEqual(['Home', 'P&L', 'Positions', 'Orders', 'History', 'More']);
+    expect(within(bar).getAllByRole('button').map((b) => b.textContent!.replace(/\d+$/, ''))).toEqual(['Home', 'P&L', 'Positions', 'History', 'More']);
     tab('More');
+    expect(await screen.findByRole('button', { name: /^Orders/ })).toBeInTheDocument();
     expect(screen.queryByText('Trade history')).toBeNull();
   });
 
-  it('[critical] the tab bar counts: open under Positions, today\'s orders under Orders, today\'s closed under History (22 Nov 2026)', async () => {
+  it('[critical] the tab bar counts: open under Positions, today\'s closed under History (22 Nov 2026); today\'s orders on their line in More', async () => {
     render(<MobileApp />);
     const bar = await screen.findByRole('navigation', { name: 'Screens' });
-    await waitFor(() => expect(within(bar).getByRole('button', { name: /^Orders/ })).toHaveTextContent('Orders1921'));
-    expect(within(bar).getByRole('button', { name: /^History/ })).toHaveTextContent('History405');
+    await waitFor(() => expect(within(bar).getByRole('button', { name: /^History/ })).toHaveTextContent('History405'));
     expect(within(bar).getByRole('button', { name: /^Positions/ })).toHaveTextContent('Positions1');
     expect(phone.getTabCounts).toHaveBeenCalledWith(null);  // "All accounts": every account's
+    tab('More');
+    expect(await screen.findByRole('button', { name: /^Orders/ })).toHaveTextContent('Orders1921');
   });
 
   it('[critical] no screen has a button that could change the desk', async () => {
     render(<MobileApp />);
     await screen.findByText('Today\'s P&L');
     const forbidden = /\b(close|cancel (the|this)|place|square|edit|add lots|delete|remove|go live|switch (on|off)|turn (on|off)|arm|disarm)\b/i;
-    for (const t of ['Home', 'P&L', 'Positions', 'Orders', 'More']) {
-      tab(t);
+    for (const t of ['Home', 'P&L', 'Positions', 'Orders', 'History', 'More']) {
+      if (t === 'Orders') { await openOrders(); await screen.findByRole('group', { name: 'Order status' }); } else tab(t);
       await waitFor(() => expect(screen.getByRole('navigation', { name: 'Screens' })).toBeInTheDocument());
       const names = screen.getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent ?? '');
       for (const n of names) expect(n, `${t}: "${n}"`).not.toMatch(forbidden);
@@ -225,7 +229,7 @@ describe('signed in', () => {
   it('Orders filters by status and counts each', async () => {
     render(<MobileApp />);
     await screen.findByText('Today\'s P&L');
-    tab('Orders');
+    await openOrders();
     const filters = await screen.findByRole('group', { name: 'Order status' });
     await waitFor(() => expect(within(filters).getByRole('button', { name: 'Rejected · 1' })).toBeInTheDocument());
     fireEvent.click(within(filters).getByRole('button', { name: 'Rejected · 1' }));
@@ -412,8 +416,7 @@ describe('P&L: a custom From and To (owner, 6 Oct 2026)', () => {
     expect(within(sheet).getByRole('status')).toHaveTextContent('7 days');
     fireEvent.click(within(sheet).getByRole('button', { name: 'Show' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Custom range' })).toBeNull());
-    // the last argument is the filters: no strategy, method or timeframe chosen, so every trade
-    await waitFor(() => expect(phone.getStats).toHaveBeenCalledWith(week.from, week.to, null, { strategies: [], methods: [], timeframes: [] }));
+    await waitFor(() => expect(phone.getStats).toHaveBeenCalledWith(week.from, week.to, null));
     expect(screen.getByRole('radio', { name: 'Custom' })).toHaveAttribute('aria-checked', 'true');
     expect(screen.getByRole('button', { name: 'Change' })).toBeInTheDocument();
   });
@@ -438,9 +441,9 @@ describe('the back button', () => {
     render(<MobileApp />);
     await screen.findByText('Today\'s P&L');
     const before = window.history.length;
-    tab('Orders');
-    await waitFor(() => expect(window.location.search).toBe('?tab=orders'));
-    tab('Orders');
+    tab('History');
+    await waitFor(() => expect(window.location.search).toBe('?tab=history'));
+    tab('History');
     expect(window.history.length).toBe(before + 1);
     tab('P&L');
     expect(window.history.length).toBe(before + 2);
@@ -451,7 +454,10 @@ describe('the route in the address', () => {
   it('reads and writes tab, sub-screen and trade, and ignores anything else', () => {
     expect(routeOf('')).toEqual({ tab: 'home', sub: null, trade: null });
     expect(routeOf('?tab=more&sub=alerts')).toEqual({ tab: 'more', sub: 'alerts', trade: null });
-    expect(routeOf('?tab=orders&sub=alerts')).toEqual({ tab: 'orders', sub: null, trade: null });
+    expect(routeOf('?tab=history&sub=alerts')).toEqual({ tab: 'history', sub: null, trade: null });
+    // Orders moved into More (19 Dec 2026): an old link still opens it
+    expect(routeOf('?tab=orders')).toEqual({ tab: 'more', sub: 'orders', trade: null });
+    expect(routeOf('?tab=orders&trade=t1')).toEqual({ tab: 'more', sub: 'orders', trade: 't1' });
     expect(routeOf('?tab=nonsense&trade=C-BTC-1')).toEqual({ tab: 'home', sub: null, trade: 'C-BTC-1' });
     expect(searchOf({ tab: 'more', sub: 'account', trade: null })).toBe('?tab=more&sub=account');
     expect(searchOf({ tab: 'home', sub: null, trade: null })).toBe('');

@@ -17,10 +17,8 @@ export const outcomeOf = (t: DayTrade): Outcome | null => (t.open ? null : t.net
 
 const money = (usd: number) => signedInr(usdToInr(usd));
 
-export function WonLost({ day, account, every, onOpen, unfiltered = false }: {
+export function WonLost({ day, account, every, onOpen }: {
   day: string; account: number | null; every: number; onOpen: (o: Outcome) => void;
-  /** The screen's strategy, method or time frame filter is on, and these are every trade of the day all the same. */
-  unfiltered?: boolean;
 }) {
   const r = usePoll(() => getLedgerDay(day, account), every, { deps: [day, account] });
   // Another day's answer, still held while this day's is asked for, is not this day's.
@@ -37,7 +35,7 @@ export function WonLost({ day, account, every, onOpen, unfiltered = false }: {
       won={{ n: won.length, usd: won.reduce((n, t) => n + t.netUsd, 0) }}
       lost={{ n: lost.length, usd: lost.reduce((n, t) => n + t.netUsd, 0) }}
       onOpen={onOpen}
-      note={`Each trade after its charges${open ? ` · ${open} still open, in neither` : ''}${unfiltered ? ' · every trade of the day, whatever the filters' : ''}. Tap one to see its trades.`}
+      note={`Each trade after its charges${open ? ` · ${open} still open, in neither` : ''}. Tap one to see its trades.`}
     />
   );
 }
