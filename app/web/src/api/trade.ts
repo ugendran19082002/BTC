@@ -17,6 +17,10 @@ import type {
 export const getTradeStatus = (account?: number | null) =>
   json<TradeStatus>(account == null ? '/api/trade/status' : `/api/trade/status?account=${account}`);
 
+/** The same with each open trade cut to its count, its mark and its alarm line (`BriefTrade`): a tenth of the size. */
+export const getBriefStatus = (account?: number | null) =>
+  json<BriefStatus>(account == null ? '/api/trade/status?view=brief' : `/api/trade/status?account=${account}&view=brief`);
+
 /** Several accounts' desks added together (lib/merge-status.ts): each asked for its own status, at once. */
 export const getStatusOfAccounts = async (accounts: readonly { id: number; name: string }[]): Promise<TradeStatus | null> =>
   mergeStatuses(await Promise.all(accounts.map(async (a) => ({ account: { id: a.id, name: a.name }, status: await getTradeStatus(a.id) }))));
@@ -27,7 +31,7 @@ export const getStatusOfAccounts = async (accounts: readonly { id: number; name:
  */
 export const getBriefOfAccounts = async (accounts: readonly { id: number; name: string }[]): Promise<BriefStatus | null> =>
   mergeStatuses(await Promise.all(accounts.map(async (a) => ({
-    account: { id: a.id, name: a.name }, status: await json<BriefStatus>(`/api/trade/status?account=${a.id}&view=brief`),
+    account: { id: a.id, name: a.name }, status: await getBriefStatus(a.id),
   }))));
 
 /**

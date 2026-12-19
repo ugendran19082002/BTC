@@ -23,10 +23,10 @@ vi.mock('@/api/session', async (orig) => ({
 const getAccounts = vi.fn();
 vi.mock('@/api/accounts', () => ({ getAccounts: () => getAccounts() }));
 const getTradeStatus = vi.fn();
-const getStatusOfAccounts = vi.fn();
+const getBriefStatus = vi.fn();
 vi.mock('@/api/trade', () => ({
   getTradeStatus: (...a: unknown[]) => getTradeStatus(...a),
-  getStatusOfAccounts: (...a: unknown[]) => getStatusOfAccounts(...a),
+  getBriefStatus: (...a: unknown[]) => getBriefStatus(...a),
 }));
 const getGlance = vi.fn();
 vi.mock('@/api/glance', () => ({ getGlance: () => getGlance() }));
@@ -38,11 +38,12 @@ vi.mock('@/api/client', async (orig) => ({
   post: (...a: unknown[]) => post(...a),
 }));
 const phone = {
-  getOrders: vi.fn(), getStats: vi.fn(), getDaysFor: vi.fn(), getActivity: vi.fn(), getTradeDetail: vi.fn(),
+  getOrders: vi.fn(), getLatestOrder: vi.fn(), getStats: vi.fn(), getDaysFor: vi.fn(), getActivity: vi.fn(), getTradeDetail: vi.fn(),
   getTelegramLog: vi.fn(), methodNames: vi.fn(), getTabCounts: vi.fn(),
 };
 vi.mock('@/api/phone', () => ({
   getOrders: (...a: unknown[]) => phone.getOrders(...a),
+  getLatestOrder: (...a: unknown[]) => phone.getLatestOrder(...a),
   getStats: (...a: unknown[]) => phone.getStats(...a),
   getDaysFor: (...a: unknown[]) => phone.getDaysFor(...a),
   getActivity: (...a: unknown[]) => phone.getActivity(...a),
@@ -97,7 +98,9 @@ beforeEach(() => {
   getGlance.mockResolvedValue(glance());
   json.mockResolvedValue({ mode: 'live', day: '2026-10-06', samples: [], stats: { nowUsd: null, min: null, max: null, maxDrawdown: null }, days: [] });
   getTradeStatus.mockResolvedValue(status([trade()]));
+  getBriefStatus.mockResolvedValue(status([trade()]));
   phone.getOrders.mockResolvedValue({ from: '', to: '', counts: {}, trades: [order(), order({ tradeId: 't2', status: 'rejected', outcome: 'Rejected: margin' })] });
+  phone.getLatestOrder.mockResolvedValue({ order: order() });
   phone.getStats.mockResolvedValue({ mode: 'live', from: '', to: '', overall: { ...emptyGroup, trades: 4, wins: 3, losses: 1, winRate: 0.75 }, byStrategy: [], byAccount: [] });
   phone.getDaysFor.mockResolvedValue({ from: '', to: '', days: [], totals: { realisedUsd: 0, chargesUsd: 0, netUsd: 0, tradingDays: 0, winDays: 0, lossDays: 0, best: null, worst: null } });
   phone.getActivity.mockResolvedValue({ today: '2026-10-06', schedulerOn: true, mode: 'live', balanceUsd: 0, spot: null, strategies: [], runs: [], signalRuns: [] });
@@ -255,11 +258,12 @@ describe('signed in', () => {
       accounts: [{ id: 1, name: 'SELL', active: true, trading: true, readable: true }, { id: 2, name: 'BUY', active: true, trading: true, readable: true }, { id: 3, name: 'OFF', active: false, readable: true }],
       max: 5, canStore: true, mode: 'live',
     });
-    getStatusOfAccounts.mockResolvedValue(status([]));
+    getTradeStatus.mockResolvedValue(status([]));
     render(<MobileApp />);
     const chips = await screen.findByRole('group', { name: 'Accounts' });
     expect(within(chips).getAllByRole('button').map((b) => b.textContent)).toEqual(['All accounts', 'SELL', 'BUY']);
-    await waitFor(() => expect(getStatusOfAccounts).toHaveBeenCalled());
+    await waitFor(() => { expect(getTradeStatus).toHaveBeenCalledWith(1); expect(getTradeStatus).toHaveBeenCalledWith(2); });
+    getTradeStatus.mockClear();
     fireEvent.click(within(chips).getByRole('button', { name: 'BUY' }));
     await waitFor(() => expect(getTradeStatus).toHaveBeenCalledWith(2));
   });
@@ -272,7 +276,7 @@ describe('signed in', () => {
     /** The rule on for the accounts named; every other read as the other tests have it. */
     const onFor = (...ids: number[]) => {
       getAccounts.mockResolvedValue({ accounts: [1, 2].map((id) => ({ id, name: id === 1 ? 'SELL' : 'BUY', active: true, trading: true, readable: true })), max: 5, canStore: true, mode: 'live' });
-      getStatusOfAccounts.mockResolvedValue(status([]));
+      getTradeStatus.mockResolvedValue(status([]));
       const other = { mode: 'live', day: '2026-10-06', samples: [], stats: { nowUsd: null, min: null, max: null, maxDrawdown: null }, days: [] };
       json.mockImplementation(async (url: string) => (url.startsWith('/api/desk/btc-level-delta') ? level(ids.includes(Number(new URLSearchParams(url.split('?')[1]).get('account')))) : other));
     };
@@ -337,7 +341,7 @@ describe('signed in', () => {
       accounts: [{ id: 1, name: 'High', active: true, trading: true, readable: true }, { id: 2, name: 'Low', active: true, trading: true, readable: true }],
       max: 5, canStore: true, mode: 'live',
     });
-    getStatusOfAccounts.mockResolvedValue(status([]));
+    getTradeStatus.mockResolvedValue(status([]));
     window.history.replaceState(null, '', '/m?tab=more&sub=report');
     render(<MobileApp />);
     const chips = await screen.findByRole('group', { name: 'Accounts' });
@@ -475,6 +479,32 @@ describe('P&L: a custom From and To (owner, 6 Oct 2026)', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog', { name: 'Custom range' })).toBeNull();
     expect(screen.getByRole('radio', { name: 'Today' })).toHaveAttribute('aria-checked', 'true');
+  });
+});
+
+describe('the trades read whole only where they are shown (19 Dec 2026)', () => {
+  it('[critical] Home and Positions read them whole; P&L, History and More read the totals, with the tab\'s count and the bell as they were; back on Positions, whole at once', async () => {
+    signedIn();
+    getTradeStatus.mockResolvedValue(status([trade({ plan: { ...trade().plan!, stopPrice: null }, onBook: { target: 1, stop: null } })]));
+    getBriefStatus.mockResolvedValue({ ...status([]), open: [{ tradeId: 't1', symbol: 'C-BTC-80000-071026', position: -100, alarm: null, updatedAt: 0, live: { unrealisedPnl: 0.2 } }] });
+    render(<MobileApp />);
+    await screen.findByText('Today\'s P&L');
+    const bar = screen.getByRole('navigation', { name: 'Screens' });
+    await waitFor(() => expect(within(bar).getByRole('button', { name: /^Positions/ })).toHaveTextContent('Positions1'));
+    const bell = within(bar).getByRole('button', { name: /^More/ }).textContent;
+    expect(bell).toMatch(/\d/); // no stop behind it: warned of
+    expect(getBriefStatus).not.toHaveBeenCalled();
+    const whole = getTradeStatus.mock.calls.length;
+    for (const t of ['P&L', 'History', 'More']) {
+      getBriefStatus.mockClear();
+      tab(t);
+      if (t === 'P&L') await waitFor(() => expect(getBriefStatus).toHaveBeenCalledWith(1));
+      expect(within(bar).getByRole('button', { name: /^Positions/ })).toHaveTextContent('Positions1');
+      expect(within(bar).getByRole('button', { name: /^More/ }).textContent).toBe(bell);
+    }
+    expect(getTradeStatus.mock.calls.length).toBe(whole);
+    tab('Positions');
+    await waitFor(() => expect(getTradeStatus.mock.calls.length).toBe(whole + 1));
   });
 });
 

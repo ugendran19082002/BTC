@@ -1,7 +1,7 @@
 import { Growing } from '@/components/ui/growing';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { json } from '@/api/client';
-import { getOrders, getStats } from '@/api/phone';
+import { getLatestOrder, getStats } from '@/api/phone';
 import { getBtcLevelDelta, getDistanceDelta, type BtcLevelDeltaSetting, type BtcLevelReading } from '@/api/desk';
 import type { MtmReport } from '@/types/report';
 import { usePoll } from '@/hooks/usePoll';
@@ -39,7 +39,7 @@ export function HomeScreen() {
   const s = p.status;
   const today = todayIst(p.now);
   const stats = usePoll(() => getStats(today, today, p.accountParam), 60_000, { deps: [today, p.accountParam] });
-  const orders = usePoll(() => getOrders(today, today, p.accountParam), 30_000, { deps: [today, p.accountParam] });
+  const orders = usePoll(() => getLatestOrder(today, p.accountParam), 30_000, { deps: [today, p.accountParam] });
   const mtm = usePoll(
     () => json<MtmReport>(p.accountParam === null ? '/api/report/mtm' : `/api/report/mtm?account=${p.accountParam}`),
     60_000, { deps: [p.accountParam] },
@@ -48,7 +48,7 @@ export function HomeScreen() {
   // If everything closed now: the server prices open trades at the ask, with the charges to close (5 Nov 2026).
   const net = s ? (s.today?.netUsd ?? (s.realisedTodayUsd ?? 0) + (s.unrealisedPnlUsd ?? 0)) : null;
   const budget = s ? lossBudget(s) : null;
-  const latest = orders.data?.trades.slice().sort((a, b) => b.openedAt - a.openedAt)[0] ?? null;
+  const latest = orders.data?.order ?? null;
   const o = stats.data?.overall;
   const g = p.glance;
   const critical = alerts.filter((a) => a.level === 'red');

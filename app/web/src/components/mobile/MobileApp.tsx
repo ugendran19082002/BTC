@@ -3,7 +3,9 @@ import { ArrowLeft, Bell, History, Home, IndianRupee, Layers, Menu, RefreshCw } 
 import { NotSignedIn } from '@/api/client';
 import { getMe, logout, type Me } from '@/api/session';
 import { getAccounts } from '@/api/accounts';
-import { getStatusOfAccounts, getTradeStatus } from '@/api/trade';
+import { getBriefStatus, getTradeStatus } from '@/api/trade';
+import { mergeStatuses } from '@/lib/merge-status';
+import { phoneStatusReader } from '@/lib/phone-status';
 import { getGlance } from '@/api/glance';
 import { getTabCounts } from '@/api/phone';
 import type { TradeStatus } from '@/types/trade';
@@ -178,10 +180,17 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   // the Account screen and Home's tiles showed the default account's rules under every account's name.
   setAccountScope(shown === 'all' ? null : shown, shown === 'all' && all.length > 0);
 
+  // Only the screens that show the trades read them whole every time; the others read the totals (lib/phone-status.ts).
+  const [readStatus] = useState(() => phoneStatusReader({ whole: getTradeStatus, brief: getBriefStatus }));
+  const light = !(route.trade !== null || route.tab === 'home' || route.tab === 'positions' || route.sub === 'alerts');
   const status = usePoll<TradeStatus | null>(
-    () => (shown !== 'all' ? getTradeStatus(shown) : trading.length <= 1 ? getTradeStatus(trading[0]?.id) : getStatusOfAccounts(trading)),
+    async () => {
+      if (shown !== 'all') return readStatus(shown, light);
+      if (trading.length <= 1) return readStatus(trading[0]?.id, light);
+      return mergeStatuses(await Promise.all(trading.map(async (a) => ({ account: { id: a.id, name: a.name }, status: await readStatus(a.id, light) }))));
+    },
     STATUS_MS,
-    { enabled: known, deps: [shown, trading.map((a) => a.id).join(',')] },
+    { enabled: known, deps: [shown, trading.map((a) => a.id).join(','), light] },
   );
   const glance = usePoll(getGlance, GLANCE_MS);
   // History's count under its tab (22 Nov 2026), as Positions has its open count, and Orders' on its line in More: one cheap count, every 30 s.

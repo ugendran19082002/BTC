@@ -112,8 +112,25 @@ export const getTabCounts = (account: number | null) =>
   json<{ day: string; orders: number; closed: number }>(withAcct('/api/trade/tab-counts', account));
 
 /** The order book, looking backwards, for IST days: every trade opened in them, with its status and outcome. */
-export const getOrders = (from: string, to: string, account: number | null, status: OrderStatus | null = null) =>
-  json<OrderHistory>(withAcct(`/api/trade/history?from=${from}&to=${to}${status ? `&status=${status}` : ''}`, account));
+export const getOrders = (from: string, to: string, account: number | null, status: OrderStatus | null = null, limit: number | null = null) =>
+  json<OrderHistory>(withAcct(`/api/trade/history?from=${from}&to=${to}${status ? `&status=${status}` : ''}${limit ? `&limit=${limit}` : ''}`, account));
+
+/** How many of the day's orders are asked for, in turn, to be sure of the last one placed. */
+export const LATEST_STEPS = [20, 100, 500] as const;
+/**
+ * The last order placed on the day, for Home's one line (19 Dec 2026): it read the day's five hundred, 60 KB every thirty
+ * seconds, to show one. The server lists the last saved first, and an order is saved when it is placed -- so one that is
+ * not in the answer was placed before the oldest save in it. Newer than that, what is shown is the last; not, more are read.
+ */
+export async function getLatestOrder(day: string, account: number | null): Promise<{ order: OrderRecord | null }> {
+  let order: OrderRecord | null = null;
+  for (const limit of LATEST_STEPS) {
+    const { trades } = await getOrders(day, day, account, null, limit);
+    order = trades.reduce<OrderRecord | null>((n, t) => (n === null || t.openedAt > n.openedAt ? t : n), null);
+    if (trades.length < limit || order!.openedAt >= Math.min(...trades.map((t) => t.updatedAt))) break;
+  }
+  return { order };
+}
 
 /** What the desk tried to send to Telegram: sent, failed, or held back as a repeat. */
 export type TelegramEntry = { id: number; at: number; key: string; status: 'sent' | 'failed' | 'repeat'; text: string; error: string | null };
