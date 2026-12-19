@@ -16,7 +16,7 @@ import type { TicketSeed } from '@/components/trade/OrderTicket';
 import { AlarmBanner } from '@/components/trade/ModeBanner';
 import { ModeSwitch } from '@/components/trade/ModeSwitch';
 import { AlertSwitch } from '@/components/trade/AlertSwitch';
-import { getStatusOfAccounts, getTradeStatus } from '@/api/trade';
+import { getBriefOfAccounts, getStatusOfAccounts, getTradeStatus } from '@/api/trade';
 import { heldLegs, heldOpenOf, type HeldLeg } from '@/lib/held';
 import { getErrors } from '@/api/errors';
 import { getAccounts } from '@/api/accounts';
@@ -457,11 +457,12 @@ export default function App() {
    * account's alone, so a loss on the BUY account never reached the one number the desk is opened to see. Asked
    * every two seconds wherever the header is; on Positions' "All accounts" the same answer is already being read
    * each second, and is used instead. With more than one account nothing is shown until the sum is known --
-   * one account's figure under the word "Today" would be a wrong figure.
+   * one account's figure under the word "Today" would be a wrong figure. The short answer since 19 Dec 2026
+   * (`getBriefOfAccounts`): the same figures without every trade's plan and fills, which no reader of it draws.
    */
   const onAllPositions = tab === 'trade' && allWanted;
   const dayPoll = usePoll(
-    () => getStatusOfAccounts(tradingList).then((status) => ({ key: tradingKey, status })),
+    () => getBriefOfAccounts(tradingList).then((status) => ({ key: tradingKey, status })),
     2_000, { enabled: signedIn === true && tradingList.length > 1 && !onAllPositions, deps: [tradingKey] },
   );
   const dayOfAll = dayPoll.data?.key === tradingKey ? dayPoll.data.status : null;

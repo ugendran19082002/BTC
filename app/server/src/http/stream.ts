@@ -20,7 +20,8 @@
  * answer is not sent, which is the whole saving.
  */
 
-export type Sink = { write(chunk: string): void };
+/** One listener. `only`: the events it asked for; absent, every event (19 Dec 2026). */
+export type Sink = { write(chunk: string): void; only?: ReadonlySet<string> };
 
 /** One SSE frame. `data` is one line of JSON, so no line splitting is needed. */
 export const sseFrame = (event: string, data: unknown): string =>
@@ -35,16 +36,30 @@ export class StreamHub {
   /** A new listener, given the current picture at once. Returns its leave. */
   add(sink: Sink): () => void {
     this.sinks.add(sink);
-    for (const frame of this.last.values()) this.write(sink, frame);
+    this.replay(sink);
     return () => { this.sinks.delete(sink); };
   }
+
+  /** The current picture again: to a new listener, and to one that had fallen behind and was skipped. */
+  replay(sink: Sink): void {
+    for (const [event, frame] of this.last) if (!sink.only || sink.only.has(event)) this.write(sink, frame);
+  }
+
+  /** Whether anyone listens for an event: what nobody hears need not be worked out. */
+  wants(event: string): boolean {
+    for (const sink of this.sinks) if (!sink.only || sink.only.has(event)) return true;
+    return false;
+  }
+
+  /** The last frame of an event let go: no longer kept up, it must not be handed to a later listener as current. */
+  forget(event: string): void { this.last.delete(event); }
 
   /** True when this was news: the frame differed from the last one sent. */
   publish(event: string, data: unknown): boolean {
     const frame = sseFrame(event, data);
     if (this.last.get(event) === frame) return false;
     this.last.set(event, frame);
-    for (const sink of this.sinks) this.write(sink, frame);
+    for (const sink of this.sinks) if (!sink.only || sink.only.has(event)) this.write(sink, frame);
     return true;
   }
 

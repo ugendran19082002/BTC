@@ -1,4 +1,4 @@
-import type { Trade } from '@/types/trade';
+import type { BriefTrade } from '@/types/trade';
 
 /**
  * The strikes you are currently short, keyed the way the board looks them up.
@@ -28,8 +28,8 @@ export const heldKey = (cp: 'C' | 'P', strike: number) => `${cp}-${strike}`;
  * nothing while that is not known yet, because one account's count on a strike is a wrong count. With one, its own.
  */
 export const heldOpenOf = (
-  tradingAccounts: number, merged: { open: Trade[] } | null | undefined, own: { open: Trade[] } | null | undefined,
-): Trade[] | undefined => (tradingAccounts > 1 ? merged?.open : own?.open);
+  tradingAccounts: number, merged: { open: BriefTrade[] } | null | undefined, own: { open: BriefTrade[] } | null | undefined,
+): BriefTrade[] | undefined => (tradingAccounts > 1 ? merged?.open : own?.open);
 
 /**
  * A symbol looks like `C-BTC-79600-090926`. Parsed rather than carried
@@ -43,7 +43,7 @@ function legOf(symbol: string): { cp: 'C' | 'P'; strike: number } | null {
   return cp && Number.isFinite(strike) ? { cp, strike } : null;
 }
 
-export function heldLegs(trades: Trade[] | undefined): Map<string, HeldLeg> {
+export function heldLegs(trades: readonly BriefTrade[] | undefined): Map<string, HeldLeg> {
   const out = new Map<string, HeldLeg>();
   for (const t of trades ?? []) {
     // Only what is actually on. A working order is not a position, and marking

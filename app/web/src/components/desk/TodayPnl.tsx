@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import type { TradeStatus } from '@/types/trade';
+import type { BriefStatus } from '@/types/trade';
 import { pnlTone, signedInr, usdToInr } from '@/lib/format';
 import { Money } from '@/components/ui/money';
 import { KV } from '@/components/ui/kv';
@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
  * priced so by the server since 5 Nov 2026, as Positions totals. Tap it for the
  * breakdown.
  */
-export function TodayPnl({ status }: { status: TradeStatus | null }) {
+export function TodayPnl({ status }: { status: BriefStatus | null }) {
   if (!status) return null;
   const booked = status.realisedTodayUsd ?? 0;
   const open = status.unrealisedPnlUsd ?? 0;

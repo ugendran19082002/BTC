@@ -1,3 +1,4 @@
+import { Growing } from '@/components/ui/growing';
 import { useMemo } from 'react';
 import { usePhone } from '@/components/mobile/phone-context';
 import { PositionCard } from '@/components/mobile/PositionCard';
@@ -288,12 +289,12 @@ export function PositionsScreen() {
           </Empty>
         </Panel>
       ) : (
-        shown.map(({ t }) => (
+        <Growing items={shown} resetKey={`${showing}|${sideOn}|${actOn}|${sorting}|${p.shown}`} render={({ t }) => (
           <PositionCard
             key={`${t.account?.id ?? ''}-${t.tradeId}`} trade={t} alarms={s.alarms} perpMark={perpMark} perpLive={p.perpLive}
             now={p.now} showAccount={p.shown === 'all'} onOpen={() => p.openTrade(t.tradeId)}
           />
-        ))
+        )} />
       )}
     </>
   );

@@ -1,3 +1,4 @@
+import { Growing } from '@/components/ui/growing';
 import { AlertTriangle, ChevronRight } from 'lucide-react';
 import { json } from '@/api/client';
 import { getOrders, getStats } from '@/api/phone';
@@ -165,7 +166,7 @@ export function HomeScreen() {
         {!s ? <Empty>Reading positions…</Empty> : s.open.length === 0 ? <Empty>No open positions, no order waiting.</Empty> : (
           <ul className="m-0 list-none divide-y divide-[var(--line-soft)] p-0" aria-label="Open positions">
             {/* Running first; an order still waiting to fill after them, in amber, with where it rests. */}
-            {[...listed].sort((a, b) => Number(isWaiting(a)) - Number(isWaiting(b))).map((t) => {
+            <Growing as="li" items={[...listed].sort((a, b) => Number(isWaiting(a)) - Number(isWaiting(b)))} resetKey={`${side}|${p.shown}`} render={(t) => {
               const r = positionRisk(t, { alarms: s.alarms, perpMark: p.perp });
               if (isWaiting(t)) {
                 const limit = t.plan?.entry.limitPrice ?? null;
@@ -218,7 +219,7 @@ export function HomeScreen() {
                   </ListButton>
                 </li>
               );
-            })}
+            }} />
           </ul>
         )}
       </Panel>

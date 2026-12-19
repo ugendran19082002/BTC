@@ -204,6 +204,13 @@ export type ExchangePosition = {
   liquidationPrice?: number | null;
 };
 
+/** An open trade as the header's short answer carries it (`GET /api/trade/status?view=brief`, 19 Dec 2026). */
+export type BriefTrade = Pick<Trade, 'tradeId' | 'symbol' | 'position' | 'alarm' | 'updatedAt' | 'account'> & {
+  live?: Pick<NonNullable<Trade['live']>, 'unrealisedPnl'>;
+};
+/** The status with each open trade cut to that: every figure is the whole answer's. A whole status is one too. */
+export type BriefStatus = Omit<TradeStatus, 'open'> & { open: BriefTrade[] };
+
 export type TradeStatus = {
   mode: 'live' | 'paper';
   live: boolean;

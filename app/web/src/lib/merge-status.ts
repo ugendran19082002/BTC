@@ -1,4 +1,4 @@
-import type { TradeStatus } from '@/types/trade';
+import type { BriefStatus, TradeStatus } from '@/types/trade';
 
 /**
  * Several accounts' desks as one (5 Oct 2026): the "All accounts" tab on Positions and on P&L.
@@ -10,23 +10,25 @@ import type { TradeStatus } from '@/types/trade';
  * its limit does not use up another's. A figure an account cannot give (Delta's wallet on paper) leaves the sum
  * out rather than counting as nothing.
  */
-export type StatusPart = { account: { id: number; name: string }; status: TradeStatus };
+export type StatusPart<S extends BriefStatus = TradeStatus> = { account: { id: number; name: string }; status: S };
 
 const sum = (xs: (number | null | undefined)[]): number => xs.reduce<number>((n, x) => n + (x ?? 0), 0);
 /** A sum only when every part has the figure: a total missing one account is a wrong total. */
 const sumAll = (xs: (number | null | undefined)[]): number | null =>
   (xs.length > 0 && xs.every((x) => x !== null && x !== undefined) ? sum(xs) : null);
 
-export function mergeStatuses(parts: readonly StatusPart[]): TradeStatus | null {
+export function mergeStatuses(parts: readonly StatusPart[]): TradeStatus | null;
+export function mergeStatuses(parts: readonly StatusPart<BriefStatus>[]): BriefStatus | null;
+export function mergeStatuses(parts: readonly StatusPart<BriefStatus>[]): BriefStatus | null {
   if (parts.length === 0) return null;
   const first = parts[0]!.status;
   const st = parts.map((p) => p.status);
-  const todayOf = (s: TradeStatus) => s.today ?? {
+  const todayOf = (s: BriefStatus) => s.today ?? {
     realisedUsd: s.realisedTodayUsd ?? 0, unrealisedUsd: s.unrealisedPnlUsd ?? 0, chargesUsd: 0,
     netUsd: (s.realisedTodayUsd ?? 0) + (s.unrealisedPnlUsd ?? 0),
   };
-  const lostOf = (s: TradeStatus) => Math.max(0, -(s.realisedTodayUsd ?? 0));
-  const totalOf = (s: TradeStatus) => (s.walletUsd != null ? s.walletUsd : null);
+  const lostOf = (s: BriefStatus) => Math.max(0, -(s.realisedTodayUsd ?? 0));
+  const totalOf = (s: BriefStatus) => (s.walletUsd != null ? s.walletUsd : null);
   // The accounts keeping a loss budget today: one with its budget switched off adds nothing to the limit or to what is left.
   const kept = st.filter((s) => s.limits.dailyLossOn !== false);
 

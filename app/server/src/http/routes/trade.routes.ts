@@ -143,6 +143,21 @@ export async function forScreens(recs: TradeRecord[]): Promise<TradeRecord[]> {
   return withEntryDeltas(await withPerpEntries(recs.map((r) => withStrategyName(r, names))));
 }
 
+/** What `briefOf` keeps of an open trade. */
+type BriefSource = { tradeId: string; symbol: string; position: number; alarm: string | null; updatedAt: number; live: { unrealisedPnl?: number | null } };
+/**
+ * The status for the desk's header: every figure as it is, each open trade only as its count, its mark on the chain and
+ * its alarm line need. The header asked for every account's whole status every two seconds -- some 1.6 MB with 1,079
+ * trades open on 19 Dec 2026 -- to show one total. The answer itself is the one already worked out; nothing more is read.
+ */
+export const briefOf = <T extends { open: BriefSource[] }>(s: T) => ({
+  ...s,
+  open: s.open.map((t) => ({
+    tradeId: t.tradeId, symbol: t.symbol, position: t.position, alarm: t.alarm, updatedAt: t.updatedAt,
+    live: { unrealisedPnl: t.live?.unrealisedPnl ?? null },
+  })),
+});
+
 /**
  * This trade's own target and stop on the book: the orders whose client ids it recorded when it placed them.
  *
@@ -468,7 +483,11 @@ export function registerTradeRoutes(app: FastifyInstance) {
    */
   svc.provideStatus(statusNow);
   // The desk now: mode, balance, positions, open trades with their live P&L, and alarms.
-  app.get('/api/trade/status', async () => svc.status());
+  // `?view=brief` (19 Dec 2026): the same answer with each open trade cut to what the desk's header reads (`briefOf`).
+  app.get('/api/trade/status', async (req) => {
+    const status = await svc.status<{ open: BriefSource[] }>();
+    return (req.query as { view?: unknown } | null)?.view === 'brief' ? briefOf(status) : status;
+  });
 
   async function statusNow() {
     const [balance, positions, wallet] = await Promise.all([

@@ -3,7 +3,7 @@ import { accountScope } from '@/lib/account-scope';
 import { getAccounts } from '@/api/accounts';
 import { mergeStatuses } from '@/lib/merge-status';
 import type {
-  AddDraft, AddPreview, ClosePreview, OrderDraft, OrderHistory, PlaceResult, PrecheckFailure, Preview, Quote, ProductSpec, Trade, TradeStatus,
+  AddDraft, AddPreview, BriefStatus, ClosePreview, OrderDraft, OrderHistory, PlaceResult, PrecheckFailure, Preview, Quote, ProductSpec, Trade, TradeStatus,
 } from '@/types/trade';
 
 /**
@@ -20,6 +20,15 @@ export const getTradeStatus = (account?: number | null) =>
 /** Several accounts' desks added together (lib/merge-status.ts): each asked for its own status, at once. */
 export const getStatusOfAccounts = async (accounts: readonly { id: number; name: string }[]): Promise<TradeStatus | null> =>
   mergeStatuses(await Promise.all(accounts.map(async (a) => ({ account: { id: a.id, name: a.name }, status: await getTradeStatus(a.id) }))));
+
+/**
+ * The same for the desk's header (19 Dec 2026): every figure, and of each open trade only what the header reads. It asks
+ * every two seconds on every screen, and the whole answer is some 400 KB an account with 275 trades open.
+ */
+export const getBriefOfAccounts = async (accounts: readonly { id: number; name: string }[]): Promise<BriefStatus | null> =>
+  mergeStatuses(await Promise.all(accounts.map(async (a) => ({
+    account: { id: a.id, name: a.name }, status: await json<BriefStatus>(`/api/trade/status?account=${a.id}&view=brief`),
+  }))));
 
 /**
  * The live figures of what the account tabs are showing: one account's own desk, or -- on "All accounts" --

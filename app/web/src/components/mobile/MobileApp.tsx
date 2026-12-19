@@ -64,7 +64,7 @@ function usePrefetchTabs() {
   }, []);
 }
 import { usePoll } from '@/hooks/usePoll';
-import { useStream } from '@/hooks/useStream';
+import { PRICE_STREAM, useStream } from '@/hooks/useStream';
 import { usePersisted } from '@/hooks/usePersisted';
 import { phoneAlerts } from '@/lib/phone-alerts';
 import { duration } from '@/lib/format';
@@ -407,7 +407,8 @@ function AlertBadge() {
  * and only when it moved or the stream came or went.
  */
 function PerpFeed({ onPerp }: { onPerp: (v: { price: number | null; live: boolean }) => void }) {
-  const stream = useStream(true);
+  // The price alone: the desk's whole status came with it every second and was thrown away (19 Dec 2026).
+  const stream = useStream(true, undefined, PRICE_STREAM);
   // Its own clock: a stream still open but no longer printing must stop counting as live without a frame to say so.
   const now = useNow(5_000);
   const live = stream.ltp !== null && now - stream.ltp.at < 30_000;

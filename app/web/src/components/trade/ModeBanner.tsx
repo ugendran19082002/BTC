@@ -1,5 +1,5 @@
 import { AlertTriangle } from 'lucide-react';
-import type { TradeStatus } from '@/types/trade';
+import type { BriefStatus } from '@/types/trade';
 import { clock } from '@/lib/format';
 
 /**
@@ -8,7 +8,7 @@ import { clock } from '@/lib/format';
  */
 
 /** A position with nothing behind it is the one thing that interrupts the page. */
-export function AlarmBanner({ status, onDismiss }: { status: TradeStatus | null; onDismiss?: () => void }) {
+export function AlarmBanner({ status, onDismiss }: { status: BriefStatus | null; onDismiss?: () => void }) {
   const naked = status?.open.filter((t) => t.alarm) ?? [];
   if (naked.length === 0) return null;
   return (

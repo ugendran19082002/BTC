@@ -59,6 +59,51 @@ test('the keep-alive is an event the page can hear, not a comment only the proxy
   assert.deepEqual(got, ['event: ping\ndata: {"at":5}\n\n']);
 });
 
+test('[critical] a listener that asked for the price alone is sent nothing else, at once or later; the others get it all', () => {
+  const hub = new StreamHub();
+  hub.publish('status', { mode: 'paper' });
+  hub.publish('ltp', { price: 1 });
+  const phone: string[] = [], desk: string[] = [];
+  const leavePhone = hub.add({ write: (c) => phone.push(c), only: new Set(['ltp']) });
+  assert.equal(hub.wants('status'), false, 'nobody hears the status: it need not be worked out');
+  const leaveDesk = hub.add({ write: (c) => desk.push(c) });
+  assert.equal(hub.wants('status'), true);
+  hub.publish('status', { mode: 'live' });
+  hub.publish('ltp', { price: 2 });
+  assert.deepEqual(phone, [sseFrame('ltp', { price: 1 }), sseFrame('ltp', { price: 2 })]);
+  assert.equal(desk.length, 4);
+  leavePhone(); leaveDesk();
+});
+
+test('[critical] an event let go is not handed to a later listener as the desk now', () => {
+  const hub = new StreamHub();
+  hub.publish('status', { mode: 'paper' });
+  hub.forget('status');
+  const got: string[] = [];
+  hub.add({ write: (c) => got.push(c) });
+  assert.deepEqual(got, []);
+  assert.equal(hub.publish('status', { mode: 'paper' }), true, 'and the next one is news again');
+});
+
+test('[critical] a phone that stops reading is skipped, not stored; caught up, it has the picture now', async () => {
+  const { BEHIND_BYTES, sinkOf } = await import('../../src/http/routes/stream.routes.js');
+  const got: string[] = [];
+  let drained = () => {};
+  const res = { writableLength: 0, write: (c: string) => { got.push(c); return true; }, on: (_: string, cb: () => void) => { drained = cb; return res; } };
+  const hub = new StreamHub();
+  hub.add(sinkOf(res as never, hub));
+  hub.publish('status', { n: 1 });
+  res.writableLength = BEHIND_BYTES + 1;
+  for (let n = 2; n < 500; n++) hub.publish('status', { n });
+  assert.equal(got.length, 1, 'nothing more held for it');
+  assert.equal(hub.size, 1, 'still a listener');
+  res.writableLength = 0;
+  drained();
+  assert.deepEqual(got.slice(1), [sseFrame('status', { n: 499 })]);
+  drained();
+  assert.equal(got.length, 2, 'once');
+});
+
 /** The route, end to end: the gate applies, and a signed-in tab gets frames. */
 const dir = mkdtempSync(join(tmpdir(), 'stream-'));
 process.env.CHAIN_DB = join(dir, 'chain.db');
@@ -124,6 +169,34 @@ test('[critical] the stream carries the perp\'s last trade and the candles in pr
   assert.equal(live.price, 81_234.5);
   assert.equal(live.side, 'buy');
   assert.deepEqual([live.bars['1m'].close, live.bars['1m'].volume], [81_234.5, 3]);
+});
+
+test('[critical] ?events=ltp: the price, and never the status, over two ticks', async () => {
+  const { eventsOf } = await import('../../src/http/routes/stream.routes.js');
+  assert.deepEqual(eventsOf({ events: 'ltp,nonsense' }), new Set(['ltp']));
+  assert.equal(eventsOf({ events: 'nonsense' }), undefined);
+  assert.equal(eventsOf({}), undefined);
+  const ctl = new AbortController();
+  const r = await fetch(`${base}/api/stream?events=ltp`, { headers: { cookie: `${COOKIE}=${encodeURIComponent('full-session-token')}` }, signal: ctl.signal });
+  assert.equal(r.status, 200);
+  let text = '';
+  setTimeout(() => ctl.abort(), 2_500);
+  try { for await (const c of r.body!) text += Buffer.from(c).toString(); } catch { /* aborted */ }
+  assert.match(text, /^retry: 2000/);
+  assert.doesNotMatch(text, /event: (status|spot|board)/);
+});
+
+test('[critical] ?view=brief: every figure of the status, each open trade cut to what the header reads', async () => {
+  const { briefOf } = await import('../../src/http/routes/trade.routes.js');
+  const trade = { tradeId: 'T', symbol: 'P-BTC-45000-191226', position: -1, alarm: 'no stop', updatedAt: 5, plan: { big: 1 }, fills: [1], live: { unrealisedPnl: 0.2, markPrice: 9 } };
+  assert.deepEqual(briefOf({ mode: 'live', today: { netUsd: 3 }, open: [trade] }), {
+    mode: 'live', today: { netUsd: 3 },
+    open: [{ tradeId: 'T', symbol: 'P-BTC-45000-191226', position: -1, alarm: 'no stop', updatedAt: 5, live: { unrealisedPnl: 0.2 } }],
+  });
+  const headers = { cookie: `${COOKIE}=${encodeURIComponent('full-session-token')}` };
+  const whole = await (await fetch(`${base}/api/trade/status`, { headers })).json() as object;
+  const brief = await (await fetch(`${base}/api/trade/status?view=brief`, { headers })).json() as object;
+  assert.deepEqual(Object.keys(brief).sort(), Object.keys(whole).sort());
 });
 
 test('[critical] a signed-in tab gets an event stream with the status in it', async () => {

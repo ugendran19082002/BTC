@@ -1,3 +1,4 @@
+import { Growing } from '@/components/ui/growing';
 import { entryWaitWords } from '@/lib/entry-wait';
 import { DeltaTag } from '@/components/trade/DeltaTag';
 import { LeverageTag } from '@/components/trade/LeverageTag';
@@ -300,7 +301,7 @@ export function PositionsCard({ trades, onChanged }: { trades: Trade[]; onChange
 
           {filteredHeld.length > 0 ? (
             <div className="flex flex-col gap-2">
-              {filteredHeld.map((t) => <PositionRow key={t.tradeId} trade={t} onChanged={onChanged} />)}
+              <Growing items={filteredHeld} resetKey={`${activeTab}|${search}`} render={(t) => <PositionRow key={t.tradeId} trade={t} onChanged={onChanged} />} />
             </div>
           ) : (
             <div className="rounded-md border border-dashed border-border py-5 text-center text-[12.5px] text-muted-foreground">

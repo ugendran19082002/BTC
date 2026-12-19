@@ -55,7 +55,10 @@ export type EventSourceLike = {
 export type EventSourceFactory = (url: string) => EventSourceLike;
 const defaultFactory: EventSourceFactory = (url) => new EventSource(url) as unknown as EventSourceLike;
 
-export function useStream(enabled: boolean, factory: EventSourceFactory = defaultFactory): StreamState {
+/** The perp's price alone (19 Dec 2026): for a screen that reads its trades by a poll, as the phone does. */
+export const PRICE_STREAM = '/api/stream?events=ltp';
+
+export function useStream(enabled: boolean, factory: EventSourceFactory = defaultFactory, url = '/api/stream'): StreamState {
   const visible = usePageVisible();
   const [state, setState] = useState<StreamState>(IDLE);
   const lastFrame = useRef<number>(0);
@@ -66,7 +69,7 @@ export function useStream(enabled: boolean, factory: EventSourceFactory = defaul
       return;
     }
     let closed = false;
-    const es = factory('/api/stream');
+    const es = factory(url);
     const heard = () => {
       lastFrame.current = Date.now();
       setState((s) => (s.live ? s : { ...s, live: true }));
@@ -115,7 +118,7 @@ export function useStream(enabled: boolean, factory: EventSourceFactory = defaul
       es.close();
       setState((s) => (s.live ? { ...s, live: false } : s));
     };
-  }, [enabled, visible, factory]);
+  }, [enabled, visible, factory, url]);
 
   return state;
 }
