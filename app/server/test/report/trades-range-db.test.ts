@@ -47,12 +47,12 @@ test('[critical] more than 5,000 trades in the range: every one of them, each on
 
 test('[critical] an old trade saved again is there once, as saved now; a deleted one is gone', async () => {
   await tradesSavedBetween(TODAY - 12 * DAY, NOW + 1_000, null, NOW);
-  await query(`UPDATE trades SET updated_at = $1, state = jsonb_set(state, '{v}', '2') WHERE trade_id = 'r-9-7'`, [NOW - 500]);
+  await query(`UPDATE trades SET updated_at = $1, state = jsonb_set(state, '{fills,0,price}', '41') WHERE trade_id = 'r-9-7'`, [NOW - 500]);
   await query(`DELETE FROM trades WHERE trade_id = 'r-11-3'`);
   const r = await tradesSavedBetween(TODAY - 12 * DAY, NOW + 1_000, null, NOW);
   assert.equal(r.records.length, 6_299);
   const again = r.records.filter((x) => (x.state as { tradeId: string }).tradeId === 'r-9-7');
   assert.equal(again.length, 1);
-  assert.equal((again[0]!.state as unknown as { v: number }).v, 2);
+  assert.equal(again[0]!.state.fills[0]!.price, 41);
   assert.ok(!ids(r).includes('r-11-3'));
 });

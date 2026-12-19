@@ -1,7 +1,6 @@
 import { after, before, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { HELD_MAX, RANGE_MAX, clearTradesRange, tradesSavedBetween, type RangeDeps } from '../../src/report/trades-range.js';
-import type { TradeRecord } from '../../src/trading/engine.js';
+import { HELD_MAX, RANGE_MAX, clearTradesRange, tradesSavedBetween, type RangeDeps, type RangeTrade } from '../../src/report/trades-range.js';
 
 /**
  * The reports' trades (owner, 4 Nov 2026: "fix all, best practice"): every trade of the range, not the newest 5,000 --
@@ -16,14 +15,14 @@ const TODAY = midnight(NOW);
 function journal(saved: { id: string; at: number; account?: number; v?: number }[]) {
   const reads: [number, number][] = [];
   let marks = 0;
-  const rec = (t: { id: string; v?: number }) => ({ plan: { tradeId: t.id }, state: { tradeId: t.id, v: t.v ?? 0 } } as unknown as TradeRecord);
-  const inRange = (from: number, to: number, account: number | null) => saved.filter((t) => t.at >= from && t.at < to && (account === null || t.account === account));
+  const rec = (t: { id: string; account?: number; v?: number }) => ({ account: t.account ?? null, plan: { tradeId: t.id }, state: { tradeId: t.id, v: t.v ?? 0 } } as unknown as RangeTrade);
+  const inRange = (from: number, to: number) => saved.filter((t) => t.at >= from && t.at < to);
   const deps: RangeDeps = {
-    read: async (from, to, limit, account) => { reads.push([from, to]); return inRange(from, to, account).sort((a, b) => b.at - a.at).slice(0, limit).map(rec); },
-    fingerprints: async (from, to, account) => {
+    read: async (from, to, limit) => { reads.push([from, to]); return inRange(from, to).sort((a, b) => b.at - a.at).slice(0, limit).map(rec); },
+    fingerprints: async (from, to) => {
       marks++;
       const out = new Map<number, { size: number; savedSum: number }>();
-      for (const t of inRange(from, to, account)) {
+      for (const t of inRange(from, to)) {
         const d = midnight(t.at), m = out.get(d) ?? { size: 0, savedSum: 0 };
         out.set(d, { size: m.size + 1, savedSum: m.savedSum + (t.at - d) });
       }
@@ -32,7 +31,7 @@ function journal(saved: { id: string; at: number; account?: number; v?: number }
   };
   return { deps, reads, marks: () => marks, saved };
 }
-const ids = (r: { records: TradeRecord[] }) => r.records.map((x) => (x.state as unknown as { tradeId: string }).tradeId);
+const ids = (r: { records: RangeTrade[] }) => r.records.map((x) => (x.state as unknown as { tradeId: string }).tradeId);
 
 beforeEach(() => clearTradesRange());
 
@@ -79,17 +78,19 @@ test('a range with no whole day before yesterday is read as it is, once, nothing
   assert.equal(j.marks(), 0);
 });
 
-test('an account\'s trades are its own, kept apart from every account\'s', async () => {
+test('[critical] an account\'s trades are its own, and every account\'s days are read once for all of them', async () => {
   const j = journal([{ id: 'one', at: TODAY - 5 * DAY, account: 1 }, { id: 'two', at: TODAY - 5 * DAY + 1, account: 2 }]);
   assert.deepEqual(ids(await tradesSavedBetween(TODAY - 6 * DAY, NOW, 1, NOW, j.deps)), ['one']);
   assert.deepEqual(ids(await tradesSavedBetween(TODAY - 6 * DAY, NOW, null, NOW, j.deps)).sort(), ['one', 'two']);
   assert.deepEqual(ids(await tradesSavedBetween(TODAY - 6 * DAY, NOW, 2, NOW, j.deps)), ['two']);
+  assert.equal(j.reads.filter(([from]) => from < TODAY - DAY).length, 1, 'the old day read once, not once an account');
 });
 
-test('[critical] more than the ceiling in a read is said; at most HELD_MAX trades kept, the days asked for last let go last', async () => {
-  // Five old days of 10,000 each: half again over what is kept.
+test('[critical] more than the ceiling in a read is said; at most the ceiling kept, the days asked for last let go last', async () => {
+  // Five old days of 10,000 each: half again over the 30,000 kept here.
   const saved = Array.from({ length: 5 }, (_, d) => Array.from({ length: 10_000 }, (_, i) => ({ id: `${d}-${i}`, at: TODAY - (d + 3) * DAY + i }))).flat();
   const j = journal(saved);
+  j.deps.heldMax = 30_000;
   const r = await tradesSavedBetween(TODAY - 8 * DAY, NOW, null, NOW, j.deps);
   assert.equal(r.records.length, 50_000);
   assert.equal(r.truncated, false);
@@ -98,7 +99,7 @@ test('[critical] more than the ceiling in a read is said; at most HELD_MAX trade
   const before = j.reads.length;
   await tradesSavedBetween(TODAY - 4 * DAY, NOW, null, NOW, j.deps);
   assert.equal(j.reads.length - before, 1, 'the two kept, only yesterday-to-now read');
-  assert.ok(HELD_MAX >= 20_000);
+  assert.ok(HELD_MAX >= 90 * 2_500, 'ninety days at the desk\'s busiest are all kept');
   // A read that comes back full says so.
   const full = journal(Array.from({ length: RANGE_MAX + 5 }, (_, i) => ({ id: `f${i}`, at: NOW - 10 - (i % 1000) })));
   assert.equal((await tradesSavedBetween(TODAY, NOW, null, NOW, full.deps)).truncated, true);

@@ -1,7 +1,19 @@
 import { istDate } from '../strategy/schedule.js';
 import { fillChargesUsd } from './charges.js';
 import { isExit, isLong, recompute } from './machine.js';
-import type { TradeRecord } from './engine.js';
+import type { TradePlan } from './engine.js';
+import type { Fill, TradeState } from './types.js';
+
+/**
+ * What these figures are worked from, and nothing else of a trade (19 Dec 2026): the reports read and keep tens of
+ * thousands of trades, and a trade's whole plan and state are several times this. A `TradeRecord` is one too.
+ */
+export type PnlTrade = {
+  plan: Pick<TradePlan, 'strategyId' | 'strategyName' | 'accountId'> & { signal?: Pick<NonNullable<TradePlan['signal']>, 'method' | 'mode' | 'tf' | 'n' | 'name'> };
+  state: Pick<TradeState, 'tradeId' | 'optionSide' | 'contractValue' | 'position'> & { fills: Omit<Fill, 'orderId'>[] };
+};
+/** The trade's averages from its fills: `recompute` reads the fills and the contract value alone. */
+const averaged = (s: PnlTrade['state']): TradeState => recompute(s as TradeState);
 
 /**
  * The record as a calendar, and a day as a line.
@@ -61,7 +73,7 @@ export type DaysReport = {
 };
 
 export function daysReport(
-  records: readonly TradeRecord[],
+  records: readonly PnlTrade[],
   o: { from: string; to: string; spot: number | null },
 ): DaysReport {
   const byDay = new Map<string, { realised: number; profit: number; loss: number; charges: number; trades: Set<string> }>();
@@ -72,7 +84,7 @@ export function daysReport(
   };
 
   for (const rec of records) {
-    const s = recompute(rec.state);
+    const s = averaged(rec.state);
     const cv = s.contractValue ?? 0.001;
     const entryAvg = s.entryAvgPrice;
     /*
@@ -202,8 +214,8 @@ export const TF_ORDER = ['3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', 'cha
 export const pairKey = (s: { method: string; mode: 'mtf' | 'single'; tf: string }) => `${s.method}|${s.mode}|${s.tf}`;
 
 /** One closed trade's day and money, or null for a trade still open (or never filled). */
-export function closedNet(rec: TradeRecord, spot: number | null): { day: string; netUsd: number; at: number; bookedUsd: number; chargesUsd: number } | null {
-  const s = recompute(rec.state);
+export function closedNet(rec: PnlTrade, spot: number | null): { day: string; netUsd: number; at: number; bookedUsd: number; chargesUsd: number } | null {
+  const s = averaged(rec.state);
   const exits = s.fills.filter((f) => isExit(f.role));
   if (s.position !== 0 || exits.length === 0 || s.entryAvgPrice === null) return null;
   const cv = s.contractValue ?? 0.001;
@@ -242,17 +254,17 @@ function groupOf(key: string, nets: readonly number[]): TradeStatsGroup {
 }
 
 /** The strategy a trade is counted under: its strategy's id, or `manual` for one nobody scheduled. */
-const strategyKeyOf = (rec: TradeRecord): string => rec.plan.strategyId ?? 'manual';
+const strategyKeyOf = (rec: PnlTrade): string => rec.plan.strategyId ?? 'manual';
 
 /** Only the trades of the strategies named (8 Oct 2026, the phone's strategy filter); null or none named is every trade. */
-export function ofStrategies<T extends TradeRecord>(records: readonly T[], keys: readonly string[] | null): readonly T[] {
+export function ofStrategies<T extends PnlTrade>(records: readonly T[], keys: readonly string[] | null): readonly T[] {
   if (!keys || keys.length === 0) return records;
   const wanted = new Set(keys);
   return records.filter((rec) => wanted.has(strategyKeyOf(rec)));
 }
 
 /** Only the signal trades of the entry methods named (8 Oct 2026, the phone's method filter); null or none named is every trade, signal or not. */
-export function ofMethods<T extends TradeRecord>(records: readonly T[], methods: readonly string[] | null): readonly T[] {
+export function ofMethods<T extends PnlTrade>(records: readonly T[], methods: readonly string[] | null): readonly T[] {
   if (!methods || methods.length === 0) return records;
   const wanted = new Set(methods);
   return records.filter((rec) => rec.plan.signal?.method !== undefined && wanted.has(rec.plan.signal.method));
@@ -262,18 +274,18 @@ export function ofMethods<T extends TradeRecord>(records: readonly T[], methods:
 export const CHAIN_KEY = 'chain';
 
 /** The timeframe a signal trade was read on, as the filter names it: its timeframe, or `chain` with the timeframe chain. Null with no signal. */
-const timeframeKeyOf = (rec: TradeRecord): string | null =>
+const timeframeKeyOf = (rec: PnlTrade): string | null =>
   (rec.plan.signal ? (rec.plan.signal.mode === 'mtf' ? CHAIN_KEY : rec.plan.signal.tf) : null);
 
 /** Only the signal trades read on the timeframes named, `chain` being the timeframe chain (8 Oct 2026, the phone's timeframe filter); null or none named is every trade. */
-export function ofTimeframes<T extends TradeRecord>(records: readonly T[], keys: readonly string[] | null): readonly T[] {
+export function ofTimeframes<T extends PnlTrade>(records: readonly T[], keys: readonly string[] | null): readonly T[] {
   if (!keys || keys.length === 0) return records;
   const wanted = new Set(keys);
   return records.filter((rec) => { const k = timeframeKeyOf(rec); return k !== null && wanted.has(k); });
 }
 
 export function tradeStats(
-  records: readonly TradeRecord[],
+  records: readonly PnlTrade[],
   o: { from: string; to: string; spot: number | null },
 ): TradeStats {
   const all: number[] = [];
@@ -293,7 +305,7 @@ export function tradeStats(
     push(byStrategy, strategyKeyOf(rec), c.netUsd);
     push(byAccount, rec.plan.accountId == null ? 'none' : String(rec.plan.accountId), c.netUsd);
     push(byOption, rec.state.optionSide, c.netUsd);
-    push(byAction, isLong(rec.state) ? 'buy' : 'sell', c.netUsd);
+    push(byAction, isLong(rec.state as TradeState) ? 'buy' : 'sell', c.netUsd);
     if (rec.plan.signal?.method) {
       push(byMethod, rec.plan.signal.method, c.netUsd);
       push(byPair, pairKey(rec.plan.signal), c.netUsd);

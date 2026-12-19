@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { journal, tradingService } from '../../trading/service.js';
-import { tradesSavedBetween } from '../../report/trades-range.js';
-import { CHAIN_KEY, daysCsv, combineMtm, daysReport, mtmStats, ofMethods, ofStrategies, ofTimeframes, tradeStats, type TradeStatsGroup } from '../../trading/pnl-history.js';
+import { pnlDays, pnlStats } from '../../report/pnl-run.js';
+import type { PnlAsk } from '../../report/pnl-work.js';
+import { CHAIN_KEY, daysCsv, combineMtm, mtmStats, type TradeStatsGroup } from '../../trading/pnl-history.js';
 import { strategyStore } from './strategy.routes.js';
 import { brokerAccounts } from '../../delta/accounts.js';
 import { istDate } from '../../strategy/schedule.js';
@@ -32,11 +33,6 @@ import { sessionDayOf } from '../../report/market-day.js';
  */
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /**
- * The trades of a report's range: saved from two days before it to two after -- a trade opened the evening before and
- * closed inside it is inside it, and it is fills that decide, not rows -- every one of them, of the account named or all
- * (`tradesSavedBetween`; at most 5,000, newest first, until 4 Nov 2026, so a week lost its older half).
- */
-/**
  * The P&L days and the trade statistics, each answer kept ten seconds and worked once for every request asking the same
  * at the same time (4 Nov 2026). Under a heavy mix -- twenty at once, every screen's question -- each phone and tab
  * worked the thirty days' 17,000 trades again for itself, on the thread the desk trades on: the loop held up to 0.44 s,
@@ -47,8 +43,6 @@ export const REPORT_HOLD_MS = 10_000;
 // The clock read each time, not taken once: a test's clock reaches it.
 const reportHeld = ttlCache<unknown>(REPORT_HOLD_MS, () => Date.now());
 
-const savedAround = (r: { from: string; to: string }, q: unknown) =>
-  tradesSavedBetween(Date.parse(r.from) - 2 * 86_400_000, Date.parse(r.to) + 2 * 86_400_000, accountOf(q as Record<string, unknown>));
 const ninetyDaysAgo = (now: number) => istDate(now - 90 * 86_400_000);
 
 /** A range, checked. Defaults to the last ninety days ending today. */
@@ -73,12 +67,9 @@ function listOf(q: unknown, name: 'strategy' | 'method' | 'tf'): string[] | null
 const strategiesOf = (q: unknown) => listOf(q, 'strategy');
 const methodsOf = (q: unknown) => listOf(q, 'method');
 const timeframesOf = (q: unknown) => listOf(q, 'tf');
-/** The trades a request is about: the strategies it names, the entry methods and the timeframes. `but` leaves one of the three out, for that filter's own list. */
-const chosenOf = <T extends Parameters<typeof ofStrategies>[0][number]>(records: readonly T[], q: unknown, but?: 'strategy' | 'method' | 'tf') =>
-  ofTimeframes(
-    ofMethods(ofStrategies(records, but === 'strategy' ? null : strategiesOf(q)), but === 'method' ? null : methodsOf(q)),
-    but === 'tf' ? null : timeframesOf(q),
-  );
+/** What a request is about: its days, the account it names, and the strategies, entry methods and timeframes. */
+const askOf = (r: { from: string; to: string }, q: unknown, spot: number | null): PnlAsk =>
+  ({ ...r, account: accountOf(q as Record<string, unknown>), spot, strategies: strategiesOf(q), methods: methodsOf(q), tfs: timeframesOf(q) });
 /** The desk's timeframes in their own order, the chain last: how the timeframe list is sorted. */
 const TF_ORDER = ['1m', '3m', '5m', '10m', '15m', '30m', '1h', '2h', '4h', CHAIN_KEY];
 
@@ -165,21 +156,17 @@ export function registerReportRoutes(app: FastifyInstance) {
     // From a day before the range: a trade opened the evening before and
     // closed inside it is inside it, and it is fills that decide, not rows.
     // From the whole journal, by the account named (none: every account's): an account with no desk still has its record.
-    return reportHeld(req.url, async () => {
-      const range = await savedAround(r, req.query);
-      const records = chosenOf(range.records, req.query);
-      return { mode: svc.mode, ...daysReport(records, { ...r, spot: svc.spot }), truncated: range.truncated };
-    });
+    return reportHeld(req.url, async () => ({ mode: svc.mode, ...await pnlDays(askOf(r, req.query, svc.spot)) }));
   });
 
   // The P&L calendar as a spreadsheet that opens cleanly in Excel.
   app.get('/api/report/days.csv', async (req, reply) => {
     const r = rangeOf((req.query ?? {}) as { from?: unknown; to?: unknown });
     if (typeof r === 'string') return refuse(reply, 400, { error: r });
-    const records = chosenOf((await savedAround(r, req.query)).records, req.query);
+    const days = await pnlDays(askOf(r, req.query, svc.spot));
     reply.header('Content-Type', 'text/csv; charset=utf-8');
     reply.header('Content-Disposition', `attachment; filename="pnl-${r.from}-to-${r.to}.csv"`);
-    return daysCsv(daysReport(records, { ...r, spot: svc.spot }));
+    return daysCsv(days);
   });
 
   /**
@@ -202,19 +189,11 @@ export function registerReportRoutes(app: FastifyInstance) {
     if (typeof r === 'string') return refuse(reply, 400, { error: r });
     // One answer for ten seconds, and one working at a time for the same question (`REPORT_HOLD_MS`).
     return reportHeld(req.url, async () => {
-      const range = await savedAround(r, req.query);
-      const every = range.records;
-      const asked = strategiesOf(req.query);
-      const askedMethods = methodsOf(req.query);
-      const askedTfs = timeframesOf(req.query);
-      const records = chosenOf(every, req.query);
-      const stats = tradeStats(records, { ...r, spot: svc.spot });
+      const asked = askOf(r, req.query, svc.spot);
+      const worked = await pnlStats(asked);
       // A deleted strategy keeps the name its trades were placed under.
-      const strategyNames = new Map<string, string>();
-      for (const rec of every) if (rec.plan.strategyId && rec.plan.strategyName) strategyNames.set(rec.plan.strategyId, rec.plan.strategyName);
+      const { stats, strategyNames, methodNames } = worked;
       for (const x of await strategyStore().all().catch(() => [])) strategyNames.set(x.id, x.name);
-      const methodNames = new Map<string, string>();
-      for (const rec of every) if (rec.plan.signal) methodNames.set(rec.plan.signal.method, `#${rec.plan.signal.n} ${rec.plan.signal.name}`);
       const accountNames = new Map<string, string>();
       try { for (const a of brokerAccounts().list()) accountNames.set(String(a.id), a.name); } catch { /* none set up */ }
       const named = (g: TradeStatsGroup, name: string) => ({ ...g, name });
@@ -224,20 +203,17 @@ export function registerReportRoutes(app: FastifyInstance) {
         ...groups.map((g) => ({ key: g.key, name: name(g.key), trades: g.trades, netUsd: g.netUsd })),
         ...(chosen ?? []).filter((k) => !groups.some((g) => g.key === k)).map((k) => ({ key: k, name: name(k), trades: 0, netUsd: 0 })),
       ];
-      // With nothing chosen every list is of every trade, which `stats` already is.
-      const any = asked !== null || askedMethods !== null || askedTfs !== null;
-      const leaving = (but: 'strategy' | 'method' | 'tf') => (any ? tradeStats(chosenOf(every, req.query, but), { ...r, spot: svc.spot }) : stats);
-      const strategies = choices(leaving('strategy').byStrategy, asked, strategyName);
-      const methods = choices(leaving('method').byMethod, askedMethods, (key) => methodNames.get(key) ?? key);
+      const strategies = choices(worked.strategies, asked.strategies, strategyName);
+      const methods = choices(worked.methods, asked.methods, (key) => methodNames.get(key) ?? key);
       const place = (key: string) => { const i = TF_ORDER.indexOf(key); return i === -1 ? TF_ORDER.length : i; };
-      const timeframes = choices(leaving('tf').byTimeframe, askedTfs, (key) => (key === CHAIN_KEY ? 'With timeframe chain' : key))
+      const timeframes = choices(worked.timeframes, asked.tfs, (key) => (key === CHAIN_KEY ? 'With timeframe chain' : key))
         .sort((a, b) => place(a.key) - place(b.key) || a.key.localeCompare(b.key));
       return {
         mode: svc.mode,
         from: stats.from,
         to: stats.to,
         // More than `RANGE_MAX` trades saved in the range: the figures are of the newest that many (4 Nov 2026).
-        truncated: range.truncated,
+        truncated: worked.truncated,
         overall: stats.overall,
         strategies,
         methods,

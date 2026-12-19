@@ -1,6 +1,5 @@
 import { rows } from '../db/pool.js';
-import { journal } from '../trading/service.js';
-import type { TradeRecord } from '../trading/engine.js';
+import type { PnlTrade } from '../trading/pnl-history.js';
 
 /**
  * The journal's trades over a range of days, for the reports -- every one of them, and quickly (owner, 4 Nov 2026: "fix
@@ -18,38 +17,71 @@ import type { TradeRecord } from '../trading/engine.js';
  * trades each day holds, and the sum of their save times -- and reads again any that moved: a trade saved since, one
  * deleted, a restore. Today and yesterday are read every time. At most `HELD_MAX` trades kept, the least recently asked
  * for let go first.
+ *
+ * From 19 Dec 2026 a trade is read as the figures need it (`PnlTrade`: its fills, and what it is counted under), and every account's
+ * together -- an account's is the same read, narrowed -- so ninety days, 135,000 trades by then, are all kept: with 30,000
+ * kept, each open of them read the other 100,000 again. Worked in the reports' thread (`pnl-run.ts`).
  */
 
 /** The most trades one range reads: as `/api/trade/closed` (`CLOSED_MAX`). */
 export const RANGE_MAX = 100_000;
-/** The most trades kept between reads, across every day and account: ~1.7 KB of JSON each, so a few hundred MB at most. */
-export const HELD_MAX = 30_000;
+/** The most trades kept between reads: under a kilobyte each. */
+export const HELD_MAX = 250_000;
 const DAY_MS = 86_400_000;
 const IST_MS = 5.5 * 3_600_000;
 /** The IST midnight on or before a moment. */
-const dayOf = (ms: number) => Math.floor((ms + IST_MS) / DAY_MS) * DAY_MS - IST_MS;
+export const dayOf = (ms: number) => Math.floor((ms + IST_MS) / DAY_MS) * DAY_MS - IST_MS;
 
-type Day = { size: number; savedSum: number; records: TradeRecord[]; truncated: boolean };
-const held = new Map<string, Day>();
+/** A trade as the reports keep it, with the broker account it was placed on. */
+export type RangeTrade = PnlTrade & { account: number | null };
+type Day = { size: number; savedSum: number; records: RangeTrade[]; truncated: boolean };
+const held = new Map<number, Day>();
 let heldCount = 0;
-const keyOf = (account: number | null, day: number) => `${account ?? 'all'}|${day}`;
 
 export type RangeDeps = {
-  /** The journal's trades saved in [from, to), newest first, at most `limit` (`TradeStore.between`, no events). */
-  read: (fromMs: number, toMs: number, limit: number, account: number | null) => Promise<TradeRecord[]>;
+  /** The journal's trades saved in [from, to), newest first, at most `limit`. */
+  read: (fromMs: number, toMs: number, limit: number) => Promise<RangeTrade[]>;
   /** Each IST day's count and sum of save times in [from, to): what a kept day is checked against. */
-  fingerprints: (fromMs: number, toMs: number, account: number | null) => Promise<Map<number, { size: number; savedSum: number }>>;
+  fingerprints: (fromMs: number, toMs: number) => Promise<Map<number, { size: number; savedSum: number }>>;
+  /** Another ceiling than `HELD_MAX`, for a test. */
+  heldMax?: number;
 };
 
+type Row = {
+  id: string; account: number | null; sid: string | null; sname: string | null; pacc: number | null;
+  method: string | null; mode: 'mtf' | 'single'; tf: string; n: number; name: string;
+  side: RangeTrade['state']['optionSide']; cv: number | null; position: number | null; fills: RangeTrade['state']['fills'] | null;
+};
+/** The same few hundred names on every trade, kept once each. */
+const names = new Map<string, string>();
+const once = <T extends string>(s: T): T => { const k = names.get(s); if (k !== undefined) return k as T; if (names.size < 5_000) names.set(s, s); return s; };
+const tradeOf = (r: Row): RangeTrade => ({
+  account: r.account,
+  plan: {
+    ...(r.sid === null ? {} : { strategyId: once(r.sid) }),
+    ...(r.sname === null ? {} : { strategyName: once(r.sname) }),
+    ...(r.pacc === null ? {} : { accountId: r.pacc }),
+    ...(r.method === null ? {} : { signal: { method: once(r.method), mode: once(r.mode), tf: once(r.tf), n: r.n, name: once(r.name) } }),
+  } as RangeTrade['plan'],
+  state: {
+    tradeId: r.id, optionSide: once(r.side), position: r.position ?? 0,
+    ...(r.cv === null ? {} : { contractValue: r.cv }),
+    fills: (r.fills ?? []).map((f) => ({ role: once(f.role), side: once(f.side), size: f.size, price: f.price, ts: f.ts })),
+  } as RangeTrade['state'],
+});
+
 const defaultDeps: RangeDeps = {
-  // Each trade's state and plan, never its journal of events: not read (10 Oct 2026, half a 30-day report's time).
-  read: (from, to, limit, account) => journal().between(from, to, limit, account, { events: false }),
-  fingerprints: async (from, to, account) => {
+  read: async (from, to, limit) => (await rows<Row>(
+    `SELECT trade_id AS id, broker_account_id AS account, plan->>'strategyId' AS sid, plan->>'strategyName' AS sname, plan->'accountId' AS pacc,
+            plan->'signal'->>'method' AS method, plan->'signal'->>'mode' AS mode, plan->'signal'->>'tf' AS tf, plan->'signal'->'n' AS n, plan->'signal'->>'name' AS name,
+            state->>'optionSide' AS side, state->'contractValue' AS cv, state->'position' AS position, state->'fills' AS fills
+       FROM trades WHERE updated_at >= $1 AND updated_at < $2 ORDER BY updated_at DESC LIMIT $3`, [from, to, limit])).map(tradeOf),
+  fingerprints: async (from, to) => {
     const found = await rows<{ day: string; n: string; s: string }>(
       // The save times within their day, summed: a day's sum of whole epoch times would pass 2^53 in Number.
       `SELECT floor((updated_at + $3) / $4) * $4 - $3 AS day, count(*) AS n, sum((updated_at + $3) % $4) AS s FROM trades
-        WHERE updated_at >= $1 AND updated_at < $2 AND ($5::bigint IS NULL OR broker_account_id = $5) GROUP BY 1`,
-      [from, to, IST_MS, DAY_MS, account]);
+        WHERE updated_at >= $1 AND updated_at < $2 GROUP BY 1`,
+      [from, to, IST_MS, DAY_MS]);
     return new Map(found.map((r) => [Number(r.day), { size: Number(r.n), savedSum: Number(r.s) }]));
   },
 };
@@ -61,7 +93,7 @@ export function clearTradesRange(): void { held.clear(); heldCount = 0; }
  * Every trade saved in [from, to) -- of one account, or all of them with none -- newest day first, and whether any
  * day held more than `RANGE_MAX`.
  */
-export async function tradesSavedBetween(fromMs: number, toMs: number, account: number | null, now = Date.now(), deps: RangeDeps = defaultDeps): Promise<{ records: TradeRecord[]; truncated: boolean }> {
+export async function tradesSavedBetween(fromMs: number, toMs: number, account: number | null, now = Date.now(), deps: RangeDeps = defaultDeps): Promise<{ records: RangeTrade[]; truncated: boolean }> {
   // Kept: whole days that ended before yesterday began. Everything from yesterday on is read as it is now.
   const keepBefore = Math.min(toMs, dayOf(now) - DAY_MS);
   const days: number[] = [];
@@ -72,34 +104,35 @@ export async function tradesSavedBetween(fromMs: number, toMs: number, account: 
 
   const kept: Day[] = [];
   if (days.length) {
-    const marks = await deps.fingerprints(days[0]!, days[days.length - 1]! + DAY_MS, account);
+    const marks = await deps.fingerprints(days[0]!, days[days.length - 1]! + DAY_MS);
     for (const d of days) {
-      const key = keyOf(account, d);
       const mark = marks.get(d) ?? { size: 0, savedSum: 0 };
-      let day = held.get(key);
+      let day = held.get(d);
       if (!day || day.size !== mark.size || day.savedSum !== mark.savedSum) {
-        if (day) { heldCount -= day.records.length; held.delete(key); }
-        const records = mark.size === 0 ? [] : await deps.read(d, d + DAY_MS, RANGE_MAX, account);
+        if (day) { heldCount -= day.records.length; held.delete(d); }
+        const records = mark.size === 0 ? [] : await deps.read(d, d + DAY_MS, RANGE_MAX);
         // Marked with what was asked: a trade saved between the two reads makes the next read read the day again.
         day = { size: mark.size, savedSum: mark.savedSum, records, truncated: records.length >= RANGE_MAX };
         heldCount += records.length;
       } else {
-        held.delete(key); // to the back of the line: the most recently asked for is let go last
+        held.delete(d); // to the back of the line: the most recently asked for is let go last
       }
-      held.set(key, day);
+      held.set(d, day);
       kept.push(day);
     }
     for (const [k, d] of held) {
-      if (heldCount <= HELD_MAX) break;
-      if (days.some((x) => keyOf(account, x) === k)) continue;
+      if (heldCount <= (deps.heldMax ?? HELD_MAX)) break;
+      if (days.includes(k)) continue;
       held.delete(k); heldCount -= d.records.length;
     }
   }
-  const live = fromMs < keptFrom ? await deps.read(fromMs, keptFrom, RANGE_MAX, account) : [];
-  const recent = liveFrom < toMs ? await deps.read(liveFrom, toMs, RANGE_MAX, account) : [];
+  const live = fromMs < keptFrom ? await deps.read(fromMs, keptFrom, RANGE_MAX) : [];
+  const recent = liveFrom < toMs ? await deps.read(liveFrom, toMs, RANGE_MAX) : [];
   // Newest first, as the journal answers: the days from yesterday on, then the kept days newest first, then any part day.
-  const records = [...recent];
-  for (let i = kept.length - 1; i >= 0; i--) records.push(...kept[i]!.records);
-  records.push(...live);
+  const records: RangeTrade[] = [];
+  const take = (found: readonly RangeTrade[]) => { for (const r of found) if (account === null || r.account === account) records.push(r); };
+  take(recent);
+  for (let i = kept.length - 1; i >= 0; i--) take(kept[i]!.records);
+  take(live);
   return { records, truncated: recent.length >= RANGE_MAX || live.length >= RANGE_MAX || kept.some((d) => d.truncated) };
 }

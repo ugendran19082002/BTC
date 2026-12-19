@@ -90,7 +90,7 @@ async function readDays(days: readonly string[]): Promise<Map<string, RealTrade[
     const day = dayOfTradeId(x.trade_id);
     if (!day || !out.has(day) || x.account === null) continue;
     const st = x.state;
-    const net = closedNet({ state: st, plan: {} as TradeRecord['plan'], events: [] }, typeof st.perpEntry === 'number' ? st.perpEntry : null);
+    const net = closedNet({ state: st, plan: {} as TradeRecord['plan'] }, typeof st.perpEntry === 'number' ? st.perpEntry : null);
     if (!net) continue;
     const entries = st.fills.filter((f) => f.role === 'entry');
     const exits = st.fills.filter((f) => f.role !== 'entry');

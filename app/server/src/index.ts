@@ -36,6 +36,8 @@ import { noteError } from './observability/errors.js';
 import { entryRecord, entrySchema, gradeSetups, onSetupFilled, recordSetups } from './entry/paper.js';
 import { gatesSchema } from './entry/gates.js';
 import { alertSettings, alertsSchema, sendEntryAlert, wanted } from './entry/alerts.js';
+import { istDate } from './strategy/schedule.js';
+import { usePnlThread, warmPnl } from './report/pnl-run.js';
 import { readsOf, useReadsThread } from './entry/reads-run.js';
 import { startMinuteLog } from './observability/minute-log.js';
 import { telegramLogSchema } from './notify/telegram-log.js';
@@ -302,6 +304,14 @@ setTimeout(recordBoardNow, 25_000).unref();
 useBacktestThread((message) => noteError({ source: 'server', level: 'warn', where: 'signal-backtest', message }));
 // And the minute's signals in a thread of their own (entry/reads-run.ts): every method on every timeframe held this one.
 useReadsThread((message) => noteError({ source: 'server', level: 'warn', where: 'signal-reads', message }));
+// And the P&L days, the statistics and the strategies' money in one more (report/pnl-run.ts): ninety days are 135,000 trades.
+usePnlThread((message) => noteError({ source: 'server', level: 'warn', where: 'pnl-reports', message }));
+// Their ninety days read half a minute after the start, once the desk has its open trades back, so the first P&L screen does not wait.
+setTimeout(() => {
+  const now = Date.now();
+  warmPnl({ now, dayFrom: sessionOf(sessionDayOf(now)).from, from: istDate(now - 90 * 86_400_000), to: istDate(now) })
+    .catch((e: Error) => noteError({ source: 'server', level: 'warn', where: 'pnl-reports', message: `the P&L days were not read ahead: ${e.message}` }));
+}, 30_000).unref();
 /*
  * And its first answer is got ready before anyone asks: the screen's own opening question -- since the report's
  * first day, the desk's rules -- three minutes after the start, in that thread. Reading a fortnight of days a

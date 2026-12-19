@@ -294,7 +294,7 @@ async function orderCells(days: readonly string[], now: number, spot: number | n
       const cell = by.get(key) ?? { day, method: sig.method, mode: sig.mode, tf: sig.tf, strategy, account, min, tot: zeroTot() };
       by.set(key, cell);
       const t = cell.tot;
-      const closed = closedNet({ plan: x.plan, state: x.state, events: [] }, spot);
+      const closed = closedNet({ plan: x.plan, state: x.state }, spot);
       if (!closed) { if (x.state.position !== 0) t.open += 1; continue; }
       const net = closed.netUsd;
       t.n += 1; t.net += net;
