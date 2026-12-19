@@ -597,12 +597,6 @@ export type SignalRule = {
    */
   action?: SignalAction;
   /**
-   * The methods picked again every day by their own record (owner, 16 Oct 2026: "daily, a time chosen, the
-   * methods picked by a win %, auto update on and off in the signal strategy form"). Absent or off: the list is
-   * the owner's own, as before. See strategy/auto-methods.ts.
-   */
-  autoMethods?: AutoMethods | null;
-  /**
    * The strike's delta by how volatile it is at each signal (owner, 17 Oct 2026: "delta by volatility in the signal
    * strategy form, as the backtest has it -- by ATR 2h or by ATM IV, one at a time, ATM IV to begin with"). Absent or
    * off: the strategy's own delta, as before. See `DeltaByVol`.
@@ -668,77 +662,9 @@ export function deltaByVolProblems(a: unknown): string[] {
   }
   return bad;
 }
-/**
- * Once a day at `at` (IST), each method's record as options under this strategy's rules over the last `days`
- * finished expiry days; the ones that won `winPct`% or more of at least `minTrades` trades become the list.
- * Measured on 16 Oct 2026 (8-15 Oct, picked each day from the days before): win 75% re-picked daily made the
- * most, every day re-picked beat once a week, and "every method" lost the most.
- */
-export type AutoMethods = {
-  on: boolean;
-  /** IST 'HH:MM'. After the 5:30 PM settle, so the day just ended counts. */
-  at: string;
-  winPct: number;
-  minTrades: number;
-  days: number;
-  /**
-   * Methods the pick never chooses, however they did (owner, 18 Oct 2026: "an exclude option -- what I select there
-   * must not be chosen; on and off; on, at least one picked"). Off keeps the methods ticked for the next time it is on.
-   */
-  exclude?: AutoExclude | null;
-  /**
-   * Methods always in the list, however they did (owner, 3 Nov 2026: "auto methods kula ipa exclude iruku ana include
-   * ila -- atha implement panunum"): Exclude's other half -- on and off, on at least one ticked, off keeping the ticks.
-   * Added to whatever the pick sets, a list kept when nothing passes included, and never also excluded while both are on.
-   */
-  include?: AutoInclude | null;
-  /**
-   * How often, in days (owner, 26 Oct 2026: "daily, a week, or a custom update"): 1 every day, 7 once a week, up to
-   * `MAX_AUTO_EVERY`; counted from the last pick, a "Pick now" included. Absent: every day, as before.
-   */
-  every?: number;
-  /**
-   * Only if better (owner, 26 Oct 2026: "the new list only if it is better, else leave it"): the new pick is taken
-   * only where its methods made more over the look-back than the list in use, on the same record; else the list stays.
-   */
-  onlyIfBetter?: boolean;
-  /** What the last pick did; written by the desk (or by "Pick now" on the form), kept by a save. */
-  last?: AutoMethodsRun | null;
-};
-/** The longest a strategy's update may wait between picks, in days. */
-export const MAX_AUTO_EVERY = 30;
-/** Days between picks: 1 where not set. */
-export const everyOf = (a: Pick<AutoMethods, 'every'> | null | undefined): number => (Number.isInteger(a?.every) && a!.every! > 1 ? a!.every! : 1);
-export type AutoExclude = { on: boolean; methods: string[] };
-export type AutoInclude = { on: boolean; methods: string[] };
-/** The methods a daily update leaves out: the excluded ones while Exclude is on, else none. */
-export const excludedBy = (a: Pick<AutoMethods, 'exclude'> | null | undefined): ReadonlySet<string> =>
-  new Set(a?.exclude?.on ? a.exclude.methods : []);
-/**
- * The methods a daily update always keeps: the included ones while Include is on, else none -- in the order ticked. One
- * the desk no longer has (retired since it was ticked) is left out: added, it would make every day's list unsavable.
- */
-export const includedBy = (a: Pick<AutoMethods, 'include'> | null | undefined): readonly string[] =>
-  (a?.include?.on ? a.include.methods.filter((m) => METHODS.some((x) => x.id === m)) : []);
-export type AutoMethodsRun = {
-  at: number;
-  /** The expiry days looked at. */
-  from: string; to: string;
-  /** Days between `from` and `to` left out of the record (the desk's skip list, 9 Nov 2026); absent when none. */
-  skipped?: string[];
-  /** The list it set, best net first; and the list before it. */
-  picked: string[]; before: string[];
-  /** Nothing passed, or the record could not be had: the list was left as it was, and why. */
-  note?: string | null;
-  /** The excluded methods that passed the line and were left out, best net first. */
-  excluded?: string[];
-  /** The included methods that did not pass the line and are in the list for being included (3 Nov 2026). */
-  included?: string[];
-  /** Every method that traded, in brief: on a pick's answer and in the log, never kept in the config. */
-  records?: MethodRecordLine[];
-};
-/** A method's record as the daily update read it: trades, wins, and the net as options after charges. */
+/** A method's record as a daily update (removed 19 Dec 2026) read it: trades, wins, and the net as options after charges. */
 export type MethodRecordLine = { method: string; trades: number; wins: number; net: number };
+/** `daily`: a row written by the methods' daily update, removed on 19 Dec 2026; its history is kept. New rows are `manual`. */
 export type MethodUpdateSource = 'daily' | 'manual';
 /**
  * One change to a strategy's methods, as kept (`strategy_method_updates`): the desk's daily update, with the rule
@@ -758,45 +684,6 @@ export type MethodUpdate = {
 /** A rule's time frame in a word: 'chain' with the chain, else its time frames joined ('15m', '15m+1h'). */
 export const tfLabel = (rule: Pick<SignalRule, 'mode' | 'tf' | 'tfs'> | null | undefined): string | null =>
   (!rule ? null : rule.mode === 'mtf' ? 'chain' : ruleTfs(rule).join('+'));
-export const DEFAULT_AUTO_METHODS: AutoMethods ={ on: false, at: '21:00', winPct: 75, minTrades: 3, days: 7 };
-export const MAX_AUTO_DAYS = 30;
-export function autoMethodsProblems(a: unknown): string[] {
-  if (a === undefined || a === null) return [];
-  if (typeof a !== 'object' || Array.isArray(a)) return ['The methods\' daily update must be a setting.'];
-  const x = a as Partial<AutoMethods>;
-  const bad: string[] = [];
-  if (typeof x.on !== 'boolean') bad.push('Say whether the methods are updated every day.');
-  if (!isHhmm(x.at)) bad.push('The methods\' daily update needs a time, HH:MM.');
-  if (typeof x.winPct !== 'number' || !Number.isFinite(x.winPct) || x.winPct < 1 || x.winPct > 100) bad.push('The daily update\'s win rate must be from 1% to 100%.');
-  if (!Number.isInteger(x.minTrades) || x.minTrades! < 1 || x.minTrades! > 100) bad.push('The daily update\'s least trades must be a whole number from 1 to 100.');
-  if (!Number.isInteger(x.days) || x.days! < 1 || x.days! > MAX_AUTO_DAYS) bad.push(`The daily update looks back 1 to ${MAX_AUTO_DAYS} days.`);
-  if (x.every !== undefined && (!Number.isInteger(x.every) || x.every < 1 || x.every > MAX_AUTO_EVERY)) bad.push(`The update runs every 1 to ${MAX_AUTO_EVERY} days.`);
-  if (x.onlyIfBetter !== undefined && typeof x.onlyIfBetter !== 'boolean') bad.push('Say whether the new list is taken only when it is better.');
-  const ex = autoListProblems(x.exclude, 'exclude');
-  const inc = autoListProblems(x.include, 'include');
-  bad.push(...ex, ...inc);
-  // Both on, a method in each: the pick could not both keep it and never pick it.
-  if (!ex.length && !inc.length) {
-    // The ticks as saved, a retired one too: the clash is in the setting, whatever the desk would read of it.
-    const out = excludedBy(x);
-    const both = (x.include?.on ? x.include.methods : []).filter((m) => out.has(m));
-    if (both.length) bad.push(`${both.length === 1 ? 'A method is' : `${both.length} methods are`} both included and excluded: ${both.join(', ')}. Untick ${both.length === 1 ? 'it' : 'each'} on one side.`);
-  }
-  return bad;
-}
-export const EXCLUDE_NONE = 'Pick at least one method to exclude, or switch Exclude off.';
-export const INCLUDE_NONE = 'Pick at least one method to include, or switch Include off.';
-/** Exclude's list or Include's: on or off, method ids each once, at least one while on. */
-function autoListProblems(e: unknown, kind: 'exclude' | 'include'): string[] {
-  const done = kind === 'exclude' ? 'excluded' : 'included';
-  if (e === undefined || e === null) return [];
-  if (typeof e !== 'object' || Array.isArray(e)) return [`The daily update's ${done} methods must be a setting.`];
-  const x = e as Partial<AutoExclude>;
-  if (typeof x.on !== 'boolean') return [`Say whether the daily update ${kind}s methods.`];
-  if (!Array.isArray(x.methods) || x.methods.some((m) => typeof m !== 'string' || !m)) return [`The ${done} methods must be a list of method ids.`];
-  if (new Set(x.methods).size !== x.methods.length) return [`A method is ${done} twice.`];
-  return x.on && x.methods.length === 0 ? [kind === 'exclude' ? EXCLUDE_NONE : INCLUDE_NONE] : [];
-}
 export type SignalAction = 'sell' | 'buy';
 export const actionOf = (rule: Pick<SignalRule, 'action'> | null | undefined): SignalAction => (rule?.action === 'buy' ? 'buy' : 'sell');
 /** The words a strategy that buys is refused in: this desk only sells options (21 Oct 2026). */
@@ -2018,7 +1905,6 @@ export function signalRuleProblems(r: Partial<SignalRule> | undefined): string[]
       || (['ce', 'pe'] as const).some((k) => r.sides![k] !== undefined && typeof r.sides![k] !== 'boolean')) bad.push('The CE side and the PE side are each on or off.');
     else if (r.sides.ce === false && r.sides.pe === false) bad.push(SIDES_BOTH_OFF);
   }
-  bad.push(...autoMethodsProblems(r.autoMethods));
   bad.push(...deltaByVolProblems(r.deltaByVol));
   bad.push(...slByVolProblems(r.slByVol));
   if (!Number.isInteger(r.maxOpen) || (r.maxOpen ?? 0) < 1 || (r.maxOpen ?? 0) > MAX_SIGNAL_OPEN) {

@@ -337,21 +337,13 @@ test('[critical] a group removed with its strategies: all of them, only when eve
   assert.equal((await list()).strategies.find((x: any) => x.id === 'kept-one').groupId, null);
 });
 
-test('[critical] 22 Oct 2026: a copy does not carry the original\'s last daily update -- it is due on its own -- and a deleted strategy\'s id, with its record, is never taken by a new one', async () => {
+test('[critical] 22 Oct 2026: a copy is off and its live orders are off, its methods the original\'s; a deleted strategy\'s id, with its record, is never taken by a new one', async () => {
   const s = strategyStore();
-  // A strategy whose methods' daily update ran this evening.
-  const last = { at: Date.now() - 60_000, from: '2026-10-14', to: '2026-10-21', picked: ['breakout'], before: ['bos'] };
-  await s.save({
-    id: 'auto-src', name: 'Auto src', enabled: false, accountId: main(), groupId: null,
-    config: { ...(config as never), signal: { ...config.signal, autoMethods: { on: true, at: '21:00', winPct: 75, minTrades: 3, days: 7, last } } } as never,
-  });
-  const copy = await api('POST', '/api/strategies/auto-src/clone', { name: 'Auto copy' });
+  await s.save({ id: 'copy-src', name: 'Copy src', enabled: false, accountId: main(), groupId: null, config: { ...(config as never), liveOrders: true } as never });
+  const copy = await api('POST', '/api/strategies/copy-src/clone', { name: 'The copy' });
   assert.equal(copy.status, 200, JSON.stringify(copy.body));
-  const auto = copy.body.strategy.config.signal.autoMethods;
-  assert.equal(auto.on, true, 'the update itself is copied');
-  assert.equal(auto.last, undefined, 'its last run is not');
-  assert.equal(copy.body.strategy.config.liveOrders, false);
-  assert.deepEqual((await s.get('auto-src'))!.config.signal!.autoMethods!.last, last, 'the original keeps its own');
+  assert.deepEqual(copy.body.strategy.config.signal.methods, config.signal.methods);
+  assert.deepEqual([copy.body.strategy.enabled, copy.body.strategy.config.liveOrders], [false, false]);
 
   // A strategy with a record, deleted; a new one under the same name takes a fresh id, not the record.
   assert.equal((await api('POST', '/api/strategies', { name: 'Reborn', config })).body.strategy?.id ?? (await s.get('reborn'))?.id, 'reborn');

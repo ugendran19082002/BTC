@@ -379,94 +379,34 @@ test('[critical] a form\'s draft: every method\'s record as options under its ru
   const none = await post('/api/signal-backtest/methods', { config: draft({}, { methods: [] }) });
   assert.deepEqual([none.status, none.body.trades], [200, 5]);
 
-  // The methods' daily update, now (16 Oct 2026): the same record, the draft's own win rate -- picked, not saved.
-  const auto = { on: true, at: '21:00', winPct: 50, minTrades: 1, days: 7 };
-  const pick = await post('/api/strategies/auto-methods/pick', { config: draft({}, { methods: [], autoMethods: auto }) });
-  assert.equal(pick.status, 200, JSON.stringify(pick.body).slice(0, 300));
-  const won = r.body.methods.filter((m: any) => m.trades >= 1 && m.wins / m.trades >= 0.5).map((m: any) => m.method);
-  assert.ok(won.length > 0);
-  assert.deepEqual(pick.body.picked, won, 'the Win rule on the form\'s own record, best net first');
-  assert.deepEqual(pick.body.before, []);
-  assert.equal(pick.body.note, undefined);
-  // nothing passes: the list is kept, and why
-  const strict = await post('/api/strategies/auto-methods/pick', { config: draft({}, { methods: ['trap'], autoMethods: { ...auto, winPct: 100, minTrades: 50 } }) });
-  assert.deepEqual([strict.status, strict.body.picked], [200, ['trap']]);
-  assert.match(strict.body.note, /the list was kept/);
-  // Exclude (18 Oct 2026): the excluded are not picked, and are said; on with none ticked is refused
-  const [top] = won;
-  const ex = await post('/api/strategies/auto-methods/pick', { config: draft({}, { methods: [], autoMethods: { ...auto, exclude: { on: true, methods: [top] } } }) });
-  assert.equal(ex.status, 200, JSON.stringify(ex.body).slice(0, 300));
-  assert.deepEqual([ex.body.picked, ex.body.excluded], [won.slice(1).length ? won.slice(1) : [], [top]]);
-  const exNone = await post('/api/strategies/auto-methods/pick', { config: draft({}, { autoMethods: { ...auto, exclude: { on: true, methods: [] } } }) });
-  assert.deepEqual([exNone.status, exNone.body.problems], [422, ['Pick at least one method to exclude, or switch Exclude off.']]);
-  // Include (3 Nov 2026): one that did not pass is in all the same, after the ones that did, and said
-  const lost = r.body.methods.find((m: any) => !won.includes(m.method))?.method ?? 'trap';
-  const inc = await post('/api/strategies/auto-methods/pick', { config: draft({}, { methods: [], autoMethods: { ...auto, include: { on: true, methods: [lost] } } }) });
-  assert.equal(inc.status, 200, JSON.stringify(inc.body).slice(0, 300));
-  assert.deepEqual([inc.body.picked, inc.body.included], [[...won, lost], [lost]]);
-  // Walked forward (18 Oct 2026): the day after picked from the day before alone; the same record, day by day
-  const walkAuto = { ...auto, days: 1 };
-  const walk = await post('/api/strategies/auto-methods/walk-forward', { config: draft({}, { methods: [], autoMethods: walkAuto }), from: QUIET, to: QUIET, holdout: 0 });
-  assert.equal(walk.status, 200, JSON.stringify(walk.body).slice(0, 300));
-  assert.deepEqual([walk.body.from, walk.body.to, walk.body.holdoutFrom, walk.body.days.length], [QUIET, QUIET, null, 1]);
-  const quietRec = await post('/api/signal-backtest/methods', { config: draft(), from: QUIET, to: QUIET });
-  assert.equal(walk.body.walk.all.trades, quietRec.body.trades, 'every method on the test day: that day\'s own record');
-  const climbRec = await post('/api/signal-backtest/methods', { config: draft(), from: CLIMB, to: CLIMB });
-  const climbWon = climbRec.body.methods.filter((m: any) => m.trades >= 1 && m.wins / m.trades >= 0.5).map((m: any) => m.method);
-  assert.deepEqual(walk.body.days[0].picked, climbWon.length ? climbWon : [], 'picked from the day before it, by the rule');
-  // refused in words: a day not finished, a holdout with nothing left to walk, a strategy that buys
-  for (const [body, said] of [[{ to: '2099-01-01' }, /not finished/], [{ from: QUIET, to: QUIET, holdout: 1 }, /Only 1 finished day has the rule's whole 1-day look-back .* so at most 0 can be held out -- none/], [{ holdout: 11 }, /0 to 10/]] as const) {
-    const r = await post('/api/strategies/auto-methods/walk-forward', { config: draft({}, { autoMethods: walkAuto }), ...body });
-    assert.equal(r.status, 400, JSON.stringify(body));
-    assert.match(r.body.error, said);
+  // The methods' daily update is gone (19 Dec 2026): its routes are not there, and an old tab that still sends its settings
+  // saves the rest of the strategy without them.
+  for (const url of ['/api/strategies/auto-methods/pick', '/api/strategies/auto-methods/walk-forward', '/api/strategies/auto-methods/run']) {
+    assert.equal((await post(url, { config: draft() })).status, 404, url);
   }
-  assert.equal((await post('/api/strategies/auto-methods/walk-forward', { config: draft({ takeProfitPct: 0, stopLossPct: 0 }, { action: 'buy', autoMethods: walkAuto }) })).status, 422);
-  const tooMany = await post('/api/strategies/auto-methods/walk-forward', { config: draft({}, { autoMethods: walkAuto }), from: QUIET, to: QUIET, holdout: 1 });
-  assert.deepEqual([tooMany.body.testDays, tooMany.body.holdoutMax], [1, 0], 'what fits, for the screen to offer');
-  // its settings are needed and checked; one that buys has no record as options
-  assert.equal((await post('/api/strategies/auto-methods/pick', { config: draft() })).status, 422);
-  assert.equal((await post('/api/strategies/auto-methods/pick', { config: draft({}, { autoMethods: { ...auto, days: 0 } }) })).status, 422);
-  assert.equal((await post('/api/strategies/auto-methods/pick', { config: draft({ takeProfitPct: 0, stopLossPct: 0 }, { action: 'buy', autoMethods: auto }) })).status, 422);
-  // saved with a strategy, with its last run, and read back as saved
-  const last = { at: 1, from: QUIET, to: QUIET, picked: ['breakout'], before: ['bos'] };
-  const saved = await post('/api/strategies', { name: 'auto pick', config: draft({}, { autoMethods: { ...auto, last } }) });
+  const auto = { on: true, at: '21:00', winPct: 50, minTrades: 1, days: 7 };
+  const saved = await post('/api/strategies', { name: 'by hand', config: draft({}, { autoMethods: auto }) });
   assert.equal(saved.status, 200, JSON.stringify(saved.body).slice(0, 300));
-  assert.deepEqual(saved.body.strategy.config.signal.autoMethods, { ...auto, last });
-  assert.equal((await post('/api/strategies', { name: 'auto pick', config: draft({}, { autoMethods: { ...auto, at: 'late' } }) })).status, 422);
-  // Exclude saved, and read back: each method once; off keeps its ticks; on with none is refused
-  const withEx = await post('/api/strategies', { name: 'auto exclude', config: draft({}, { autoMethods: { ...auto, exclude: { on: false, methods: ['bos', 'bos', 'trap'] } } }) });
-  assert.equal(withEx.status, 200, JSON.stringify(withEx.body).slice(0, 300));
-  assert.deepEqual(withEx.body.strategy.config.signal.autoMethods.exclude, { on: false, methods: ['bos', 'trap'] });
-  const exRefused = await post('/api/strategies', { name: 'auto exclude', config: draft({}, { autoMethods: { ...auto, exclude: { on: true, methods: [] } } }) });
-  assert.equal(exRefused.status, 422);
-  assert.match(JSON.stringify(exRefused.body), /Pick at least one method to exclude/);
-  // Include saved the same way; a method on both sides while both are on is refused
-  const withInc = await post('/api/strategies', { name: 'auto include', config: draft({}, { autoMethods: { ...auto, include: { on: true, methods: ['trap', 'trap', 'bos'] } } }) });
-  assert.equal(withInc.status, 200, JSON.stringify(withInc.body).slice(0, 300));
-  assert.deepEqual(withInc.body.strategy.config.signal.autoMethods.include, { on: true, methods: ['trap', 'bos'] });
-  const both = await post('/api/strategies', { name: 'auto both', config: draft({}, { autoMethods: { ...auto, include: { on: true, methods: ['trap'] }, exclude: { on: true, methods: ['trap'] } } }) });
-  assert.equal(both.status, 422);
-  assert.match(JSON.stringify(both.body), /A method is both included and excluded: trap/);
+  assert.equal('autoMethods' in saved.body.strategy.config.signal, false);
+  assert.deepEqual(saved.body.strategy.config.signal.methods, ['breakout'], 'its methods as sent');
 
   // Every methods change kept (16 Oct 2026): a save that changes the list is a 'manual' row; one that does not, none.
   const id = saved.body.strategy.id;
   const log = async (q = '') => (await get(`/api/strategies/method-updates?strategy=${id}${q}`)).body.updates;
   assert.deepEqual(await log(), [], 'made, not changed');
-  await post('/api/strategies', { id, name: 'auto pick', config: draft({}, { methods: ['breakout'], autoMethods: { ...auto, last } }) });
+  await post('/api/strategies', { id, name: 'by hand', config: draft({}, { methods: ['breakout'] }) });
   assert.deepEqual(await log(), [], 'saved again, the same list');
-  await post('/api/strategies', { id, name: 'auto pick', config: draft({}, { methods: ['breakout', 'pullback'], autoMethods: { ...auto, last } }) });
+  await post('/api/strategies', { id, name: 'by hand', config: draft({}, { methods: ['breakout', 'pullback'] }) });
   const [manual] = await log();
   assert.deepEqual([manual.source, manual.before, manual.after, manual.added, manual.dropped, manual.rule, manual.note], ['manual', ['breakout'], ['breakout', 'pullback'], ['pullback'], [], null, null]);
   assert.equal(manual.tf, '15m+1h', 'the time frames it read signals on, kept with the change');
-  // "Pick now", "Use this list", saved: said so, with the rule it picked by
-  const taken = { at: 2, from: QUIET, to: QUIET, picked: ['pullback'], before: ['breakout', 'pullback'] };
-  await post('/api/strategies', { id, name: 'auto pick', config: draft({}, { methods: ['pullback'], autoMethods: { ...auto, last: taken } }) });
-  const [picked] = await log();
-  assert.deepEqual([picked.dropped, picked.rule, picked.from, picked.note], [['breakout'], { winPct: 50, minTrades: 1, days: 7 }, QUIET, 'Picked now on the form and saved.']);
-  // the desk's own daily row, beside them; one way at a time; the newest first
+  await post('/api/strategies', { id, name: 'by hand', config: draft({}, { methods: ['pullback'] }) });
+  const [second] = await log();
+  assert.deepEqual([second.dropped, second.rule, second.from, second.note], [['breakout'], null, null, null]);
+  // a row of the daily update that was, beside them; one way at a time; the newest first
   const { strategyStore } = await import('../../src/http/routes/strategy.routes.js');
   await strategyStore().logMethodUpdate({
-    at: Date.now() + 1_000, strategyId: id, strategyName: 'auto pick', accountId: null, source: 'daily', tf: 'chain', rule: { winPct: 75, minTrades: 3, days: 7 },
+    at: Date.now() + 1_000, strategyId: id, strategyName: 'by hand', accountId: null, source: 'daily', tf: 'chain', rule: { winPct: 75, minTrades: 3, days: 7 },
     from: CLIMB, to: QUIET, before: ['pullback'], after: ['pullback', 'breakout'], records: [{ method: 'breakout', trades: 4, wins: 3, net: 0.2 }], note: null,
   });
   assert.deepEqual((await log()).map((u: any) => u.source), ['daily', 'manual', 'manual']);

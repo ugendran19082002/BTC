@@ -1,7 +1,6 @@
 /**
- * The methods that won a share of their trades, on enough of them (16 Oct 2026, `auto-methods.ts`): a module of its
- * own so the backtest's thread can pick as the daily update does (20 Oct 2026, the win % sweep) without loading the
- * update, which loads the backtest.
+ * The methods that won a share of their trades, on enough of them: the replay engine's win % sweep reads it. (The daily
+ * update that set a strategy's list from it was removed on 19 Dec 2026.)
  */
 
 /** The methods that won `winPct`% or more of `minTrades` trades or more, best net first. */

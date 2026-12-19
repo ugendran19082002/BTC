@@ -370,12 +370,29 @@ const MIGRATIONS: Migration[] = [
     id: 'strategy-015-drop-duplicate-signal-runs-at',
     up: 'DROP INDEX IF EXISTS strategy_signal_runs_at',
   },
+  {
+    /*
+     * The methods' daily update is gone (owner, 19 Dec 2026): its settings leave each strategy, and the days its picks
+     * skipped leave the settings. Off on every strategy when it went. The lists of methods are not touched, and neither
+     * is `strategy_method_updates`: the changes made by hand are in it too, and the backtest reads both.
+     */
+    id: 'strategy-016-auto-methods-removed',
+    up: `
+      UPDATE strategies SET config = config #- '{signal,autoMethods}' WHERE config->'signal' ? 'autoMethods';
+      DO $$ BEGIN
+        IF to_regclass('settings') IS NOT NULL THEN DELETE FROM settings WHERE key = 'auto_methods_skip_days'; END IF;
+      END $$;
+    `,
+  },
 ];
 
 /** A config without the settings the desk no longer has. */
 function withoutRetired(cfg: StrategyConfig): StrategyConfig {
   const out = { ...cfg } as Record<string, unknown>;
   for (const k of RETIRED_KEYS) delete out[k];
+  // The methods' daily update (removed 19 Dec 2026), should a copy saved before it went come back.
+  const signal = out.signal as Record<string, unknown> | null | undefined;
+  if (signal && 'autoMethods' in signal) { const { autoMethods: _gone, ...rest } = signal; out.signal = rest; }
   return out as StrategyConfig;
 }
 

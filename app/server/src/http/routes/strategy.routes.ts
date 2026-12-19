@@ -7,8 +7,7 @@ import { StrategyStore } from '../../strategy/store.js';
 import { entryDue, istDate, istMinutes, nextEntryAt } from '../../strategy/schedule.js';
 import { inSignalWindow, perpRiseNow } from '../../strategy/runner.js';
 import { atmIvNow } from '../../market/atm-iv.js';
-import { SKIP_DAYS_KEY, autoAsked, autoPick, methodRecord, runAutoMethodsAlone, skipDaysOf, skipDaysProblem, type AutoAsk, type AutoDeps } from '../../strategy/auto-methods.js';
-import { DEFAULT_CONFIG, tfLabel, GLOBAL_MAX_OPEN_KEY, SIDE_MAX_KEYS, STRIKE_MAX_KEY, strikeMaxOf, strikeMaxProblem, STRIKE_FIXED_KEY, strikeFixedOf, strikeFixedProblem, STRIKE_FULL_KEY, strikeFullOf, strikeFullProblem, ZONE_FRESH_KEY, zoneFreshOf, zoneFreshProblem, MOMENTUM_GUARD_KEY, momentumGuardOf, momentumGuardMerged, momentumGuardProblem, CAP_SWAP_KEY, capSwapOf, capSwapProblem, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapProblem, type SwapSession, REENTRY_KEY, reentryKeepingEntries, reentryOf, reentryProblem, SIGNAL_TFS, globalMaxOpenOf, globalMaxOpenProblem, noEntryWindowAt, noEntryWords, groupNameProblem, sideMaxOf, sideMaxProblem, signalEntriesAllowed, time12, validateConfig, volSourceOf, type AutoExclude, type AutoMethods, type DeltaByVol, type DeltaRule, type SlByVol, type DistanceRule, type SigmaRule, type ExitStep, type NoEntry, type NoEntryWindow, type SignalRule, type SignalTf, type Strategy, type StrategyConfig, type StrategyGroup, type StrikeBlock } from '../../strategy/types.js';
+import { DEFAULT_CONFIG, tfLabel, GLOBAL_MAX_OPEN_KEY, SIDE_MAX_KEYS, STRIKE_MAX_KEY, strikeMaxOf, strikeMaxProblem, STRIKE_FIXED_KEY, strikeFixedOf, strikeFixedProblem, STRIKE_FULL_KEY, strikeFullOf, strikeFullProblem, ZONE_FRESH_KEY, zoneFreshOf, zoneFreshProblem, MOMENTUM_GUARD_KEY, momentumGuardOf, momentumGuardMerged, momentumGuardProblem, CAP_SWAP_KEY, capSwapOf, capSwapProblem, SIGNAL_SWAP_KEY, signalSwapOf, signalSwapProblem, type SwapSession, REENTRY_KEY, reentryKeepingEntries, reentryOf, reentryProblem, SIGNAL_TFS, globalMaxOpenOf, globalMaxOpenProblem, noEntryWindowAt, noEntryWords, groupNameProblem, sideMaxOf, sideMaxProblem, signalEntriesAllowed, time12, validateConfig, volSourceOf, type DeltaByVol, type DeltaRule, type SlByVol, type DistanceRule, type SigmaRule, type ExitStep, type NoEntry, type NoEntryWindow, type SignalRule, type SignalTf, type Strategy, type StrategyConfig, type StrategyGroup, type StrikeBlock } from '../../strategy/types.js';
 import { journal as tradeJournal, tradingService, tradingServiceFor } from '../../trading/service.js';
 import { accountOf } from '../account-query.js';
 import { accountKey, accountSetting, groupKey } from '../../db/settings.js';
@@ -42,22 +41,6 @@ export const strategyStore = (): StrategyStore => {
   if (!store) throw new Error('strategyStore() before initStrategyStore(): the store is opened at boot, in index.ts');
   return store;
 };
-
-/** What the methods' update runs on: the desk's own each minute (index.ts), and Pick now. */
-export const autoMethodsDeps = (): AutoDeps => {
-  const s = strategyStore();
-  return {
-    all: () => s.all(), get: (id) => s.get(id), save: (x) => s.save(x),
-    // Every pick leaves out the desk's skipped days (9 Nov 2026), read as it starts.
-    pick: (c, a, now) => autoPick(c, a, now, tradingService().spot, methodRecord, skipDaysOf(tradingService().settings.get(SKIP_DAYS_KEY))),
-    log: (u) => s.logMethodUpdate(u),
-    warn: (message) => noteError({ source: 'server', level: 'warn', where: 'auto-methods', message }),
-  };
-};
-
-/** The last pick asked for now, since the API started. */
-type PickNow = { running: boolean; at: number; strategies: number; updated: number; doneAt: number | null; error: string | null };
-let pickNow: PickNow | null = null;
 
 /**
  * Only `at` and `value` of each step, in the order sent. Not sorted: a step
@@ -262,7 +245,6 @@ function cleanSignal(raw: unknown): SignalRule {
     ...cleanPts('maxSlPts', r.maxSlPts),
     ...cleanPts('maxTgtPts', r.maxTgtPts),
     ...cleanPts('minScore', r.minScore),
-    ...cleanAuto(r.autoMethods),
     ...cleanDeltaByVol(r.deltaByVol),
     ...cleanSlByVol(r.slByVol),
   };
@@ -284,39 +266,6 @@ function cleanDeltaByVol(raw: unknown): Pick<SignalRule, 'deltaByVol'> | Record<
   const a = raw as Partial<DeltaByVol>;
   const num = (v: unknown) => (v === '' || v === null || v === undefined ? NaN : Math.round(Number(v) * 100) / 100);
   return { deltaByVol: { on: a.on === true, by: a.by as DeltaByVol['by'], low: num(a.low), medium: num(a.medium), high: num(a.high) } };
-}
-
-/** The methods' daily update: numbers as numbers, the last run as the desk wrote it; absent stays absent. */
-function cleanAuto(raw: unknown): Pick<SignalRule, 'autoMethods'> | Record<string, never> {
-  if (raw === undefined || raw === null) return {};
-  if (typeof raw !== 'object' || Array.isArray(raw)) return { autoMethods: raw as AutoMethods };
-  const a = raw as Partial<AutoMethods>;
-  const num = (v: unknown) => (v === '' || v === null || v === undefined ? NaN : Number(v));
-  const last = a.last && typeof a.last === 'object' ? a.last : null;
-  // The excluded methods -- and the included (3 Nov 2026) -- as ids, each once; a malformed setting left for validation to say.
-  const listOf = (x: unknown) => (x === undefined || x === null ? null
-    : typeof x === 'object' && !Array.isArray(x) && Array.isArray((x as AutoExclude).methods)
-      ? { on: (x as AutoExclude).on === true, methods: [...new Set((x as AutoExclude).methods.map(String))] }
-      : x);
-  const exclude = listOf(a.exclude);
-  const include = listOf(a.include);
-  return {
-    autoMethods: {
-      on: a.on === true, at: String(a.at ?? ''), winPct: num(a.winPct), minTrades: num(a.minTrades), days: num(a.days),
-      // How often and only-if-better (26 Oct 2026): kept only when sent, so a strategy that never set them is stored as before.
-      ...(a.every !== undefined && a.every !== null && (a.every as unknown) !== '' ? { every: num(a.every) } : {}),
-      ...(a.onlyIfBetter !== undefined && a.onlyIfBetter !== null ? { onlyIfBetter: a.onlyIfBetter } : {}),
-      ...(exclude ? { exclude: exclude as AutoMethods['exclude'] } : {}),
-      ...(include ? { include: include as AutoMethods['include'] } : {}),
-      ...(last ? { last: {
-        at: Number(last.at), from: String(last.from ?? ''), to: String(last.to ?? ''),
-        picked: Array.isArray(last.picked) ? last.picked.map(String) : [], before: Array.isArray(last.before) ? last.before.map(String) : [],
-        ...(last.note ? { note: String(last.note) } : {}),
-        ...(Array.isArray(last.excluded) && last.excluded.length ? { excluded: last.excluded.map(String) } : {}),
-        ...(Array.isArray(last.included) && last.included.length ? { included: last.included.map(String) } : {}),
-      } } : {}),
-    },
-  };
 }
 
 /**
@@ -674,27 +623,21 @@ export function registerStrategyRoutes(app: FastifyInstance) {
         sessionRecompute = { accountId: strategy.accountId ?? null, accountName, beforeInr: r.beforeInr, afterInr: r.afterInr, from: r.from, to: r.to };
       }
     }
-    // A change to a signal strategy's methods made on the form, kept beside the daily updates (16 Oct 2026).
+    // A change to a signal strategy's methods made on the form, kept (16 Oct 2026).
     const was = existing?.config.trigger === 'signal' ? existing.config.signal?.methods ?? [] : null;
     const now = config.trigger === 'signal' ? config.signal?.methods ?? [] : null;
     if (was && now && (was.length !== now.length || was.some((m) => !now.includes(m)))) {
-      const last = config.signal?.autoMethods?.last ?? null;
-      // "Pick now", then "Use this list": said, with the rule it picked by, though it was the owner who saved it.
-      const took = last && last.at !== existing?.config.signal?.autoMethods?.last?.at && !last.note && last.picked.join() === now.join() ? last : null;
-      const a = config.signal!.autoMethods;
       await s.logMethodUpdate({
         at: Date.now(), strategyId: strategy.id, strategyName: strategy.name, accountId: strategy.accountId ?? null, source: 'manual', tf: tfLabel(config.signal),
-        rule: took && a ? { winPct: a.winPct, minTrades: a.minTrades, days: a.days } : null,
-        from: took?.from ?? null, to: took?.to ?? null, before: was, after: now, records: [],
-        note: took ? 'Picked now on the form and saved.' : null,
+        rule: null, from: null, to: null, before: was, after: now, records: [], note: null,
       }).catch((e: Error) => noteError({ source: 'server', level: 'warn', where: 'method-updates', message: `a methods change not logged: ${e.message}` }));
     }
     return { ok: true, strategy, ...(sessionRecompute ? { sessionRecompute } : {}) };
   });
 
   /**
-   * Every change to the signal strategies' methods, newest first (16 Oct 2026): the daily updates and the form's
-   * saves. `?account=` one account's, `?strategy=` one strategy's, `?source=daily|manual` one way; `?from=` and `?to=`
+   * Every change to the signal strategies' methods, newest first (16 Oct 2026): the form's saves, and the
+   * daily updates there were until 19 Dec 2026. `?account=` one account's, `?strategy=` one strategy's, `?source=daily|manual` one way; `?from=` and `?to=`
    * IST dates (YYYY-MM-DD, both included) the changes were made on; `?limit=` up to 1,000.
    */
   app.get('/api/strategies/method-updates', async (req, reply) => {
@@ -708,49 +651,6 @@ export function registerStrategyRoutes(app: FastifyInstance) {
     if (since !== null && upTo !== null && upTo < since) return refuse(reply, 400, { error: 'to is before from.' });
     const until = upTo === null ? null : upTo + 86_400_000;
     return { updates: await strategyStore().methodUpdates({ accountId: accountOf(req.query), strategyId: q.strategy || null, source, limit, since, until }) };
-  });
-
-  /**
-   * The methods' daily update, now (owner, 25 Oct 2026: "a Pick now button: the strategies pick now and update"):
-   * every strategy with the update on -- `?account=` one account's, `{ strategyId }` one -- picked and saved as its
-   * own run would, each change in the log. A run is a backtest a strategy, so it is started and answered at once
-   * (202); `GET` says when it is done. One at a time, with the desk's own runs too: 409 while one is running.
-   */
-  app.post('/api/strategies/auto-methods/run', async (req, reply) => {
-    const strategyId = ((req.body ?? {}) as { strategyId?: unknown }).strategyId;
-    const ask: AutoAsk = { now: true, strategyId: typeof strategyId === 'string' && strategyId ? strategyId : null, accountId: accountOf(req.query) };
-    const n = (await strategyStore().all()).filter((s) => autoAsked(s, ask)).length;
-    if (!n) return refuse(reply, 422, { error: ask.strategyId ? 'That strategy\'s daily update is off: switch it on in its Signals tab.' : 'No signal strategy has its daily update on.' });
-    const at = Date.now();
-    const run = runAutoMethodsAlone(at, autoMethodsDeps(), ask);
-    if (!run) return refuse(reply, 409, { error: 'A pick is already running: its changes come into the log when it is done.' });
-    pickNow = { running: true, at, strategies: n, updated: 0, doneAt: null, error: null };
-    run.then((ids) => { pickNow = { ...pickNow!, running: false, updated: ids.length, doneAt: Date.now() }; },
-      (e: Error) => {
-        pickNow = { ...pickNow!, running: false, doneAt: Date.now(), error: e.message };
-        noteError({ source: 'server', level: 'warn', where: 'auto-methods', message: `pick now: ${e.message}` });
-      });
-    return reply.code(202).send(pickNow);
-  });
-
-  /**
-   * The days every pick skips (owner, 9 Nov 2026: "beside Pick now, skip Nov 4 and so on, many dates, saved in the DB"):
-   * one list for the desk, newest first. `PUT { days }` replaces it -- an empty list skips nothing.
-   */
-  app.get('/api/strategies/auto-methods/skip-days', async () => ({ days: skipDaysOf(svc.settings.get(SKIP_DAYS_KEY)) }));
-  app.put('/api/strategies/auto-methods/skip-days', async (req, reply) => {
-    const days = ((req.body ?? {}) as { days?: unknown }).days;
-    const problem = skipDaysProblem(days, sessionDayOf(Date.now()));
-    if (problem) return refuse(reply, 422, { error: problem, problems: [problem] });
-    const clean = skipDaysOf(JSON.stringify(days));
-    await svc.settings.set(SKIP_DAYS_KEY, clean.length ? JSON.stringify(clean) : '');
-    return { days: clean };
-  });
-
-  /** The last pick asked for now, and how many strategies one would take (`?account=`): for the Pick now button. */
-  app.get('/api/strategies/auto-methods/run', async (req) => {
-    const strategies = (await strategyStore().all()).filter((s) => autoAsked(s, { now: true, accountId: accountOf(req.query) })).length;
-    return { last: pickNow, strategies };
   });
 
   /**
@@ -1378,15 +1278,7 @@ async function freshStrategyId(s: { idTaken: (id: string) => Promise<boolean> },
   return id;
 }
 
-/**
- * A strategy's settings as a copy takes them: live orders off (2 Oct 2026: a copy is a draft, looked at before it trades),
- * and its methods' daily update without the original's last run (22 Oct 2026) -- carried over, the copy read as updated
- * already that day and was not, and showed the original's update as its own.
- */
+/** A strategy's settings as a copy takes them: live orders off (2 Oct 2026: a copy is a draft, looked at before it trades). */
 function copiedConfig(c: StrategyConfig): StrategyConfig {
-  if (c.trigger !== 'signal') return c;
-  const sig = c.signal;
-  const auto = sig?.autoMethods;
-  const { last: _last, ...fresh } = auto ?? {};
-  return { ...c, liveOrders: false, ...(sig ? { signal: { ...sig, ...(auto ? { autoMethods: fresh as typeof auto } : {}) } } : {}) };
+  return c.trigger === 'signal' ? { ...c, liveOrders: false } : c;
 }

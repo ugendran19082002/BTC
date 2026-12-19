@@ -27,7 +27,14 @@ export const ENGINE = 'study-1';
  * Settings the replay engine does not read, left out of a replay's settings: changing one does not make a saved replay
  * old. The burst buys (15 Dec 2026) are worked out from a replay when the screen asks (`burst.ts`), with today's.
  */
-const NOT_REPLAYED = new Set(['signal_burst_buy', 'signal_burst_buy_2', 'signal_burst_sell']);
+const NOT_REPLAYED = new Set(['signal_burst_buy', 'signal_burst_buy_2', 'signal_burst_sell', 'auto_methods_skip_days']);
+/** A strategy's config as a replay reads it: without the methods' daily update (removed 19 Dec 2026), which set a list and traded nothing. */
+function replayed(config: unknown): unknown {
+  const signal = (config as { signal?: Record<string, unknown> } | null)?.signal;
+  if (!signal || !('autoMethods' in signal)) return config ?? null;
+  const { autoMethods: _gone, ...rest } = signal;
+  return { ...(config as object), signal: rest };
+}
 
 /** One account's settings as one value: its own settings and the desk-wide ones, its strategies (switch and config). */
 export function settingsOfAccount(seen: readonly Seen[], account: number): { settings: Record<string, unknown>; strategies: Record<string, unknown> } {
@@ -44,7 +51,7 @@ export function settingsOfAccount(seen: readonly Seen[], account: number): { set
     } else if (s.account === account) {
       // The name is a label; it does not change a trade.
       const v = s.value as { enabled?: unknown; config?: unknown };
-      strategies[s.key] = { enabled: v.enabled ?? null, config: v.config ?? null };
+      strategies[s.key] = { enabled: v.enabled ?? null, config: replayed(v.config) };
     }
   }
   return { settings, strategies };

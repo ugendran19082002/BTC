@@ -7,11 +7,10 @@ import { rows } from '../../db/pool.js';
 import { methodsSchema } from '../../entry/catalogue.js';
 import { marketBreakdown, marketReport } from '../../report/backtest-run.js';
 import { cleanConfig } from './strategy.routes.js';
-import { autoMethodsProblems, actionOf, validateConfig, type Strategy } from '../../strategy/types.js';
+import { actionOf, validateConfig, type Strategy } from '../../strategy/types.js';
 import { refuse } from '../refuse.js';
 import { accountOf } from '../account-query.js';
-import { SKIP_DAYS_KEY, WALK_MAX_DAYS, WALK_MAX_HOLDOUT, autoPick, autoWindow, methodRecord, skipDaysOf, walkForwardOf } from '../../strategy/auto-methods.js';
-import { METHODS } from '../../entry/methods.js';
+import { methodRecord } from '../../strategy/method-record.js';
 
 /**
  * The market report (13 Oct 2026): every expiry day -- 5:30 PM IST to 5:30 PM IST -- with the kind of day the
@@ -102,77 +101,6 @@ export function registerMarketRoutes(app: FastifyInstance) {
     const draft: Strategy = { id: 'draft', name: 'draft', enabled: false, config, accountId: null, createdAt: now, updatedAt: now };
     const r = await methodRecord(config, { from, to, now, spot: tradingService().spot });
     return { ...r, caveats: strategyCaveats(draft) };
-  });
-
-  /**
-   * The methods' daily update, now, on the form's draft (owner, 16 Oct 2026): the list it would set by the draft's
-   * own win rate, least trades and days, and the run as it would be kept. Nothing is saved -- the form takes the
-   * list and saving it is the owner's act; the desk's own run at the day's time saves.
-   */
-  app.post('/api/strategies/auto-methods/pick', async (req, reply) => {
-    const raw = ((req.body ?? {}) as { config?: unknown }).config;
-    if (!raw || typeof raw !== 'object') return refuse(reply, 400, { error: 'A strategy\'s settings are needed: { config }.' });
-    const asked = cleanConfig(raw);
-    if (asked.trigger !== 'signal' || !asked.signal) return refuse(reply, 422, { error: 'Only a signal strategy has methods to pick.', problems: ['Only a signal strategy has methods to pick.'] });
-    if (actionOf(asked.signal) !== 'sell') {
-      const why = 'The methods are picked by their record as options sold: a strategy that buys has none.';
-      return refuse(reply, 422, { error: why, problems: [why] });
-    }
-    const auto = asked.signal.autoMethods ?? null;
-    const autoBad = auto ? autoMethodsProblems(auto) : ['The daily update\'s settings are needed: win rate, least trades and days.'];
-    if (autoBad.length) return refuse(reply, 422, { error: autoBad.join(' '), problems: autoBad });
-    // An empty list is what this is for: checked with every method, as the record is worked out.
-    const problems = validateConfig({ ...asked, signal: { ...asked.signal, methods: METHODS.map((m) => m.id) } });
-    if (problems.length) return refuse(reply, 422, { error: problems.join(' '), problems });
-    // The desk's skipped days left out, as every pick does (9 Nov 2026).
-    return autoPick(asked, auto!, Date.now(), tradingService().spot, methodRecord, skipDaysOf(tradingService().settings.get(SKIP_DAYS_KEY)));
-  });
-
-  /**
-   * The draft's daily-update rule walked forward, with an untouched holdout (18 Oct 2026, the R&D audit): each test day
-   * traded with what the rule picked from the days before it alone; the last `holdout` days reported apart; every
-   * method and the list as it stands beside it (`walkForward`). `{ config, from?, to?, holdout? }`: finished expiry
-   * days, at most 30, `to` the last finished one and `from` 13 before it (no earlier than the record allows) where not
-   * given; `holdout` 0 to 10, 3 where not given, leaving at least one day to walk. Read-only.
-   */
-  app.post('/api/strategies/auto-methods/walk-forward', async (req, reply) => {
-    const body = (req.body ?? {}) as { config?: unknown; from?: unknown; to?: unknown; holdout?: unknown };
-    if (!body.config || typeof body.config !== 'object') return refuse(reply, 400, { error: 'A strategy\'s settings are needed: { config }.' });
-    const asked = cleanConfig(body.config);
-    if (asked.trigger !== 'signal' || !asked.signal) return refuse(reply, 422, { error: 'Only a signal strategy has methods to pick.', problems: ['Only a signal strategy has methods to pick.'] });
-    if (actionOf(asked.signal) !== 'sell') {
-      const why = 'The methods are picked by their record as options sold: a strategy that buys has none.';
-      return refuse(reply, 422, { error: why, problems: [why] });
-    }
-    const auto = asked.signal.autoMethods ?? null;
-    const autoBad = auto ? autoMethodsProblems(auto) : ['The daily update\'s settings are needed: win rate, least trades and days.'];
-    if (autoBad.length) return refuse(reply, 422, { error: autoBad.join(' '), problems: autoBad });
-    const problems = validateConfig({ ...asked, signal: { ...asked.signal, methods: METHODS.map((m) => m.id) } });
-    if (problems.length) return refuse(reply, 422, { error: problems.join(' '), problems });
-    const now = Date.now();
-    const last = autoWindow(now, 1).to;
-    const day = (v: unknown) => (typeof v === 'string' && DAY.test(v) && !Number.isNaN(Date.parse(v)) ? v : null);
-    const plusDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
-    const to = body.to === undefined || body.to === '' ? last : day(body.to);
-    if (!to) return refuse(reply, 400, { error: 'Dates must be YYYY-MM-DD.' });
-    if (to > last) return refuse(reply, 400, { error: `The last day is ${last}: the day being traded is not finished.` });
-    // The first test day has the rule's whole look-back before it, inside the record.
-    const firstTest = plusDays(REPORT_FIRST_DAY, auto!.days);
-    const fromAsked = body.from === undefined || body.from === '' ? null : day(body.from);
-    if (body.from !== undefined && body.from !== '' && !fromAsked) return refuse(reply, 400, { error: 'Dates must be YYYY-MM-DD.' });
-    const from = fromAsked ?? (plusDays(to, -13) > firstTest ? plusDays(to, -13) : firstTest);
-    if (from > to) return refuse(reply, 400, { error: `The first test day must not be after the last; with ${auto!.days} days to look back, the first is ${firstTest}.` });
-    if (from < firstTest) return refuse(reply, 400, { error: `With ${auto!.days} days to look back, the first test day is ${firstTest}: the record starts ${REPORT_FIRST_DAY}.` });
-    const tests = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
-    if (tests > WALK_MAX_DAYS) return refuse(reply, 400, { error: `At most ${WALK_MAX_DAYS} test days at a time.` });
-    const holdout = body.holdout === undefined || body.holdout === '' ? Math.min(3, tests - 1) : Number(body.holdout);
-    if (!Number.isInteger(holdout) || holdout < 0 || holdout > WALK_MAX_HOLDOUT) return refuse(reply, 400, { error: `The holdout is a whole number of days from 0 to ${WALK_MAX_HOLDOUT}.`, testDays: tests });
-    // How many days can be tested is the record's length less the rule's look-back: said in numbers, with what fits.
-    if (holdout >= tests) {
-      const why = `Only ${tests} finished day${tests === 1 ? ' has' : 's have'} the rule's whole ${auto!.days}-day look-back inside the record (it starts ${REPORT_FIRST_DAY}), so at most ${tests - 1} can be held out${tests - 1 === 0 ? ' -- none' : ''}. A shorter look-back leaves more days to test.`;
-      return refuse(reply, 400, { error: why, testDays: tests, holdoutMax: tests - 1 });
-    }
-    return walkForwardOf(asked, auto!, { from, to, holdout, now, spot: tradingService().spot, first: REPORT_FIRST_DAY });
   });
 
   /**

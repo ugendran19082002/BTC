@@ -6,9 +6,8 @@ import { brokerAccounts, envKeyLeft } from './delta/accounts.js';
 import { refreshBrokerAccounts } from './http/routes/accounts.routes.js';
 import { deskOpen, initTradingService, tradingServiceFor, tradingServices } from './trading/service.js';
 import { onOptionExit } from './trading/option-exit.js';
-import { autoMethodsDeps, initStrategyStore } from './http/routes/strategy.routes.js';
+import { initStrategyStore } from './http/routes/strategy.routes.js';
 import { StrategyRunner } from './strategy/runner.js';
-import { runAutoMethodsAlone } from './strategy/auto-methods.js';
 import { liveTickers, startTickerPoller, startTickerSocket, tickerFeedHealth } from './market/delta.js';
 import { liveChain } from './market/chain.js';
 import { readMarket } from './market/moves.js';
@@ -431,10 +430,6 @@ setInterval(() => { pruneSignals(Date.now()).catch(warn('entry-signals')); }, 6 
 // The broker accounts are served from memory and written through it; once a day the table is read again, for a
 // row changed by hand in a console. A default changed that way is followed only when no live position is open.
 setInterval(() => { refreshBrokerAccounts().catch(warn('broker-accounts')); }, 24 * 3_600_000).unref();
-// The signal strategies' methods picked again by their record, each at its own time once a day (strategy/auto-methods.ts).
-// Looked at every minute; never two runs at once, nor one beside a Pick now -- a run is a backtest a strategy, one
-// after another. A minute a run is still going is skipped: what is due is still due at the next.
-setInterval(() => { runAutoMethodsAlone(Date.now(), autoMethodsDeps())?.catch(warn('auto-methods')); }, 60_000).unref();
 // The ledger (29 Oct 2026): each account's day checked against Delta's wallet at 11:59 PM IST, and a missed day of the last
 // week caught up while Delta's quota is quiet (ledger/ledger.ts).
 setInterval(() => { ledgerTick(Date.now()).catch(warn('ledger')); }, 60_000).unref();
