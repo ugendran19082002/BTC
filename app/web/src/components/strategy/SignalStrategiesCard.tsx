@@ -95,23 +95,6 @@ const dayOrClock = (ms: number) => {
   const hhmm = d.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
   return `${day} ${time12(hhmm)}`;
 };
-/** "5 Oct – 18 Oct": a day range, short. */
-const daysShort = (from: string, to: string) => {
-  const d = (x: string) => new Date(`${x}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
-  return from === to ? d(from) : `${d(from)} – ${d(to)}`;
-};
-/** When the daily update runs next, epoch ms: today at its time if that is still to come and it has not run since, else tomorrow. */
-export function nextAutoRun(at: string, lastAt: number | null | undefined, now = Date.now()): number {
-  const day = new Date(now + 330 * 60_000).toISOString().slice(0, 10);
-  const today = Date.parse(`${day}T${at}:00+05:30`);
-  return now < today && !((lastAt ?? 0) >= today) ? today : today + 86_400_000;
-}
-/** What the last daily update did: how many came in and went, or that the list was kept. */
-export function lastUpdateWords(last: { picked: string[]; before: string[]; note?: string | null }): string {
-  if (last.note) return 'no method passed: the list was kept';
-  const came = last.picked.filter((m) => !last.before.includes(m)).length, went = last.before.filter((m) => !last.picked.includes(m)).length;
-  return came || went ? `${came} in · ${went} out` : 'no change';
-}
 
 /** How a signal strategy enters, and the filters a signal must pass, in a line (19 Oct 2026, the card). */
 export function entryWords(s: Strategy): string {

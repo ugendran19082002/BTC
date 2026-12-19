@@ -112,7 +112,7 @@ describe('the method updates log (16 Oct 2026)', () => {
   it('nothing in the dates says how to start; a failed read says why; the rule line reads one day as one', async () => {
     getMethodUpdates.mockResolvedValue({ updates: [] });
     const { unmount } = render(<MethodUpdatesLog now={NOW} />);
-    expect(await screen.findByText(/No method changes from Sat 10 Oct – Fri 16 Oct/)).toHaveTextContent('Switch on Auto-update methods');
+    expect(await screen.findByText(/No method changes from Sat 10 Oct – Fri 16 Oct/)).toHaveTextContent('Change a signal strategy');
     unmount();
     getMethodUpdates.mockRejectedValue(new Error('offline'));
     render(<MethodUpdatesLog compact now={NOW} />);
