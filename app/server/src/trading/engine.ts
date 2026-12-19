@@ -620,6 +620,11 @@ export const TARGET_NOWHERE_MS = 60_000;
  * missing this long, read after read (`entryLost`).
  */
 export const ENTRY_NOWHERE_MS = 120_000;
+/**
+ * A waiting entry whose contract has expired, and that Delta still cannot be asked about, is ended this long after the
+ * desk first sees it so (`entryExpired`): nothing rests or fills on a settled contract.
+ */
+export const ENTRY_EXPIRED_WAIT_MS = 10 * 60_000;
 /** How long an entry Delta shows "closed" with no fill price is left before the contract's fills decide it (20 Nov 2026). */
 export const ENTRY_UNPRICED_MS = 30_000;
 /**
@@ -1019,6 +1024,8 @@ export class TradeEngine {
   private readonly targetNowhere = new Map<string, number>();
   /** Since when each unfilled entry has been found nowhere (`ENTRY_NOWHERE_MS`). In memory: a restart looks again. */
   private readonly entryNowhere = new Map<string, number>();
+  /** Since when each waiting entry has been seen past its contract's expiry (`ENTRY_EXPIRED_WAIT_MS`). In memory too. */
+  private readonly entryExpiredSince = new Map<string, number>();
   /** Since when each entry has read "closed" with nothing priced (`ENTRY_UNPRICED_MS`). In memory: a restart looks again. */
   private readonly entryUnpricedSince = new Map<string, number>();
   /** When each trade's offer and mark were first seen through its stop together (`STOP_CONFIRM_FAST_MS`). In memory, like `stopSince`. */
@@ -2088,6 +2095,7 @@ export class TradeEngine {
     );
     // Not answered in time: as a lookup that could not be asked. The exits below are judged all the same.
     const found = answered ?? legs.map(() => undefined);
+    if (found[0]) rec = await this.noteSent(rec, found[0]);
     for (const [i, [role]] of legs.entries()) {
       const o = found[i];
       if (o) rec = await this.absorb(rec, o, role);
@@ -2157,6 +2165,10 @@ export class TradeEngine {
       // Given up: nothing more to do. A fill found on the way is an open trade, and the rest of the poll protects it.
       if (lost) { rec = lost; if (isDone(rec.state)) return rec.state; }
     }
+    if (!entry && !entryDone) {
+      const over = await this.entryExpired(rec);
+      if (over) { rec = over; if (isDone(rec.state)) return rec.state; }
+    } else this.entryExpiredSince.delete(tradeId);
 
     // More of the same contract, working to add to the position.
     if (rec.state.adding) rec = await this.stepAdd(rec);
@@ -3958,6 +3970,7 @@ export class TradeEngine {
     const entryId = clientId(tradeId, 'entry');
     const entry = await this.exchange.getOrderByClientId(entryId).catch(() => null);
     if (entry) {
+      rec = await this.noteSent(rec, entry);
       rec = await this.absorb(rec, entry, 'entry');
       if (rec.state.phase === 'entry_unknown') {
         rec = await this.commit(rec, { t: 'entry_submitted', clientOrderId: entryId, size: entry.size, at: this.now() });
@@ -4024,6 +4037,7 @@ export class TradeEngine {
    */
   private async entryLost(rec: TradeRecord): Promise<TradeRecord | null> {
     const id = rec.state.tradeId;
+    if (rec.state.phase === 'precheck') return this.entryNeverSent(rec);
     if (rec.state.phase !== 'entry_pending' || rec.state.entrySize > 0) return null;
     const since = this.entryNowhere.get(id) ?? this.now();
     this.entryNowhere.set(id, since);
@@ -4054,6 +4068,108 @@ export class TradeEngine {
         ? 'entry not found on Delta after its window -- taken off unfilled; no position taken'
         : 'entry not found on Delta nor on its book for two minutes -- taken off unfilled; no position taken',
       at: this.now(),
+    });
+  }
+
+  /**
+   * An entry the desk saved and was stopped before writing down as sent, found at Delta (18 Dec 2026): written down now,
+   * from when it was saved, so its window, its walk and its exits run as any entry's. Without it an order still resting
+   * had no window at all. Nothing for a trade in any other phase.
+   */
+  private async noteSent(rec: TradeRecord, entry: ExchangeOrder): Promise<TradeRecord> {
+    if (rec.state.phase !== 'precheck') return rec;
+    return this.commit(rec, {
+      t: 'entry_submitted', clientOrderId: clientId(rec.state.tradeId, 'entry'), size: entry.size, at: rec.state.updatedAt,
+      ...(entry.limitPrice !== null ? { limitPrice: entry.limitPrice } : {}),
+    });
+  }
+
+  /**
+   * Saved, and never sent (18 Dec 2026, 11:48:07 IST: P-BTC-44000-181226, accounts 1 and 3; 15 Dec 12:45 the same). A
+   * deploy stopped the desk between the trade's first save and its order, and the new one read it as "waiting" until the
+   * owner cancelled it at 17:40: `entryLost` looked only at entries written down as sent. Each held a place under "at
+   * most open" all that time.
+   *
+   * Two more of that same second HAD reached Delta and filled, so this is given up only when every read agrees, for
+   * `ENTRY_NOWHERE_MS`: not found by its id, not on the account's whole resting book, not heard filled on the private
+   * socket, and every entry-side fill on the contract since it was saved known to be another order's. A read that fails,
+   * or a fill whose order could not be looked up, decides nothing -- the next poll goes on from there. Runs in the
+   * trade's own queue, as `open` does, so an entry this process is placing right now is never seen here.
+   */
+  private async entryNeverSent(rec: TradeRecord): Promise<TradeRecord | null> {
+    const id = rec.state.tradeId;
+    if (rec.state.entrySize > 0) return null;
+    const since = this.entryNowhere.get(id) ?? this.now();
+    this.entryNowhere.set(id, since);
+    if (this.now() - since < ENTRY_NOWHERE_MS) return null;
+    const book = this.exchange.getRestingBook ? await this.exchange.getRestingBook().catch(() => null) : null;
+    if (book === null || book.has(clientId(id, 'entry'))) return null;
+    const heard = await this.entryHeard(rec);
+    if (heard === null) return null;
+    if (heard.state.entrySize > 0) { this.entryNowhere.delete(id); return heard; }
+    if (!this.exchange.getFills) return null;
+    const fills = await this.exchange.getFills(rec.plan.symbol, rec.state.updatedAt - 60_000).catch(() => null);
+    if (fills === null) return null;
+    const side = rec.plan.action === 'buy' ? 'buy' : 'sell';
+    let asked = 0;
+    for (const orderId of new Set(fills.filter((f) => f.side === side).map((f) => f.orderId))) {
+      if (this.orderOwner.has(orderId) && roleFor(rec, this.orderOwner.get(orderId) ?? null) === null) continue;
+      // More than one look's worth: the ones named so far are remembered, and the next poll takes the rest.
+      if (asked >= FILL_LOOKUPS) return null;
+      asked++;
+      const o = await this.exchange.getOrderById(orderId).catch(() => undefined);
+      if (!o) return null;
+      if (this.orderOwner.size > 5_000) this.orderOwner.clear();
+      this.orderOwner.set(orderId, o.clientOrderId);
+      if (roleFor(rec, o.clientOrderId) !== 'entry') continue;
+      this.entryNowhere.delete(id);
+      return this.absorb(await this.noteSent(rec, o), o, 'entry');
+    }
+    this.entryNowhere.delete(id);
+    return this.commit(rec, {
+      t: 'aborted', reason: 'never reached Delta -- the desk was stopped as it was placing it; no position taken', at: this.now(),
+    });
+  }
+
+  /** The entry's own fill as Delta's private socket told of it, taken on the record. Null when it could not be read. */
+  private async entryHeard(rec: TradeRecord): Promise<TradeRecord | null> {
+    if (!this.d.heardFills) return rec;
+    const cid = clientId(rec.state.tradeId, 'entry');
+    const heard = await this.d.heardFills(rec.plan.symbol, clientStem(rec.state.tradeId), [cid])
+      .catch((e): null => { this.note('heard fills', { orderId: rec.state.tradeId, symbol: rec.plan.symbol }, e); return null; });
+    if (heard === null) return null;
+    const h = heard.find((x) => x.clientOrderId === cid);
+    if (!h) return rec;
+    const order: ExchangeOrder = {
+      orderId: h.orderId, clientOrderId: cid, symbol: rec.plan.symbol, productId: rec.state.productId, side: h.side,
+      type: 'limit', size: Math.max(h.size, rec.state.requestedSize), filledSize: h.size, averageFillPrice: h.price,
+      limitPrice: null, stopPrice: null, status: h.size >= rec.state.requestedSize ? 'filled' : 'partial', reduceOnly: false,
+      createdAt: h.at, updatedAt: h.at,
+    };
+    return this.absorb(await this.noteSent(rec, order), order, 'entry');
+  }
+
+  /**
+   * An entry still "waiting" after its contract expired, with Delta not answering for it (19 Dec 2026). The look-ups
+   * above end it when they are answered; on a settled contract they may never be. Nothing rests or fills there any more,
+   * so after `ENTRY_EXPIRED_WAIT_MS` of looking it is ended -- unless the private socket heard it fill.
+   */
+  private async entryExpired(rec: TradeRecord): Promise<TradeRecord | null> {
+    const id = rec.state.tradeId;
+    if ((rec.state.phase !== 'precheck' && rec.state.phase !== 'entry_pending') || rec.state.entrySize > 0) return null;
+    const expiry = contractExpiryOf(rec.plan);
+    if (expiry === null || this.now() < expiry + EXPIRED_AFTER_MS) return null;
+    const since = this.entryExpiredSince.get(id) ?? this.now();
+    this.entryExpiredSince.set(id, since);
+    if (this.now() - since < ENTRY_EXPIRED_WAIT_MS) return null;
+    const heard = await this.entryHeard(rec);
+    if (heard === null) return null;
+    this.entryExpiredSince.delete(id);
+    this.entryNowhere.delete(id);
+    this.entryDeadline.delete(id);
+    if (heard.state.entrySize > 0) return heard;
+    return this.commit(rec, {
+      t: 'aborted', reason: 'the contract expired with the entry still waiting, and no fill of it was found; no position taken', at: this.now(),
     });
   }
 
@@ -4115,7 +4231,7 @@ export class TradeEngine {
   private async recoverFromFills(recIn: TradeRecord): Promise<TradeRecord> {
     let rec = recIn;
     if (!this.exchange.getFills) return rec;
-    const began = rec.state.fills.find((f) => f.role === 'entry')?.ts ?? rec.events[0]?.at ?? this.now();
+    const began = rec.state.fills.find((f) => f.role === 'entry')?.ts ?? rec.events[0]?.at ?? rec.state.updatedAt;
     const fills = await this.exchange.getFills(rec.plan.symbol, began - 60_000).catch(() => null);
     if (!fills?.length) return rec;
     const known = new Set(rec.state.fills.map((f) => f.orderId));

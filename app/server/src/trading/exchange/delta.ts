@@ -683,9 +683,12 @@ export class DeltaExchange implements ExchangePort {
    * The account's fills on one contract since a moment (`GET /v2/fills`, its API reference): by product, from
    * `start_time` in microseconds, a page at a time. Five pages at most -- five hundred fills on one contract is
    * further back than a reconcile needs to look.
+   *
+   * A first page that cannot be read throws (19 Dec 2026): it was answered as "no fills", and an entry is given up on
+   * that answer (`entryLost`). A later page that fails leaves what was read, as before: each fill in it is still true.
    */
   async getFills(symbol: string, sinceMs: number): Promise<ExchangeFill[]> {
-    const product = await this.getProduct(symbol).catch(() => null);
+    const product = await this.getProduct(symbol);
     if (!product?.productId) return [];
     type DeltaFill = { order_id: number | string; side: 'buy' | 'sell'; size: number; price: string | number; created_at: string; product_symbol?: string };
     const out: ExchangeFill[] = [];
@@ -694,7 +697,8 @@ export class DeltaExchange implements ExchangePort {
     let end: number | null = null;
     for (let page = 0; page < 5; page++) {
       const query = `?product_ids=${product.productId}&start_time=${start}${end !== null ? `&end_time=${end}` : ''}&page_size=100`;
-      const rows = await this.call<DeltaFill[]>({ method: 'GET', path: '/v2/fills', query }).catch(() => null);
+      const rows = await this.call<DeltaFill[]>({ method: 'GET', path: '/v2/fills', query })
+        .catch((e: unknown) => (page === 0 ? refusedRead(e) : null));
       if (!rows || rows.length === 0) break;
       for (const f of rows) {
         if (f.product_symbol && f.product_symbol !== symbol) continue;
