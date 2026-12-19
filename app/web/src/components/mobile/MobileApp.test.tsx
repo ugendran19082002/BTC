@@ -153,6 +153,7 @@ describe('signed in', () => {
     const off = status([trade()]);
     off.limits.dailyLossOn = false;
     getTradeStatus.mockResolvedValue(off);
+    getBriefStatus.mockResolvedValue(off); // the light reading carries every total and limit the whole one does
     render(<MobileApp />);
     await screen.findByText('Today\'s P&L');
     expect(screen.queryByText('Daily loss limit')).toBeNull();
