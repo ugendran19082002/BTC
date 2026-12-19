@@ -4,11 +4,9 @@ import { usePoll } from '@/hooks/usePoll';
 import { usePersisted } from '@/hooks/usePersisted';
 import { Input } from '@/components/ui/input';
 import { NumberField } from '@/components/ui/number-field';
-import { CHAIN_PTS, DEFAULT_AUTO_METHODS, legOfSignal, ptsKeysOf, ruleTfs, SIGNAL_TFS, type PtsKey, type SignalRule, type SignalTf } from '@/types/strategy';
+import { CHAIN_PTS, legOfSignal, ptsKeysOf, ruleTfs, SIGNAL_TFS, type PtsKey, type SignalRule, type SignalTf } from '@/types/strategy';
 import type { MethodRead, MethodReportRow } from '@/types/entry';
-import type { AutoMethodsRun, Strategy, WalkForward } from '@/types/strategy';
-import { AutoMethodsFields } from '@/components/strategy/AutoMethods';
-import { time12 } from '@/lib/time';
+import type { Strategy } from '@/types/strategy';
 import type { OptionRecordState } from '@/components/strategy/useOptionRecord';
 import { dayLabel, moneyText } from '@/lib/market-report';
 import { cn } from '@/lib/utils';
@@ -96,14 +94,10 @@ const sourceWords = (s: Strategy) => {
   return `${n} method${n === 1 ? '' : 's'} · ${r.mode === 'mtf' ? 'with the chain' : ruleTfs(r).join(' + ')}${s.enabled ? '' : ' · off'}`;
 };
 
-export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], optionRecord, pickNow, walkNow }: {
+export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], optionRecord }: {
   rule: SignalRule;
   onChange: (r: SignalRule) => void;
-  errors: { mode?: string | null; tf?: string | null; methods?: string | null; slPts?: string | null; score?: string | null; auto?: string | null };
-  /** The methods' daily update, now, on the form's draft with this rule (`pickMethodsNow`). Absent: no "Pick now". */
-  pickNow?: (rule: SignalRule) => Promise<AutoMethodsRun>;
-  /** The draft's rule walked forward with a holdout (`walkMethodsForward`). Absent: no "Test this rule". */
-  walkNow?: (rule: SignalRule, o: { holdout: number }) => Promise<WalkForward>;
+  errors: { mode?: string | null; tf?: string | null; methods?: string | null; slPts?: string | null; score?: string | null };
   /**
    * The same broker account's other signal strategies (`copySources`), whose picked methods can be taken in one
    * step (owner, 9 Oct 2026): a new strategy on another timeframe or exit usually wants the same methods, and
@@ -170,10 +164,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
     [boards]);
 
   const methods: EntryMethodInfo[] = catalogue?.methods ?? [];
-  // The methods the daily update leaves out, while both are on: marked in the list, which the update replaces.
-  const auto = rule.autoMethods;
-  const excluded = new Set(auto?.on && auto.exclude?.on ? auto.exclude.methods : []);
-  const included = new Set(auto?.on && auto.include?.on ? auto.include.methods : []);
   // How many trades a record needs before "profitable" -- or a win rate -- means anything; kept in this browser.
   const [minTrades, setMinTrades] = usePersisted<number>('signal-rule:min-trades', MIN_TRADES_FOR_RECORD);
   const minT = Math.max(1, Math.trunc(minTrades) || 1);
@@ -347,35 +337,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
       )}
 
       <div>
-        {/* The methods' daily update (16 Oct 2026): on, the desk picks the list below again every day. */}
-        <AutoMethodsFields
-          value={rule.autoMethods}
-          onChange={(a) => onChange({ ...rule, autoMethods: a })}
-          onTake={(run) => onChange({ ...rule, methods: run.picked, autoMethods: { ...(rule.autoMethods ?? DEFAULT_AUTO_METHODS), last: run } })}
-          pickNow={pickNow ? (a) => pickNow({ ...rule, autoMethods: a }) : undefined}
-          walkNow={walkNow ? (a, o) => walkNow({ ...rule, autoMethods: a }, o) : undefined}
-          nameOf={(id) => { const m = nameOf(id); return m ? `#${m.n} ${m.name}` : id; }}
-          blocked={null}
-          error={errors.auto}
-          excludeList={(ids, put) => (
-            <MethodList
-              name="exclude" methods={methods} value={ids} onChange={put}
-              recordOf={recordOf} byTf={byTf} netWords={netWords} minTrades={minT}
-              overTfs={rule.mode === 'single' && tfs.length > 1 ? tfs.join(' + ') : null}
-              keys={{ result: 'auto-exclude:result', win: 'auto-exclude:win-at-least', sort: 'auto-exclude:sort' }}
-              tagOf={(id) => (picked.has(id) ? 'in the list now' : included.has(id) ? 'included' : null)}
-            />
-          )}
-          includeList={(ids, put) => (
-            <MethodList
-              name="include" methods={methods} value={ids} onChange={put}
-              recordOf={recordOf} byTf={byTf} netWords={netWords} minTrades={minT}
-              overTfs={rule.mode === 'single' && tfs.length > 1 ? tfs.join(' + ') : null}
-              keys={{ result: 'auto-include:result', win: 'auto-include:win-at-least', sort: 'auto-include:sort' }}
-              tagOf={(id) => (excluded.has(id) ? 'excluded' : picked.has(id) ? 'in the list now' : null)}
-            />
-          )}
-        />
         <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <span className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="text-[12px] text-muted-foreground">Methods</span>
@@ -391,7 +352,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
           </span>
           <span className="text-[11.5px] tabular-nums text-foreground" aria-live="polite">
             {rule.methods.length} of {methods.length || 81} picked
-            {rule.autoMethods?.on && <span className="ml-1 text-[var(--dim)]">· replaced daily at {time12(rule.autoMethods.at)}</span>}
           </span>
         </div>
         {copied && (
@@ -405,7 +365,6 @@ export function SignalRuleEditor({ rule, onChange, errors, copyFrom = [], option
           recordOf={recordOf} byTf={byTf} netWords={netWords} minTrades={minT}
           overTfs={rule.mode === 'single' && tfs.length > 1 ? tfs.join(' + ') : null}
           keys={{ result: 'signal-rule:result', win: 'signal-rule:win-at-least', sort: 'methods.sort' }}
-          tagOf={(id) => (excluded.has(id) ? 'excluded daily' : included.has(id) ? 'included daily' : null)}
           onPickOnly={(ids) => pickOnly(ids, 'the list shown')}
           afterGroups={(
             <>

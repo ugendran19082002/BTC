@@ -3,15 +3,8 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import type { MethodUpdate } from '@/types/strategy';
 
 const getMethodUpdates = vi.fn();
-const getMethodPicks = vi.fn();
-const runMethodPicks = vi.fn();
-const getSkipDays = vi.fn(async (..._a: unknown[]) => ({ days: [] as string[] }));
 vi.mock('@/api/strategy', () => ({
   getMethodUpdates: (...a: unknown[]) => getMethodUpdates(...a),
-  getMethodPicks: (...a: unknown[]) => getMethodPicks(...a),
-  runMethodPicks: (...a: unknown[]) => runMethodPicks(...a),
-  getSkipDays: (...a: unknown[]) => getSkipDays(...a),
-  saveSkipDays: async (days: string[]) => ({ days }),
 }));
 vi.mock('@/api/entry', () => ({
   getEntryMethods: async () => ({ methods: [{ id: 'breakout', n: 1, name: 'Breakout' }, { id: 'bos', n: 6, name: 'BOS' }, { id: 'trap', n: 9, name: 'Trap' }] }),
@@ -37,8 +30,7 @@ const THREE = [
 ];
 
 beforeEach(() => {
-  window.localStorage.clear(); getMethodUpdates.mockReset(); runMethodPicks.mockReset(); getAccounts.mockReset().mockResolvedValue(TWO_ACCOUNTS);
-  getMethodPicks.mockReset().mockResolvedValue({ last: null, strategies: 3 });
+  window.localStorage.clear(); getMethodUpdates.mockReset(); getAccounts.mockReset().mockResolvedValue(TWO_ACCOUNTS);
 });
 
 describe('the method updates log (16 Oct 2026)', () => {
@@ -159,7 +151,7 @@ describe('the method updates log, account by account (18 Oct 2026)', () => {
   });
 });
 
-describe('the calendar and Pick now (25 Oct 2026)', () => {
+describe('the calendar and the accounts (25 Oct 2026)', () => {
   it('[critical] a range from the calendar is its quick pick when it is one; the arrows move it by its own length, never past today', () => {
     expect(rangeKeyOf({ from: '2026-10-16', to: '2026-10-16' }, NOW)).toBe('today');
     expect(rangeKeyOf({ from: '2026-10-10', to: '2026-10-16' }, NOW)).toBe('7d');
@@ -169,71 +161,13 @@ describe('the calendar and Pick now (25 Oct 2026)', () => {
     expect(stepRange({ from: '2026-10-08', to: '2026-10-14' }, 1, '2026-10-16')).toEqual({ from: '2026-10-10', to: '2026-10-16' });
   });
 
-  it('[critical] Pick now asks first, starts, says it is running, and when done shows today\'s changes', async () => {
-    getMethodUpdates.mockResolvedValue({ updates: THREE });
-    const started = { running: true, at: NOW, strategies: 3, updated: 0, doneAt: null, error: null };
-    runMethodPicks.mockResolvedValue(started);
-    window.localStorage.setItem('btc-desk:method-log:range', JSON.stringify('yesterday'));
-    render(<MethodUpdatesLog now={NOW} />);
-    expect(await screen.findByText('3 strategies with the daily update on across every account.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Pick now' }));
-    const ask = screen.getByRole('alertdialog', { name: 'Pick the methods now' });
-    expect(ask).toHaveTextContent('Pick the methods now for 3 strategies?');
-    expect(runMethodPicks).not.toHaveBeenCalled();
-    getMethodPicks.mockResolvedValue({ last: started, strategies: 3 });
-    fireEvent.click(within(ask).getByRole('button', { name: 'Pick now for 3 strategies' }));
-    await waitFor(() => expect(runMethodPicks).toHaveBeenCalledWith({ strategyId: null, account: null }));
-    expect(await screen.findByText(/Picking for 3 strategies since/)).toBeInTheDocument();
-    getMethodPicks.mockResolvedValue({ last: { ...started, running: false, updated: 3, doneAt: NOW + 30_000 }, strategies: 3 });
-    await waitFor(() => expect(screen.getByText(/Last picked now at .*: 3 strategies of 3 saved\./)).toBeInTheDocument(), { timeout: 4_000 });
-    // written today, read on yesterday: moved to today
-    await waitFor(() => expect(getMethodUpdates).toHaveBeenLastCalledWith(expect.objectContaining({ from: '2026-10-16', to: '2026-10-16' })));
-  });
-
-  it('a pick refused is said; one strategy chosen is picked alone; the phone has no button', async () => {
-    getMethodUpdates.mockResolvedValue({ updates: THREE });
-    runMethodPicks.mockRejectedValue(new Error('A pick is already running: its changes come into the log when it is done.'));
-    const { unmount } = render(<MethodUpdatesLog now={NOW} />);
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Strategy' }), { target: { value: '15m' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Pick now' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Pick now for 15m time' }));
-    await waitFor(() => expect(runMethodPicks).toHaveBeenCalledWith({ strategyId: '15m', account: null }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('Not picked: A pick is already running');
-    unmount();
-    render(<MethodUpdatesLog compact now={NOW} />);
-    await screen.findByRole('tab', { name: 'Summary' });
-    expect(screen.queryByRole('button', { name: 'Pick now' })).toBeNull();
-  });
-
-  it('[critical] Pick now\'s question names the days it will skip, or that none is (9 Nov 2026)', async () => {
-    getMethodUpdates.mockResolvedValue({ updates: THREE });
-    getMethodPicks.mockResolvedValue({ last: null, strategies: 3 });
-    getSkipDays.mockResolvedValueOnce({ days: ['2026-11-04', '2026-10-15', '2026-10-01'] });
-    const { unmount } = render(<MethodUpdatesLog now={NOW} />);
-    expect(await screen.findByText('4 Nov')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Pick now' }));
-    expect(screen.getByRole('alertdialog', { name: 'Pick the methods now' })).toHaveTextContent('Skipping 3 days: 4 Nov, 15 Oct, 1 Oct. They are left out');
-    unmount();
-    getSkipDays.mockResolvedValueOnce({ days: [] });
-    render(<MethodUpdatesLog now={NOW} />);
-    expect(await screen.findByText('none, every day counts')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Pick now' }));
-    expect(screen.getByRole('alertdialog', { name: 'Pick the methods now' })).toHaveTextContent('No day is skipped');
-  });
-
-  it('[critical] every account is a chip, changes or none -- and Pick now picks the account chosen (25 Oct 2026)', async () => {
+  it('[critical] every account is a chip, changes or none; nothing here picks methods (19 Dec 2026)', async () => {
     getMethodUpdates.mockResolvedValue({ updates: [THREE[0]!] }); // account 1's changes only
-    runMethodPicks.mockResolvedValue({ running: true, at: NOW, strategies: 8, updated: 0, doneAt: null, error: null });
     render(<MethodUpdatesLog now={NOW} />);
     const group = await screen.findByRole('group', { name: 'Account' });
     await waitFor(() => expect(within(group).getByRole('button', { name: /Expenses/ })).toBeInTheDocument());
     expect(getMethodUpdates).toHaveBeenCalledWith({ source: null, from: '2026-10-10', to: '2026-10-16', limit: 1_000 }); // every account's
-    getMethodPicks.mockResolvedValue({ last: null, strategies: 8 });
-    fireEvent.click(within(group).getByRole('button', { name: /Expenses/ }));
-    await waitFor(() => expect(getMethodPicks).toHaveBeenLastCalledWith(2));
-    expect(await screen.findByText('8 strategies with the daily update on in Expenses.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Pick now' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Pick now for 8 strategies of Expenses' }));
-    await waitFor(() => expect(runMethodPicks).toHaveBeenCalledWith({ strategyId: null, account: 2 }));
+    expect(screen.queryByRole('button', { name: /Pick now/ })).toBeNull();
+    expect(screen.queryByText(/daily update on/)).toBeNull();
   });
 });

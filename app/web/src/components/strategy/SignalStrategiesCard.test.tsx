@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { SignalStrategiesCard, lastUpdateWords, nextAutoRun } from '@/components/strategy/SignalStrategiesCard';
+import { SignalStrategiesCard } from '@/components/strategy/SignalStrategiesCard';
 import { DEFAULT_CONFIG, type Strategy, type StrategyStatus } from '@/types/strategy';
 import { blockNow, hoursLabel, istMinuteOf, pickWords } from '@/lib/strategy-blocks';
 import { time12 } from '@/lib/time';
@@ -560,8 +560,7 @@ describe('the strike rule in force now, on each strategy\'s row', () => {
   it('[critical] each card\'s details (17 Oct 2026): option exits, methods, volatility now and what a signal now would use, and the day so far', async () => {
     const steps = [{ at: '23:30', value: 0.73 }, { at: '01:30', value: 0.76 }, { at: '15:30', value: 0.97 }];
     const a = { ...strat('vol', { ...SIG, ...allDay, strikeRule: 'delta', delta: { max: 0.1 }, takeProfitPct: 0.7, targetSteps: steps, stopMode: 'pct', stopLossPct: 1.6,
-      signal: { ...SIG.signal, deltaByVol: { on: true, by: 'iv', low: 0.18, medium: 0.1, high: 0.08 }, slByVol: { on: true, by: 'iv', low: 2.5, medium: 2, high: 1.5 },
-        autoMethods: { on: true, at: '21:00', winPct: 70, minTrades: 3, days: 7, last: { at: Date.parse('2026-10-16T21:00:00+05:30'), from: '2026-10-09', to: '2026-10-16', picked: ['breakout', 'bos'], before: [] } } } }),
+      signal: { ...SIG.signal, deltaByVol: { on: true, by: 'iv', low: 0.18, medium: 0.1, high: 0.08 }, slByVol: { on: true, by: 'iv', low: 2.5, medium: 2, high: 1.5 } } }),
       today: { placed: 2, wouldPlace: 0, skipped: 5, refused: 1, failed: 0, lastAt: Date.parse('2026-10-17T21:47:00+05:30'), lastStatus: 'placed' } };
     const b = { ...strat('plain', { ...SIG, ...allDay, takeProfitPct: 0.9, stopMode: 'pct', stopLossPct: 0 }), today: null };
     getStrategies.mockResolvedValue(status([a, b], { volNow: { iv: 'high', atr: 'low' } }));
@@ -569,9 +568,7 @@ describe('the strike rule in force now, on each strategy\'s row', () => {
     await screen.findByText('VOL');
     const facts = (name: string) => screen.getByLabelText(`details of ${name}`);
     expect(facts('VOL')).toHaveTextContent('Option exitsTGT 70% → 97% by time (3 steps) · SL by volatility');
-    expect(facts('VOL')).toHaveTextContent(/Methods\d+ in use · last update Fri 9:00 PM on 9 Oct – 16 Oct: 2 in · 0 out/);
-    // The rule on a line of its own, with when it runs next; 3+ trades is not warned of.
-    expect(screen.getByLabelText('auto-update of VOL')).toHaveTextContent(/^win ≥ 70% of 3\+ trades in 7 days · next \w{3} 9:00 PM$/);
+    expect(facts('VOL')).toHaveTextContent('Methods2 chosen by hand');
     // Read by its own source -- ATM IV says high -- and so a signal now: the high level's delta and SL.
     expect(facts('VOL')).toHaveTextContent('Volatility nowHigh by ATM IV → a signal now: Δ ≤ 0.08, SL +150%');
     expect(facts('VOL')).toHaveTextContent(/Today2 placed · 5 skipped · 1 refused · last Sat 9:47 PM, placed/);
@@ -703,31 +700,5 @@ describe('the master switch and delete, on the card itself', () => {
     expect(del).toHaveTextContent('Tap again to delete');
     fireEvent.click(del);
     await waitFor(() => expect(deleteStrategy).toHaveBeenCalledWith('A'));
-  });
-});
-
-/** The daily update on the card (19 Oct 2026, owner: "remove Profit / loss; update the missing useful details"). */
-describe('the auto-update on the card', () => {
-  const allDay = { entryTime: '00:00', exitTime: '23:59' };
-  it('[critical] a rule of one trade is warned of: one win of one is 100%', async () => {
-    const a = strat('luck', { ...SIG, ...allDay, signal: { ...SIG.signal, autoMethods: { on: true, at: '21:00', winPct: 70, minTrades: 1, days: 14,
-      last: { at: Date.parse('2026-10-18T21:00:00+05:30'), from: '2026-10-05', to: '2026-10-18', picked: ['a', 'b', 'c'], before: ['a', 'd', 'e', 'f'] } } } });
-    const b = strat('kept', { ...SIG, ...allDay, signal: { ...SIG.signal, autoMethods: { on: true, at: '21:00', winPct: 60, minTrades: 5, days: 14,
-      last: { at: Date.parse('2026-10-18T21:00:00+05:30'), from: '2026-10-05', to: '2026-10-18', picked: ['a'], before: ['a'], note: 'No method passed' } } } });
-    getStrategies.mockResolvedValue(status([a, b]));
-    render(<SignalStrategiesCard />);
-    await screen.findByText('LUCK');
-    expect(screen.getByLabelText('auto-update of LUCK')).toHaveTextContent(/win ≥ 70% of 1\+ trade in 14 days · next .* · 1 trade can be luck: 5 is safer/);
-    expect(screen.getByLabelText('details of LUCK')).toHaveTextContent(/last update Sun 9:00 PM on 5 Oct – 18 Oct: 2 in · 3 out/);
-    expect(screen.getByLabelText('auto-update of KEPT')).not.toHaveTextContent('luck');
-    expect(screen.getByLabelText('details of KEPT')).toHaveTextContent('no method passed: the list was kept');
-  });
-
-  it('the next run: today at its time if still to come and not run since; else tomorrow', () => {
-    const at = (s: string) => Date.parse(`${s}+05:30`);
-    expect(nextAutoRun('21:00', at('2026-10-18T21:00:00'), at('2026-10-19T18:00:00'))).toBe(at('2026-10-19T21:00:00'));
-    expect(nextAutoRun('21:00', at('2026-10-19T21:00:00'), at('2026-10-19T21:00:30'))).toBe(at('2026-10-20T21:00:00'));
-    expect(nextAutoRun('21:00', at('2026-10-18T21:00:00'), at('2026-10-19T22:00:00'))).toBe(at('2026-10-20T21:00:00'));
-    expect(lastUpdateWords({ picked: ['a', 'b'], before: ['a', 'b'] })).toBe('no change');
   });
 });

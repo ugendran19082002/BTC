@@ -455,8 +455,6 @@ export type SignalRule = {
    * `buy` strategy buys at the offer and sells to close, its own target and stop judged by the desk on the bid.
    */
   action?: SignalAction;
-  /** The methods picked again every day by their own record (16 Oct 2026). Absent or off: the list is the owner's own. */
-  autoMethods?: AutoMethods | null;
   /** The strike's delta by how volatile it is at each signal (17 Oct 2026). Absent or off: the strategy's own delta. */
   deltaByVol?: DeltaByVol | null;
   /** The option's own SL by the same level (17 Oct 2026). Absent or off: the strategy's own SL. */
@@ -495,43 +493,7 @@ export function deltaByVolProblems(a: DeltaByVol | null | undefined): string[] {
   }
   return bad;
 }
-/** Once a day at `at` (IST): the methods that won `winPct`% or more of `minTrades`+ trades over the last `days` finished expiry days. */
-/**
- * `every`: days between picks, 1 a day (absent too), 7 a week, up to `MAX_AUTO_EVERY`, counted from the last pick.
- * `onlyIfBetter`: the new list taken only where it made more over the look-back than the list in use (26 Oct 2026).
- */
-export type AutoMethods = {
-  on: boolean; at: string; winPct: number; minTrades: number; days: number; every?: number; onlyIfBetter?: boolean;
-  exclude?: AutoExclude | null; include?: AutoInclude | null; last?: AutoMethodsRun | null;
-};
-/** Methods the daily update never picks, however they did (18 Oct 2026); off keeps the ticks for next time. */
-export type AutoExclude = { on: boolean; methods: string[] };
-/** Methods the daily update always keeps, however they did (3 Nov 2026): Exclude's other half; off keeps the ticks. */
-export type AutoInclude = { on: boolean; methods: string[] };
-/**
- * One pick: the days looked at, the list set (best net first) and the one before; `note` when the list was kept;
- * `excluded`, the excluded methods that passed and were left out; `included`, the included ones that did not pass and
- * are in all the same.
- */
-/** `skipped`: days inside `from`–`to` the pick left out (the desk's skip list, 9 Nov 2026); absent when none. */
-export type AutoMethodsRun = { at: number; from: string; to: string; skipped?: string[]; picked: string[]; before: string[]; note?: string | null; excluded?: string[]; included?: string[]; records?: MethodRecordLine[] };
-/**
- * The daily-update rule walked forward (server `walkForward`, 18 Oct 2026): each test day traded with what the rule
- * picked from the days before it alone; the last days held out and reported apart; every method and the list as it
- * stands beside it.
- */
-export type WalkScore = { trades: number; wins: number; net: number };
-export type WalkLine = WalkScore & { days: number; upDays: number; downDays: number; worstDay: { day: string; net: number } | null };
-export type WalkDay = { day: string; holdout: boolean; picked: string[]; kept: boolean; rule: WalkScore; all: WalkScore; current: WalkScore };
-export type WalkForward = {
-  from: string; to: string; holdoutFrom: string | null;
-  /** `included`: absent from a server from before 3 Nov 2026. */
-  rule: { winPct: number; minTrades: number; days: number; excluded: number; included?: number };
-  days: WalkDay[];
-  walk: { rule: WalkLine; all: WalkLine; current: WalkLine };
-  holdout: { rule: WalkLine; all: WalkLine; current: WalkLine } | null;
-};
-/** A method's record as the daily update read it: trades, wins, and the net as options after charges ($). */
+/** A method's record as a daily update (removed 19 Dec 2026) read it: trades, wins, and the net as options after charges ($). */
 export type MethodRecordLine = { method: string; trades: number; wins: number; net: number };
 export type MethodUpdateSource = 'daily' | 'manual';
 /** One change to a strategy's methods, as kept: the desk's daily update, or a save from the form that changed the list. */
@@ -545,35 +507,6 @@ export type MethodUpdate = {
   records: MethodRecordLine[];
   note: string | null;
 };
-/** Win 75%, re-picked daily: what did best when it was measured (8-15 Oct 2026, each day from the days before it). */
-export const DEFAULT_AUTO_METHODS: AutoMethods = { on: false, at: '21:00', winPct: 75, minTrades: 3, days: 7 };
-export const MAX_AUTO_DAYS = 30;
-export const MAX_AUTO_EVERY = 30;
-/** The server's `autoMethodsProblems`, in its words. */
-export function autoMethodsProblems(a: AutoMethods | null | undefined): string[] {
-  if (!a) return [];
-  const bad: string[] = [];
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(a.at)) bad.push('The methods\' daily update needs a time, HH:MM.');
-  if (!Number.isFinite(a.winPct) || a.winPct < 1 || a.winPct > 100) bad.push('The daily update\'s win rate must be from 1% to 100%.');
-  if (!Number.isInteger(a.minTrades) || a.minTrades < 1 || a.minTrades > 100) bad.push('The daily update\'s least trades must be a whole number from 1 to 100.');
-  if (!Number.isInteger(a.days) || a.days < 1 || a.days > MAX_AUTO_DAYS) bad.push(`The daily update looks back 1 to ${MAX_AUTO_DAYS} days.`);
-  if (a.every !== undefined && (!Number.isInteger(a.every) || a.every < 1 || a.every > MAX_AUTO_EVERY)) bad.push(`The update runs every 1 to ${MAX_AUTO_EVERY} days.`);
-  if (a.exclude?.on && !a.exclude.methods.length) bad.push(EXCLUDE_NONE);
-  if (a.include?.on && !a.include.methods.length) bad.push(INCLUDE_NONE);
-  const both = bothSides(a);
-  if (both.length) bad.push(bothWords(both));
-  return bad;
-}
-export const EXCLUDE_NONE = 'Pick at least one method to exclude, or switch Exclude off.';
-export const INCLUDE_NONE = 'Pick at least one method to include, or switch Include off.';
-/** The methods ticked both to include and to exclude while both are on: a clash the save refuses. */
-export const bothSides = (a: Pick<AutoMethods, 'exclude' | 'include'>): string[] => {
-  const out = new Set(a.exclude?.on ? a.exclude.methods : []);
-  return (a.include?.on ? a.include.methods : []).filter((m) => out.has(m));
-};
-/** The server's words for that clash (`autoMethodsProblems`). */
-export const bothWords = (both: readonly string[]) =>
-  `${both.length === 1 ? 'A method is' : `${both.length} methods are`} both included and excluded: ${both.join(', ')}. Untick ${both.length === 1 ? 'it' : 'each'} on one side.`;
 export type SignalAction = 'sell' | 'buy';
 /** Where a rule with the chain keeps its distance filters (server: CHAIN_PTS). */
 export const CHAIN_PTS = 'chain' as const;

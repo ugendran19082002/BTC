@@ -9,7 +9,6 @@ import { dayLabel, moneyText } from '@/lib/market-report';
 import { segGroup, segItem } from '@/components/ui/segment';
 import { cn } from '@/lib/utils';
 import { MethodTimeframes } from '@/components/strategy/MethodTimeframes';
-import { PickNow } from '@/components/strategy/PickNow';
 import { DateRangePicker, type DateRangeValue } from '@/components/ui/date-range-picker';
 import type { MethodRecordLine, MethodUpdate, MethodUpdateSource } from '@/types/strategy';
 
@@ -155,12 +154,10 @@ export function MethodUpdatesLog({ compact = false, now = Date.now() }: { compac
   const [methodSort, setMethodSort] = usePersisted<MethodSort>('method-log:sort', 'moves');
   const [shown, setShown] = useState(PAGE);
   const range = rangeOf(RANGES.some((r) => r.v === rangeKey) ? rangeKey : '7d', now, custom);
-  const { data, error, refresh } = usePoll(() => getMethodUpdates({ source: show === 'all' ? null : show, from: range.from, to: range.to, limit: 1_000 }), 60_000,
+  const { data, error } = usePoll(() => getMethodUpdates({ source: show === 'all' ? null : show, from: range.from, to: range.to, limit: 1_000 }), 60_000,
     { deps: [show, range.from, range.to] });
   const today = istDay(now);
   const pickRange = (v: DateRangeValue) => { setCustom(v); setRangeKey(rangeKeyOf(v, now)); setShown(PAGE); };
-  // A pick now is written today: a range without today is moved to it, so its changes are what is shown.
-  const afterPick = () => { if (range.to < today) setRangeKey('today'); else void refresh(); };
   const { data: catalogue } = usePoll(getEntryMethods, 3_600_000);
   const { data: accounts } = usePoll(getAccounts, 3_600_000);
   const nameOf = useMemo(() => {
@@ -208,11 +205,11 @@ export function MethodUpdatesLog({ compact = false, now = Date.now() }: { compac
         <div>
           <h2 className="m-0 text-[15px] font-semibold">Method updates</h2>
           <p className="m-0 mt-0.5 text-[12px] leading-snug text-muted-foreground">
-            Every change to a signal strategy&apos;s methods: the daily update (switched on in the strategy&apos;s Signals tab) and saves by hand.
+            Every change to a signal strategy&apos;s methods: saves by hand, and the daily updates there were until 19 Dec 2026.
           </p>
         </div>
       )}
-      {/* Whose: every account, or one (18 Oct 2026) -- the log's and Pick now's. */}
+      {/* Whose: every account, or one (18 Oct 2026). */}
       {accountsHere.length > 1 && (
         <div role="group" aria-label="Account" className="flex flex-wrap gap-1">
           <button type="button" aria-pressed={pickedAccount === 'all'} onClick={() => { setAccount('all'); setShown(PAGE); }} className={chip(pickedAccount === 'all')}>All accounts</button>
@@ -222,12 +219,6 @@ export function MethodUpdatesLog({ compact = false, now = Date.now() }: { compac
             </button>
           ))}
         </div>
-      )}
-
-      {/* Writes the strategies' lists, so on the desk only: the phone signs in view only. */}
-      {!compact && (
-        <PickNow strategy={picked ? { id: picked, name: strategies.find(([id]) => id === picked)?.[1] ?? picked } : null}
-                 account={/^\d+$/.test(pickedAccount) ? { id: Number(pickedAccount), name: accountOf(Number(pickedAccount))! } : null} onDone={afterPick} />
       )}
 
       {/* When: the quick picks, or two dates. */}
@@ -277,8 +268,8 @@ export function MethodUpdatesLog({ compact = false, now = Date.now() }: { compac
       {!data && !error && <p className="m-0 text-[12.5px] text-muted-foreground">Reading the log…</p>}
       {data && mine.length === 0 && (
         <p className="m-0 rounded-md bg-muted p-3 text-[12.5px] leading-snug text-muted-foreground">
-          No method changes {rangeWords === dayLabel(istDay(now)) ? 'today' : `from ${rangeWords}`}{show !== 'all' ? ' of this kind' : ''}. Switch on <b className="text-foreground">Auto-update methods</b> in a signal
-          strategy&apos;s Signals tab, or change its methods and save: each change is kept here.
+          No method changes {rangeWords === dayLabel(istDay(now)) ? 'today' : `from ${rangeWords}`}{show !== 'all' ? ' of this kind' : ''}. Change a signal
+          strategy&apos;s methods and save: each change is kept here.
         </p>
       )}
 

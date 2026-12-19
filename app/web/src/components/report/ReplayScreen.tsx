@@ -420,7 +420,7 @@ const FIELD_WORDS: Record<string, string> = {
   'config.signal.maxOpen': 'Max open', 'config.noEntry.windows': 'No-entry windows', 'config.signal.sides': 'Sides', 'config.signal.maxSlPts': 'Max SL points',
   'config.signal.minTgtPts': 'Min TGT points', 'config.strikeStep': 'Strike step', 'config.strikeBlocks': 'Strike blocks', enabled: 'On / off', name: 'Name',
   'config.signal.deltaByVol.low': 'Delta (low vol)', 'config.signal.deltaByVol.medium': 'Delta (medium vol)', 'config.premium.usd': 'Premium $',
-  'config.signal.autoMethods.include.methods': 'Auto methods: added', 'config.signal.autoMethods.exclude.methods': 'Auto methods: left out',
+  'config.signal.autoMethods': 'Auto-update of methods (removed)', 'config.signal.autoMethods.include.methods': 'Auto methods: added', 'config.signal.autoMethods.exclude.methods': 'Auto methods: left out',
   // A setting's own parts (18 Dec 2026, owner: "koncha user friendly"): the burst rules and the time tables in words.
   delta: 'Delta', deltaElse: 'Delta, 2nd time band', deltaElse2: 'Delta, 3rd time band', hits: 'Hits needed', lastEntry: 'Last sale time',
   maxOpen: 'Most open at once', maxPerDay: 'Most in a day', moveMax: 'BTC move limit', move15Max: '15-min move limit', rearmMin: 'Wait before the next burst',

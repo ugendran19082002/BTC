@@ -136,7 +136,6 @@ const STATUS_WORD: Record<string, string> = { placed: 'placed', 'would-place': '
  */
 function StrategyFacts({ s, volNow }: { s: Strategy; volNow?: { iv: VolLevelNow; atr: VolLevelNow } }) {
   const c = s.config, r = c.signal;
-  const auto = r?.autoMethods;
   const dv = r?.deltaByVol?.on && c.strikeRule === 'delta' ? r.deltaByVol : null;
   const sv = r?.slByVol?.on && (c.stopMode ?? 'pct') === 'pct' ? r.slByVol : null;
   const by = dv?.by ?? sv?.by ?? null;
@@ -154,26 +153,9 @@ function StrategyFacts({ s, volNow }: { s: Strategy; volNow?: { iv: VolLevelNow;
       <div className={row}>
         <dt className={label}>Methods</dt>
         <dd className="m-0">
-          {auto?.on
-            ? <>{r?.methods.length ?? 0} in use{auto.last
-              ? <> · last update {dayOrClock(auto.last.at)} on {daysShort(auto.last.from, auto.last.to)}: <span className="text-foreground">{lastUpdateWords(auto.last)}</span></>
-              : ' · not updated yet'}</>
-            : <>{r?.methods.length ?? 0} chosen by hand</>}
+          {r?.methods.length ?? 0} chosen by hand
         </dd>
       </div>
-      {/* The daily update's rule, when it runs next, and a rule that lets luck in said so (19 Oct 2026: every strategy on 1+ trades). */}
-      {auto?.on && (
-        <div className={row}>
-          <dt className={label}>Auto-update</dt>
-          <dd className="m-0" aria-label={`auto-update of ${s.name}`}>
-            win ≥ {auto.winPct}% of {auto.minTrades}+ trade{auto.minTrades === 1 ? '' : 's'} in {auto.days} days
-            {auto.include?.on && auto.include.methods.length ? ` · ${auto.include.methods.length} included` : ''}
-            {auto.exclude?.on && auto.exclude.methods.length ? ` · ${auto.exclude.methods.length} excluded` : ''}
-            {' '}· next {dayOrClock(nextAutoRun(auto.at, auto.last?.at))}
-            {auto.minTrades < 3 && <span className="text-[var(--warn)]"> · {auto.minTrades} trade{auto.minTrades === 1 ? '' : 's'} can be luck: 5 is safer</span>}
-          </dd>
-        </div>
-      )}
       {by && (
         <div className={row}>
           <dt className={label}>Volatility now</dt>

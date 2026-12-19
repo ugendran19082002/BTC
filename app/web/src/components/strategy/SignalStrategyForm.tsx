@@ -10,7 +10,6 @@ import { useStrategyDraft } from '@/components/strategy/useStrategyDraft';
 import { SignalRuleEditor } from '@/components/strategy/SignalRuleEditor';
 import { BacktestSkipPerp } from '@/components/report/BacktestSkipPerp';
 import { useOptionRecord } from '@/components/strategy/useOptionRecord';
-import { pickMethodsNow, walkMethodsForward } from '@/api/signal-backtest';
 import { StrikeBlocksEditor } from '@/components/strategy/StrikeBlocksEditor';
 import { DeltaByVolFields } from '@/components/strategy/DeltaByVol';
 import { SlByVolFields } from '@/components/strategy/SlByVol';
@@ -109,11 +108,9 @@ export function SignalStrategyForm({ editing, open, onOpenChange, onSaved, balan
             <SignalRuleEditor
               rule={rule}
               onChange={(r) => set('signal', r)}
-              errors={{ mode: err('signalMode'), tf: err('signalTf'), methods: err('signalMethods'), slPts: err('signalSlPts'), score: err('signalScore'), auto: err('autoMethods') }}
+              errors={{ mode: err('signalMode'), tf: err('signalTf'), methods: err('signalMethods'), slPts: err('signalSlPts'), score: err('signalScore') }}
               copyFrom={copyFrom}
               optionRecord={optionRecord}
-              pickNow={(r) => pickMethodsNow({ ...c, signal: r })}
-              walkNow={(r, o) => walkMethodsForward({ ...c, signal: r }, o)}
             />
           )}
 

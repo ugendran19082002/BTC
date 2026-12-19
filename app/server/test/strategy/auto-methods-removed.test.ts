@@ -21,7 +21,7 @@ test('[critical] the step takes the update out of each strategy and leaves its m
   await store.logMethodUpdate({ at: 5, strategyId: 'with', strategyName: 'With', accountId: null, source: 'daily', tf: '5m', rule: { winPct: 75, minTrades: 3, days: 7 }, from: '2026-12-01', to: '2026-12-03', before: ['bos'], after: signal.methods, records: [], note: null });
   // As the database was: the update's settings in one strategy, the skipped days in the settings, the step not yet run.
   await query(`UPDATE strategies SET config = jsonb_set(config, '{signal,autoMethods}', '{"on":true,"at":"21:00","exclude":{"on":true,"methods":["bos"]}}') WHERE id = 'with'`);
-  await query(`INSERT INTO settings (key, value, updated_at) VALUES ('auto_methods_skip_days', '["2026-11-04"]', 1), ('strike_max', '20', 1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
+  await query(`INSERT INTO settings (key, value) VALUES ('auto_methods_skip_days', '["2026-11-04"]'), ('strike_max', '20') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);
   const raw = () => rows<{ id: string; enabled: boolean; config: { signal: Record<string, unknown> }; updated_at: string }>("SELECT id, enabled, config, updated_at FROM strategies ORDER BY id");
   const before = await raw();
   // Read before the step has run: not there either.

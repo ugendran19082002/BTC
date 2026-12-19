@@ -167,7 +167,7 @@ export const getSignalTrades = (range: { from: string; to: string } | null) =>
     withAccount(`/api/strategies/signal-trades${range ? `?from=${range.from}&to=${range.to}` : ''}`));
 
 /**
- * Every change to the signal strategies' methods, newest first: the daily updates and the form's saves -- of every
+ * Every change to the signal strategies' methods, newest first: the form's saves, and the daily updates there were until 19 Dec 2026 -- of every
  * account, or the one given. Not the account the desk's tabs show (25 Oct 2026): the Logs tab has no account tabs, so
  * a choice made on Strategy hid the other accounts' changes there; the screen has its own account chips.
  */
@@ -182,24 +182,3 @@ export const getMethodUpdates = (o: { source?: MethodUpdateSource | null; strate
   const qs = q.toString();
   return json<{ updates: MethodUpdate[] }>(`/api/strategies/method-updates${qs ? `?${qs}` : ''}`);
 };
-
-/** A pick of the methods asked for now: running, or done -- how many strategies it took and saved. */
-export type PickNowRun = { running: boolean; at: number; strategies: number; updated: number; doneAt: number | null; error: string | null };
-
-const pickUrl = (account: number | null) => `/api/strategies/auto-methods/run${account === null ? '' : `?account=${account}`}`;
-
-/** The methods' daily update, now (25 Oct 2026): every strategy with it on -- of one account, or the one strategy given. */
-export const runMethodPicks = (o: { strategyId?: string | null; account?: number | null } = {}) =>
-  post<PickNowRun>(pickUrl(o.account ?? null), o.strategyId ? { strategyId: o.strategyId } : {});
-
-/** The last pick asked for now, and how many strategies one would take -- of every account, or the one given. */
-export const getMethodPicks = (account: number | null = null) => json<{ last: PickNowRun | null; strategies: number }>(pickUrl(account));
-
-/**
- * The days every pick skips (owner, 9 Nov 2026: "beside Pick now, skip Nov 4 and so on, many dates, saved on the DB side"):
- * one list for the desk, newest first, read by the day's run, Pick now and the form's preview alike.
- */
-const SKIP_URL = '/api/strategies/auto-methods/skip-days';
-export const getSkipDays = () => json<{ days: string[] }>(SKIP_URL);
-export const saveSkipDays = (days: string[]) =>
-  json<{ days: string[] }>(SKIP_URL, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ days }) });
