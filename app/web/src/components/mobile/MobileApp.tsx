@@ -66,6 +66,7 @@ function usePrefetchTabs() {
 import { usePoll } from '@/hooks/usePoll';
 import { PRICE_STREAM, useStream } from '@/hooks/useStream';
 import { usePersisted } from '@/hooks/usePersisted';
+import { setAccountScope } from '@/lib/account-scope';
 import { phoneAlerts } from '@/lib/phone-alerts';
 import { duration } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -173,6 +174,9 @@ function Phone({ me, onSignedOut }: { me: Me; onSignedOut: () => void }) {
   // A remembered account that is no longer trading falls back to every account.
   const shown: Choice = choice !== 'all' && trading.some((a) => a.id === choice) ? choice : 'all';
   const known = accounts.data !== null;
+  // The settings' reads ask for the account being shown, as the desk's do: until 19 Dec 2026 the phone never said which, and
+  // the Account screen and Home's tiles showed the default account's rules under every account's name.
+  setAccountScope(shown === 'all' ? null : shown, shown === 'all' && all.length > 0);
 
   const status = usePoll<TradeStatus | null>(
     () => (shown !== 'all' ? getTradeStatus(shown) : trading.length <= 1 ? getTradeStatus(trading[0]?.id) : getStatusOfAccounts(trading)),

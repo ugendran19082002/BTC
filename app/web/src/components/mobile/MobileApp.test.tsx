@@ -264,6 +264,49 @@ describe('signed in', () => {
     await waitFor(() => expect(getTradeStatus).toHaveBeenCalledWith(2));
   });
 
+  describe('the BTC-level line on Home, only while the rule is on (owner, 19 Dec 2026)', () => {
+    const level = (on: boolean) => ({
+      setting: { on, lowerOnly: false, windowDays: 30, sessions: [{ from: '07:00', to: '13:00' }, { from: '13:00', to: '17:30' }], levels: [{ from: 0, deltas: [0.13, 0.11] }] },
+      reading: { at: 1, btc: 46_900, high: 69_949, days: 31, below: 33, session: 0, level: 0, row: [0.13, 0.11], delta: 0.13, why: 'x' },
+    });
+    /** The rule on for the accounts named; every other read as the other tests have it. */
+    const onFor = (...ids: number[]) => {
+      getAccounts.mockResolvedValue({ accounts: [1, 2].map((id) => ({ id, name: id === 1 ? 'SELL' : 'BUY', active: true, trading: true, readable: true })), max: 5, canStore: true, mode: 'live' });
+      getStatusOfAccounts.mockResolvedValue(status([]));
+      const other = { mode: 'live', day: '2026-10-06', samples: [], stats: { nowUsd: null, min: null, max: null, maxDrawdown: null }, days: [] };
+      json.mockImplementation(async (url: string) => (url.startsWith('/api/desk/btc-level-delta') ? level(ids.includes(Number(new URLSearchParams(url.split('?')[1]).get('account')))) : other));
+    };
+    const tile = () => screen.queryByRole('button', { name: /^BTC-level delta:/ });
+    const asked = (path: string) => json.mock.calls.map((c) => String(c[0])).filter((u) => u.startsWith(path));
+
+    it('[critical] off on every account: not there', async () => {
+      onFor();
+      render(<MobileApp />);
+      await screen.findByRole('group', { name: 'Accounts' });
+      await waitFor(() => expect(asked('/api/desk/btc-level-delta')).toEqual(expect.arrayContaining(['/api/desk/btc-level-delta?account=1', '/api/desk/btc-level-delta?account=2'])));
+      expect(tile()).toBeNull();
+    });
+
+    it('[critical] on for one account: there on All accounts and on that account, gone on the other', async () => {
+      onFor(2);
+      render(<MobileApp />);
+      const chips = await screen.findByRole('group', { name: 'Accounts' });
+      await waitFor(() => expect(tile()).not.toBeNull());
+      fireEvent.click(within(chips).getByRole('button', { name: 'SELL' }));
+      await waitFor(() => expect(tile()).toBeNull());
+      fireEvent.click(within(chips).getByRole('button', { name: 'BUY' }));
+      await waitFor(() => expect(tile()).not.toBeNull());
+    });
+
+    it('[critical] the rules of the account chosen are asked for, not the default account\'s', async () => {
+      onFor();
+      render(<MobileApp />);
+      const chips = await screen.findByRole('group', { name: 'Accounts' });
+      fireEvent.click(within(chips).getByRole('button', { name: 'BUY' }));
+      await waitFor(() => expect(asked('/api/desk/distance-delta')).toContain('/api/desk/distance-delta?account=2'));
+    });
+  });
+
   it('[critical] Home\'s positions by CE and PE: each with its count, a tap shows that side alone, remembered; a side with none cannot be chosen', async () => {
     signedIn();
     const ce = (id: string) => trade({ tradeId: id, symbol: `C-BTC-8${id.length}000-071026`, optionSide: 'CE' });

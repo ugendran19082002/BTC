@@ -314,7 +314,8 @@ export type BtcLevelReading = {
   at: number; btc: number | null; high: number | null; days: number; below: number | null;
   session: number | null; level: number | null; row: (number | null)[] | null; delta: number | null; why: string;
 };
-export const getBtcLevelDelta = () => json<{ setting: BtcLevelDeltaSetting; reading?: BtcLevelReading }>(withAccount('/api/desk/btc-level-delta'));
+export const getBtcLevelDelta = (account?: number | null) => json<{ setting: BtcLevelDeltaSetting; reading?: BtcLevelReading }>(
+  account == null ? withAccount('/api/desk/btc-level-delta') : `/api/desk/btc-level-delta?account=${account}`);
 export const saveBtcLevelDelta = (setting: BtcLevelDeltaSetting) => post<{ ok: true; setting: BtcLevelDeltaSetting }>(withAccount('/api/desk/btc-level-delta'), setting);
 /**
  * The afternoon flow skip (11 Dec 2026, server strategy/flow-skip.ts; on by default): within the hours, no call while funding

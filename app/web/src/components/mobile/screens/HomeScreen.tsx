@@ -60,8 +60,13 @@ export function HomeScreen() {
   // available, delta distance of 0.14 now, user-friendly"). The distance is the market's; the rule is each account's own.
   const distance = usePoll(getDistanceDelta, 60_000, { deps: [p.accountParam] });
   // The BTC-level delta's line (owner, 13 Dec 2026: "31.1% below → row 25% → 0.11 morning / 0.09 afternoon, phone home, small,
-  // user-friendly"): the 30-day high is read every 10 minutes on the desk, so every 5 here is plenty.
-  const btcLevel = usePoll(getBtcLevelDelta, 300_000, { deps: [p.accountParam] });
+  // user-friendly"), only while the rule is on (owner, 19 Dec 2026: "only when the BTC level is on, else hide it"): the chosen
+  // account's, or with every account shown the first that has it on.
+  const levelOf: (number | null)[] = p.accountParam !== null ? [p.accountParam] : p.trading.length ? p.trading.map((a) => a.id) : [null];
+  const btcLevel = usePoll(
+    async () => (await Promise.all(levelOf.map((id) => getBtcLevelDelta(id)))).find((x) => x.setting?.on) ?? null,
+    60_000, { deps: [levelOf.join(',')] },
+  );
   // Four cards over today's P&L -- the two option tapes, the big-move read, BTC itself -- asked half as often as
   // their own screens ask. The window is the Pressure screen's: picked on either, it holds on both.
   const [pressureWindow, setPressureWindow] = usePressureWindow();
@@ -333,7 +338,7 @@ const sessionNames = (x: BtcLevelDeltaSetting): string[] => {
 /**
  * The BTC-level delta in one line on Home (owner, 13 Dec 2026: "31.1% below → row 25% → 0.11 morning / 0.09 afternoon, phone
  * home, small, user-friendly"): how far BTC is under its 30-day high, the table's row and its delta by session -- the one in
- * force now in bold -- with On / Off. Shown whether the rule is on or not, as the account card shows it. A tap opens Account.
+ * force now in bold -- with On / Off. Home shows it only while the rule is on (19 Dec 2026). A tap opens Account.
  */
 export function BtcLevelTile({ setting, r, onOpen }: { setting: BtcLevelDeltaSetting; r: BtcLevelReading; onOpen?: () => void }) {
   const names = sessionNames(setting);

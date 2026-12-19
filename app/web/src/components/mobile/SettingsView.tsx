@@ -130,7 +130,7 @@ export function AccountSettingsView() {
         <Read name="4-hour trend guard" get={getTrendGuard} off="Long trends are not checked." lines={trendLines} now={trendNow} />
         <Read name="Wipe-out re-entry skip" get={getWipeSkip} off="A just-stopped side is sold again as usual." lines={wipeLines} now={wipeNow} />
         <Read name="Close stops together" get={getCloseTogether} off="The desk closes them one by one." lines={togetherLines} />
-        <Read name="BTC-level delta" get={getBtcLevelDelta} off="Each strategy's own delta at every BTC level." lines={levelLines} now={levelNow} />
+        <Read name="BTC-level delta" get={() => getBtcLevelDelta()} off="Each strategy's own delta at every BTC level." lines={levelLines} now={levelNow} />
       </div>
       <p className="m-0 mt-3 text-[12px] text-muted-foreground">Change these on the desktop, in the Settings menu.</p>
     </Panel>
