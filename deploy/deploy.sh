@@ -284,7 +284,7 @@ fi
 # The tag the running API was started from: what a failed deploy rolls back to.
 #
 # Read from the running container's image. The old lookup asked a container
-# named `btc-desk-api` for a `tag` label; compose names it btc-desk-api-1 and
+# named `btc-desk-api` for a `tag` label; compose names it btc-desk-api-<N> and
 # sets no such label, so PREV was always empty and rollback had never run once.
 PREV=""
 PREV_ID="$($COMPOSE ps -q api 2>/dev/null || true)"

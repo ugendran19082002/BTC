@@ -95,6 +95,6 @@ if [[ $RUNNING -eq 1 ]]; then
     fi
     sleep 1
   done
-  fail "the API did not answer /api/health within 30s: docker logs btc-desk-api-1"
+  fail "the API did not answer /api/health within 30s: $COMPOSE logs api"
 fi
 say "done; the API was not running, so nothing was restarted"
