@@ -314,8 +314,9 @@ export const saveWeekdayLots = (setting: WeekdayLotsSetting) => post<{ ok: true;
  * The sell burst lots (21 Dec 2026, server strategy/cluster-lots.ts): a sale with `count` or more of the account's same-side
  * sales in the last `minutes` (this one included), before `until` (IST), at `lots` lots where the free margin holds them.
  */
-export type ClusterLotsSetting = { on: boolean; count: number; minutes: number; lots: number; until: string };
-export type ClusterLotsReading = { at: number; inHours: boolean };
+/** `days`: the weekdays (IST) the rule works on, in week order (sun first); all seven by default. */
+export type ClusterLotsSetting = { on: boolean; count: number; minutes: number; lots: number; until: string; days: LotDay[] };
+export type ClusterLotsReading = { at: number; inHours: boolean; day: LotDay; dayOn: boolean };
 export const getClusterLots = () => json<{ setting: ClusterLotsSetting; reading?: ClusterLotsReading }>(withAccount('/api/desk/cluster-lots'));
 export const saveClusterLots = (setting: ClusterLotsSetting) => post<{ ok: true; setting: ClusterLotsSetting }>(withAccount('/api/desk/cluster-lots'), setting);
 /**

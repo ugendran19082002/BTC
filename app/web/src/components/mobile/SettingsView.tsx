@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { usePhoneData } from '@/components/mobile/phone-context';
 import { Empty, Panel, Pill } from '@/components/mobile/parts';
 import { LOT_DAY_ROWS, lotsWord } from '@/components/trade/WeekdayLotsCard';
+import { daysWord } from '@/components/trade/ClusterLotsCard';
 
 /**
  * The account's settings on the phone, to read only (owner, 18 Dec 2026: "mobile view only ... option on pandra maari
@@ -80,8 +81,8 @@ export const flowNow = (r: FlowSkipReading) =>
 export const trendNow = (r: TrendGuardReading) => (r.movePct === null ? 'no BTC reading' : `BTC ${signed(r.movePct)}% · ${sides(r)}`);
 export const wipeNow = (r: WipeSkipReading) => `open CE ${r.ce}, PE ${r.pe} · ${r.inHours ? sides(r) : 'outside the hours'}`;
 export const weekendNow = (r: WeekendDeltaReading) => (!r.weekend ? 'a weekday' : r.delta !== null ? `delta ${n2(r.delta)}` : "strategy's own delta");
-export const clusterLotsLines = (s: ClusterLotsSetting): Line[] => [['A burst', `${s.count}+ sales on one side in ${s.minutes} min`], ['Until', s.until], ['Lots in a burst', lotsWord(s.lots)]];
-export const clusterLotsNow = (r: ClusterLotsReading) => (r.inHours ? 'within its hours' : 'outside its hours');
+export const clusterLotsLines = (s: ClusterLotsSetting): Line[] => [['A burst', `${s.count}+ sales on one side in ${s.minutes} min`], ['Until', s.until], ['Lots in a burst', lotsWord(s.lots)], ['Days', daysWord(s.days ?? [])]];
+export const clusterLotsNow = (r: ClusterLotsReading) => (r.dayOn === false ? 'not one of its days' : r.inHours ? 'within its hours' : 'outside its hours');
 export const weekdayLotsNow = (r: WeekdayLotsReading) => (r.lots === null ? `strategy's own${r.own === null ? '' : ` (${Number(r.own.toFixed(1))})`}` : lotsWord(r.lots));
 export const levelNow = (r: BtcLevelReading) => `${r.below === null ? 'no high on record' : `BTC ${r.below.toFixed(1)}% below the high`} · ${r.delta === null ? "strategy's own delta" : `delta ${n2(r.delta)}`}`;
 

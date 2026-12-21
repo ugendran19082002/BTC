@@ -10,12 +10,13 @@ vi.mock('@/api/desk', async (orig) => ({
   saveClusterLots: (...a: unknown[]) => saveClusterLots(...a),
 }));
 const { ClusterLotsCard } = await import('@/components/trade/ClusterLotsCard');
-const OFF = { on: false, count: 11, minutes: 2, lots: 2, until: '13:00' };
+const WEEK = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+const OFF = { on: false, count: 11, minutes: 2, lots: 2, until: '13:00', days: WEEK };
 const row = (name: string) => within(screen.getByRole('group', { name }));
 
 beforeEach(() => {
   getClusterLots.mockReset(); saveClusterLots.mockReset();
-  getClusterLots.mockResolvedValue({ setting: OFF, reading: { at: 0, inHours: true } });
+  getClusterLots.mockResolvedValue({ setting: OFF, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
   saveClusterLots.mockImplementation(async (setting) => ({ ok: true, setting }));
 });
 
@@ -41,7 +42,25 @@ describe('Sell burst lots', () => {
     fireEvent.click(row('Until').getByRole('button', { name: '14:00' }));
     expect(screen.getByLabelText('Sell burst lots tested')).toHaveTextContent('These figures are not the tested ones.');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '14:00' }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '14:00', days: WEEK }));
+  });
+
+  it('[critical] days (owner, 21 Dec 2026: "days select"): all seven on by default; a tap takes one off, the last cannot go; quick picks; saved in week order', async () => {
+    render(<ClusterLotsCard />);
+    fireEvent.click(await screen.findByRole('switch', { name: /^Sell burst lots/ }));
+    for (const d of ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']) expect(row('Days').getByRole('button', { name: d })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/on every day, is sold at 2 lots/)).toBeInTheDocument();
+    fireEvent.click(row('Quick days').getByRole('button', { name: 'Mon–Fri' }));
+    expect(row('Days').getByRole('button', { name: 'Saturday' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByText(/on Monday to Friday/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Sell burst lots tested')).toHaveTextContent('These figures are not the tested ones.');
+    for (const d of ['Tuesday', 'Wednesday', 'Thursday', 'Monday']) fireEvent.click(row('Days').getByRole('button', { name: d }));
+    expect(screen.getByText(/on Friday only/)).toBeInTheDocument();
+    fireEvent.click(row('Days').getByRole('button', { name: 'Friday' }));
+    expect(row('Days').getByRole('button', { name: 'Friday' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(row('Days').getByRole('button', { name: 'Sunday' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: ['sun', 'fri'] }));
   });
 
   it('a refusal is said; Cancel puts the kept setting back', async () => {
