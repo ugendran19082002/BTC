@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CLUSTER_LOTS_DEFAULT, ClusterLog, clusterHours, clusterLotsFor, clusterLotsProblems, clusterMarginWhy, keptClusterLots, parseClusterLots, type ClusterLots } from '../../src/strategy/cluster-lots.js';
+
+/** The sell burst lots (owner, 21 Dec 2026: "A: 11+ sales in 2 min, before 13:00"): more lots for a sale in a burst of same-side sales. */
+const ON: ClusterLots = { ...CLUSTER_LOTS_DEFAULT, on: true };
+const ist = (s: string) => Date.parse(`2026-12-21T${s}+05:30`);
+
+test('[critical] off by default at the tested rule; refused in words; what will not read is off', () => {
+  assert.deepEqual(CLUSTER_LOTS_DEFAULT, { on: false, count: 11, minutes: 2, lots: 2, until: '13:00' });
+  assert.deepEqual(clusterLotsProblems(ON), []);
+  assert.match(clusterLotsProblems(null).join(' '), /switch/);
+  assert.match(clusterLotsProblems({ ...ON, on: 'yes' }).join(' '), /on or off/);
+  for (const n of [1, 0, 2.5, 201]) assert.match(clusterLotsProblems({ ...ON, count: n }).join(' '), /count of sales is a whole number, 2 to 200/, String(n));
+  for (const n of [0, 31, 1.5]) assert.match(clusterLotsProblems({ ...ON, minutes: n }).join(' '), /minutes are a whole number, 1 to 30/, String(n));
+  for (const n of [1, 11, 2.5]) assert.match(clusterLotsProblems({ ...ON, lots: n }).join(' '), /lots in a burst are a whole number, 2 to 10/, String(n));
+  for (const t of ['1300', '24:00', '9:00', '']) assert.match(clusterLotsProblems({ ...ON, until: t }).join(' '), /HH:MM/, t);
+  for (const raw of [null, undefined, '', 'x', '{"on":true}', JSON.stringify({ ...ON, lots: 99 })]) assert.deepEqual(parseClusterLots(raw), CLUSTER_LOTS_DEFAULT);
+  assert.deepEqual(parseClusterLots(JSON.stringify(ON)), ON);
+  assert.deepEqual(keptClusterLots({ ...ON, extra: 1 } as ClusterLots), ON);
+});
+
+test('[critical] the 11th sale on a side in 2 minutes before 13:00 takes 2 lots; the 10th, after 13:00, off, or already 2, its own', () => {
+  assert.equal(clusterLotsFor(ON, 9, ist('10:00:00'), 1), null, 'the 10th');
+  const at11 = clusterLotsFor(ON, 10, ist('10:00:00'), 1)!;
+  assert.equal(at11.lots, 2);
+  assert.equal(at11.why, 'sell burst: 11 sales on this side in 2 min (11+) → 2 lots');
+  assert.equal(clusterLotsFor(ON, 30, ist('12:59:59'), 1)?.lots, 2);
+  assert.equal(clusterLotsFor(ON, 30, ist('13:00:00'), 1), null, 'from 13:00');
+  assert.equal(clusterLotsFor({ ...ON, on: false }, 30, ist('10:00:00'), 1), null);
+  assert.equal(clusterLotsFor(ON, 30, ist('10:00:00'), 2), null, 'a sale already at 2 lots is not raised');
+  assert.equal(clusterLotsFor({ ...ON, lots: 3 }, 30, ist('10:00:00'), 2)?.lots, 3);
+  assert.equal(clusterHours(ON, 779), true);
+  assert.equal(clusterHours(ON, 780), false);
+});
+
+test('[critical] the log counts one account\'s one side in the window, the moment itself included; the other side and account apart', () => {
+  const log = new ClusterLog();
+  const t = ist('10:00:00');
+  for (let i = 0; i < 5; i++) log.note(1, 'PE', t - i * 20_000);   // 10:00:00 back to 09:58:40
+  log.note(1, 'PE', t - 130_000);                                   // 09:57:50: outside 2 minutes
+  log.note(1, 'CE', t);
+  log.note(2, 'PE', t);
+  assert.equal(log.count(1, 'PE', t, 2), 5);
+  assert.equal(log.count(1, 'PE', t, 3), 6);
+  assert.equal(log.count(1, 'CE', t, 2), 1);
+  assert.equal(log.count(2, 'PE', t, 2), 1);
+  assert.equal(log.count(3, 'PE', t, 2), 0);
+});
+
+test('[critical] the extra lots only where the free margin holds them; free margin unknown, never', () => {
+  assert.equal(clusterMarginWhy(50, 20), null);
+  assert.equal(clusterMarginWhy(20, 20), null);
+  assert.match(clusterMarginWhy(19.5, 20)!, /free margin \$19.50 short of the extra lots' \$20.00, sold at its own lots/);
+  assert.match(clusterMarginWhy(null, 20)!, /free margin not known/);
+});

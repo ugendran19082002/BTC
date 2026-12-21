@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 import {
   getBtcLevelDelta, getCloseTogether, getDistanceDelta, getDistanceSkip, getFlowSkip, getLeveragePrice, getMoveExit, getSessionLoss,
-  getTrendGuard, getWeekdayLots, getWeekendDelta, getWipeSkip,
-  type BtcLevelDeltaSetting, type CloseTogetherSetting, type DistanceDeltaSetting, type DistanceSkipSetting, type FlowSkipSetting,
+  getClusterLots, getTrendGuard, getWeekdayLots, getWeekendDelta, getWipeSkip,
+  type BtcLevelDeltaSetting, type ClusterLotsReading, type ClusterLotsSetting, type CloseTogetherSetting, type DistanceDeltaSetting, type DistanceSkipSetting, type FlowSkipSetting,
   type LeveragePriceSetting, type MoveExitSetting, type SessionLossSetting, type TrendGuardSetting, type WeekdayLotsSetting, type WeekendDeltaSetting, type WipeSkipSetting,
   type BtcLevelReading, type DistanceReading, type DistanceSkipReading, type FlowSkipReading, type TrendGuardReading, type WeekdayLotsReading, type WeekendDeltaReading, type WipeSkipReading,
 } from '@/api/desk';
@@ -80,6 +80,8 @@ export const flowNow = (r: FlowSkipReading) =>
 export const trendNow = (r: TrendGuardReading) => (r.movePct === null ? 'no BTC reading' : `BTC ${signed(r.movePct)}% · ${sides(r)}`);
 export const wipeNow = (r: WipeSkipReading) => `open CE ${r.ce}, PE ${r.pe} · ${r.inHours ? sides(r) : 'outside the hours'}`;
 export const weekendNow = (r: WeekendDeltaReading) => (!r.weekend ? 'a weekday' : r.delta !== null ? `delta ${n2(r.delta)}` : "strategy's own delta");
+export const clusterLotsLines = (s: ClusterLotsSetting): Line[] => [['A burst', `${s.count}+ sales on one side in ${s.minutes} min`], ['Until', s.until], ['Lots in a burst', lotsWord(s.lots)]];
+export const clusterLotsNow = (r: ClusterLotsReading) => (r.inHours ? 'within its hours' : 'outside its hours');
 export const weekdayLotsNow = (r: WeekdayLotsReading) => (r.lots === null ? `strategy's own${r.own === null ? '' : ` (${Number(r.own.toFixed(1))})`}` : lotsWord(r.lots));
 export const levelNow = (r: BtcLevelReading) => `${r.below === null ? 'no high on record' : `BTC ${r.below.toFixed(1)}% below the high`} · ${r.delta === null ? "strategy's own delta" : `delta ${n2(r.delta)}`}`;
 
@@ -128,6 +130,7 @@ export function AccountSettingsView() {
         <Read name="BTC-move exit" get={getMoveExit} off="Sales keep their own stops and targets." lines={moveLines} />
         <Read name="Weekend delta" get={getWeekendDelta} off="Weekends use each strategy's own delta." lines={weekendLines} now={weekendNow} />
         <Read name="Weekday lots" get={getWeekdayLots} off="Every day sells each strategy's own lots." lines={weekdayLotsLines} now={weekdayLotsNow} />
+        <Read name="Sell burst lots" get={getClusterLots} off="Every sale at its own lots, burst or not." lines={clusterLotsLines} now={clusterLotsNow} />
         <Read name="Distance rule" get={getDistanceDelta} off="Each strategy's own delta at all distances." lines={distanceLines} now={distanceNow} />
         <Read name="Distance skip" get={getDistanceSkip} off="Sales are made at any distance." lines={distanceSkipLines} now={distanceSkipNow} />
         <Read name="Afternoon flow skip" get={getFlowSkip} off="Funding and volume are not checked." lines={flowLines} now={flowNow} />

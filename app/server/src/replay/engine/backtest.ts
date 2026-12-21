@@ -945,6 +945,12 @@ export type AccountExtras = {
   soft?: { at: number; share: number } | null;
   /** Entries blocked before this moment: a session hit the day before still stops the IST day's rest. */
   blockedUntil?: number | null;
+  /**
+   * The sell burst lots as the live desk keeps them (strategy/cluster-lots.ts, 21 Dec 2026): a sale with `count` or more of
+   * the account's same-side sales in the last `minutes`, this one included, before `until` (IST minute), at `lots` lots.
+   * The free-margin check the live desk makes is not replayed. Null or absent: off.
+   */
+  clusterLots?: { count: number; minutes: number; lots: number; until: number } | null;
   /** Filled in: what happened. */
   stats?: { capSwaps: number; everySwaps: number; hitAt: number | null; hitLossUsd: number | null; squared: number; softAt?: number | null; softClosed?: number };
 };
@@ -1313,12 +1319,14 @@ export function simulateTogether(o: {
     }
     // STUDY copy (9 Dec 2026): CLUSTER -- this sale's lots times `lots` when the account's same-side entries (e), their distinct
     // method|TF (d) or every signal (g) in the last `win` minutes, this one included, reach `n`, before IST minute `until`.
-    if (studyCluster) {
-      const c = studyCluster, mk = `${sig.method}|${sig.mode === 'mtf' ? 'all' : sig.tf}`, from = entryAt - c.win * 60_000;
+    const ownCluster = ex?.clusterLots ? { kind: 'e' as const, win: ex.clusterLots.minutes, n: ex.clusterLots.count, lots: ex.clusterLots.lots, until: ex.clusterLots.until } : null;
+    if (studyCluster || ownCluster) {
+      const c = (studyCluster ?? ownCluster)!, mk = `${sig.method}|${sig.mode === 'mtf' ? 'all' : sig.tf}`, from = entryAt - c.win * 60_000;
       const prior = clusterLog.filter((x) => x.cp === cp && x.at >= from && x.at <= entryAt);
       const count = c.kind === 'd' ? new Set([...prior.map((x) => x.mk), mk]).size : c.kind === 'g' ? prior.length : prior.length + 1;
       const istMin = Math.floor((((entryAt + 19_800_000) % 86_400_000) + 86_400_000) % 86_400_000 / 60_000);
-      if (count >= c.n && istMin < c.until) { lots = lots * c.lots; studyClusterStats.up++; }
+      // The study's multiplies; the live rule's (`ownCluster`) only raises the lots to its own, as the runner does.
+      if (count >= c.n && istMin < c.until) { lots = studyCluster ? lots * c.lots : Math.max(lots, c.lots); studyClusterStats.up++; }
       if (c.kind !== 'g') clusterLog.push({ at: entryAt, cp, mk });
     }
     const inCharge = fillChargesUsd({ price: entry, contracts: lots, contractValue: CONTRACT_VALUE, spot: pick.spot }).totalUsd;

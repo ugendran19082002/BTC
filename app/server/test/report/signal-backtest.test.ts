@@ -931,3 +931,18 @@ test('SL % per session counts the stop losses, the perp\'s and the option\'s, no
   assert.equal(stopsOf({ exits: { 'perp-sl': e(2), 'option-sl': e(1), 'option-tsl': e(4), 'option-be': e(3), 'option-tgt': e(5) } }), 3);
   assert.equal(stopsOf({ exits: {} }), 0);
 });
+
+test('[critical] the replay engine\'s sell burst lots (21 Dec 2026): the count-th same-side sale in the window takes the burst lots, the earlier ones their own; off, all their own', async () => {
+  const E = await import('../../src/replay/engine/backtest.js');
+  const bars = perp([[0, 84_000], [1_439, 84_050]]);
+  const board = byTime(ladder('P', 83_200, -0.09, [[0, 40], [1_435, 30]]));
+  const plan = E.planOfParams({ ...P, lots: 1, targetPct: 0, stopPct: 0 } as never, { from, to });
+  // Four BUYs (put sales): minutes 10, 11 and 11, then 20 -- the third in two minutes is the burst; at 20, one in its window.
+  const books = [{ signals: [sig(10), sig(11, { method: 'pullback' }), sig(11, { method: 'retest' }), sig(20, { method: 'sweep' })], plan }];
+  const run = (clusterLots: { count: number; minutes: number; lots: number; until: number } | null) =>
+    E.simulateTogether({ from, to, bars, board, books: books as never, extras: { clusterLots } })[0]!.trades.map((t) => t.lots);
+  const allDay = 24 * 60;
+  assert.deepEqual(run(null), [1, 1, 1, 1]);
+  assert.deepEqual(run({ count: 3, minutes: 2, lots: 2, until: allDay }), [1, 1, 2, 1]);
+  assert.deepEqual(run({ count: 3, minutes: 2, lots: 2, until: 0 }), [1, 1, 1, 1], 'outside its hours');
+});

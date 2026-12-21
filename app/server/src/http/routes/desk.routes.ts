@@ -21,6 +21,7 @@ import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
 import { btcHighAt, btcLevelPick } from '../../strategy/btc-level-delta.js';
 import { isWeekendIst, weekendDeltaAt } from '../../strategy/weekend-delta.js';
 import { lotDayAt, weekdayLotsAt } from '../../strategy/weekday-lots.js';
+import { clusterHours } from '../../strategy/cluster-lots.js';
 import { burstRows, burstTotals, burstWatch } from '../../trading/burst-buy.js';
 import { burstSellRows, burstSellTotals, burstSellWatch, spotNow } from '../../trading/burst-sell.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
@@ -831,6 +832,17 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const res = await tradingService().setWeekdayLots(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.weekdayLots };
+  });
+  // The sell burst lots (21 Dec 2026, strategy/cluster-lots.ts): the setting, and whether now is within its hours.
+  app.get('/api/desk/cluster-lots', async () => {
+    const setting = tradingService().clusterLotsSetting;
+    const at = Date.now();
+    return { setting, reading: { at, inHours: clusterHours(setting, istMinutes(at)) } };
+  });
+  app.post('/api/desk/cluster-lots', async (req, reply) => {
+    const res = await tradingService().setClusterLots(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.clusterLots };
   });
 
   /*

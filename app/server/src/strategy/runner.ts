@@ -4,6 +4,7 @@ import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from
 import { BTC_LEVEL_DELTA_KEY, btcHighAt, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
 import { WEEKEND_DELTA_KEY, parseWeekendDelta, weekendDeltaAt } from './weekend-delta.js';
 import { WEEKDAY_LOTS_KEY, parseWeekdayLots, weekdayLotsAt } from './weekday-lots.js';
+import { CLUSTER_LOTS_KEY, ClusterLog, clusterLotsFor, clusterMarginWhy, parseClusterLots } from './cluster-lots.js';
 import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
 import { TREND_GUARD_KEY, parseTrendGuard, trendGuardWhy } from './trend-guard.js';
 import { saleLeverageWords } from './leverage-price.js';
@@ -30,7 +31,7 @@ import { missedEntryAlert, runAlertFor, signalRefusedAlert, type Alert, type Ale
 import { StrategyExitStepper, TARGET_STEP_QUOTA_PCT, STOP_STEP_QUOTA_PCT } from './exit-steps.js';
 import { quotaSafeFromEnv } from '../trading/engine.js';
 import { DEFAULT_LEVERAGE, stopHeldWords, stopRoomInside } from '../trading/order-plan.js';
-import { closePriceOf, liquidationRoom } from '../trading/margin.js';
+import { closePriceOf, fundsRequiredPerContract, liquidationRoom } from '../trading/margin.js';
 import { cachedQuote } from '../market/delta.js';
 import { volLevelNow, type VolBy, type VolLevel } from '../report/signal-backtest.js';
 
@@ -1092,6 +1093,23 @@ export class StrategyRunner {
     const pickedDelta = deltaNow === null ? null : Math.round(deltaNow * 1000) / 1000;
     // Its leverage (17 Dec 2026, strategy/leverage-price.ts): the contract's, already sold on; else by its price where the account has that on; else 200x.
     const lev = await svc.saleLeverageFor(`${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`, chosen.price, openNow);
+    /*
+     * The sell burst lots (owner, 21 Dec 2026; strategy/cluster-lots.ts): a sale that comes in a burst of this account's
+     * same-side sales -- the count or more in the minutes before, this one included, before the rule's time -- goes at the
+     * rule's lots, where the free margin holds the extra ones; else at its own, and the line says why.
+     */
+    const burstRule = action === 'sell' ? parseClusterLots(accountSetting(svc.settings, CLUSTER_LOTS_KEY, svc.accountId)) : null;
+    const burst = burstRule ? clusterLotsFor(burstRule, this.clusterLog.count(svc.accountId, leg, now, burstRule.minutes), now, chosen.lots) : null;
+    let burstWords = '';
+    if (burst) {
+      // Free margin: Delta's wallet (`available`); an exchange without one (paper), its balance, which is what is free.
+      const wallet = await svc.walletForDisplay(now).catch(() => null);
+      const free = wallet ? wallet.available : await svc.balanceForDisplay(now).catch(() => null);
+      const extraUsd = snap.spot && snap.spot > 0 ? fundsRequiredPerContract({ spot: snap.spot, premium: chosen.price, leverage: lev.leverage }) * (burst.lots - chosen.lots) : Number.NaN;
+      const short = Number.isFinite(extraUsd) ? clusterMarginWhy(free, extraUsd) : 'sell burst: no BTC price to work the margin out, sold at its own lots';
+      if (short) burstWords = ` · ${short}`;
+      else { chosen = { ...chosen, lots: burst.lots }; burstWords = ` · ${burst.why}`; }
+    }
     const args = {
       // Its SL by volatility rides in here: the exits it enters with are the level's (`exitsNow`).
       ...placeArgs(vol.s, {
@@ -1113,6 +1131,7 @@ export class StrategyRunner {
       + ruleWords(chosen)
       + forwarded
       + saleLeverageWords(lev)
+      + burstWords
       // A stop held inside the close-out is said beside the strike it was held for.
       + (args.limitPrice !== undefined ? stopHeldWords(args.limitPrice, args) : '')
       + `${perpIn ? ` · perp ${fill ? 'filled' : 'at'} ${Math.round(perpIn)}` : ''} · ${perpLevels}${block}`;
@@ -1128,6 +1147,7 @@ export class StrategyRunner {
       // the history's Skipped tab then says the whole of why, not only the gate's half.
       const turnedDown = `${leg} ${chosen.strike} @ ${chosen.price}${elseWords(chosen)}${ruleWords(chosen)}${forwarded}`;
       await finish(p.ok ? 'would-place' : 'refused', p.ok ? `live orders off: would ${what}` : `refused: ${turnedDown} — ${failureText(p)}${block}`);
+      if (p.ok) this.clusterLog.note(svc.accountId, leg, now);
       return;
     }
     let placed = what;
@@ -1171,9 +1191,12 @@ export class StrategyRunner {
       return;
     }
     await finish('placed', placed, res.state.tradeId);
+    this.clusterLog.note(svc.accountId, leg, now);
     this.alert((ctx) => runAlertFor({ strategy: s.name, status: 'placed', detail: placed, failedLegs: [], at: now }, ctx));
   }
 
+  /** Each account's sales by side, for the sell burst lots (`CLUSTER_LOTS_KEY`). */
+  private readonly clusterLog = new ClusterLog();
   /** Buy-backs made to make room at the cap, by account: when, for the per-minute limit (`CAP_SWAP_KEY`). */
   private readonly swapTimes = new Map<string, number[]>();
   /** Sales being bought back to make room, so two signals in one moment do not both count on the same one. */

@@ -311,6 +311,14 @@ export type WeekdayLotsReading = { at: number; day: LotDay; lots: number | null;
 export const getWeekdayLots = () => json<{ setting: WeekdayLotsSetting; reading?: WeekdayLotsReading }>(withAccount('/api/desk/weekday-lots'));
 export const saveWeekdayLots = (setting: WeekdayLotsSetting) => post<{ ok: true; setting: WeekdayLotsSetting }>(withAccount('/api/desk/weekday-lots'), setting);
 /**
+ * The sell burst lots (21 Dec 2026, server strategy/cluster-lots.ts): a sale with `count` or more of the account's same-side
+ * sales in the last `minutes` (this one included), before `until` (IST), at `lots` lots where the free margin holds them.
+ */
+export type ClusterLotsSetting = { on: boolean; count: number; minutes: number; lots: number; until: string };
+export type ClusterLotsReading = { at: number; inHours: boolean };
+export const getClusterLots = () => json<{ setting: ClusterLotsSetting; reading?: ClusterLotsReading }>(withAccount('/api/desk/cluster-lots'));
+export const saveClusterLots = (setting: ClusterLotsSetting) => post<{ ok: true; setting: ClusterLotsSetting }>(withAccount('/api/desk/cluster-lots'), setting);
+/**
  * The BTC-level delta (11 Dec 2026, server strategy/btc-level-delta.ts): the delta of a new sale read from the account's table
  * of rows (`from`: % below the high at or over, until the next) by time sessions (a session ending at or before its start runs over
  * midnight); a blank (null) cell keeps the strategy's own. `lowerOnly`: a cell above the strategy's own is not taken.

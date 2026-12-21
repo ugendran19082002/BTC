@@ -1054,6 +1054,46 @@ test('[critical] the weekday lots (21 Dec 2026): each day (IST) sells its own lo
     await api('POST', '/api/strategies/sig-weekday/enabled', { enabled: false });
   }
 });
+test('[critical] the sell burst lots (21 Dec 2026): the count-th same-side sale in the window, before the time, sells the burst lots; before it, after the time, and off, its own', async () => {
+  await freshAccount();
+  const { CLUSTER_LOTS_DEFAULT } = await import('../../src/strategy/cluster-lots.js');
+  const own = config.lots;
+  const cfg = { ...config, signal: { ...config.signal, maxOpen: 20 } };
+  assert.equal((await api('POST', '/api/strategies', { name: 'Sig burst', config: cfg })).status, 200);
+  const r = new StrategyRunner(strategyStore(), () => clock, async () => board);
+  const sale = (detail: string) => { const m = /would sell PE (\d+) x(\d+) @ ([\d.]+)/.exec(detail); assert.ok(m, detail); return { strike: m[1], lots: Number(m[2]), price: m[3] }; };
+  const sell = async (at: number) => { clock = at; await r.onSignal(signal()); const d = (await runsOf('sig-burst')).at(-1)!.detail; return { ...sale(d), detail: d }; };
+  try {
+    await api('POST', '/api/strategies/sig-burst/enabled', { enabled: true });
+    await tradingService().settings.set('scheduler_enabled', '1');
+    const get = async () => (await api('GET', '/api/desk/cluster-lots')).body;
+    assert.deepEqual((await get()).setting, CLUSTER_LOTS_DEFAULT);
+    assert.deepEqual(Object.keys((await get()).reading).sort(), ['at', 'inHours']);
+    const bad = await api('POST', '/api/desk/cluster-lots', { ...CLUSTER_LOTS_DEFAULT, on: true, lots: 1 });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /lots in a burst are a whole number, 2 to 10/);
+    // Off: three sales in a minute, all at the strategy's own.
+    for (let i = 0; i < 3; i++) assert.equal((await sell(TEN + i * 10_000)).lots, own);
+    const want = { ...CLUSTER_LOTS_DEFAULT, on: true, count: 3, minutes: 2, lots: own + 1 };
+    assert.equal((await api('POST', '/api/desk/cluster-lots', want)).status, 200);
+    assert.deepEqual((await get()).setting, want);
+    // An hour on: nothing in the window. The 1st and 2nd at their own, the 3rd at the burst lots, the same strike and price.
+    const H = TEN + 3_600_000;
+    const first = await sell(H), second = await sell(H + 20_000), third = await sell(H + 40_000);
+    assert.deepEqual([first.lots, second.lots], [own, own]);
+    assert.deepEqual({ ...third, detail: '' }, { ...second, lots: own + 1, detail: '' }, 'the size alone');
+    assert.match(third.detail, new RegExp(`sell burst: 3 sales on this side in 2 min \\(3\\+\\) → ${own + 1} lots`));
+    // After the rule's time: its own, however many came before.
+    assert.equal((await api('POST', '/api/desk/cluster-lots', { ...want, until: '09:00' })).status, 200);
+    const late = await sell(H + 50_000);
+    assert.equal(late.lots, own);
+    assert.doesNotMatch(late.detail, /sell burst/);
+  } finally {
+    clock = TEN;
+    await api('POST', '/api/desk/cluster-lots', CLUSTER_LOTS_DEFAULT);
+    await api('POST', '/api/strategies/sig-burst/enabled', { enabled: false });
+  }
+});
 test('[critical] the weekend delta (14 Dec 2026): Saturday and Sunday (IST) sell the account\'s morning and afternoon delta; a weekday, and off, the strategy\'s own; the distance rule still wins', async () => {
   await freshAccount();
   const { optionSnapshotsSchema } = await import('../../src/market/option-snapshots.js');

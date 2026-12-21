@@ -1,5 +1,6 @@
 import { distanceSkipWhy } from '../../strategy/distance-skip.js';
 import { btcLevelPick, highDaysNeeded, type BtcLevelDelta } from '../../strategy/btc-level-delta.js';
+import { minutesOfHhmm, type ClusterLots } from '../../strategy/cluster-lots.js';
 import { rows } from '../../db/pool.js';
 import { liveCheckHere, noteSkip, setStudyFlip, setStudySlMin, studySlMinStats, studyFloorOf, type AccountExtras, type BoardRow, type BtTrade } from './backtest.js';
 import type { ExitStep, MomentumGuard, Strategy } from '../../strategy/types.js';
@@ -67,6 +68,8 @@ export type ReplayAccount = {
   moveExit: { on: boolean; pct: number; minutes: number; nearPct: number; from: string | null; to: string | null };
   /** The leverage by option price (strategy/leverage-price.ts, 17 Dec 2026); null or off: 200x for all. */
   leverage?: LeverageByPrice | null;
+  /** The sell burst lots (strategy/cluster-lots.ts, 21 Dec 2026); null or off: not applied. */
+  clusterLots?: ClusterLots | null;
 };
 export type DistanceCat = { delta: number | null; swap: number | null; tgtShift: number | null; strikeMax: number | null };
 export type ReplaySettings = {
@@ -954,6 +957,7 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
           } } : null,
           ...(cats ? { strikeCapAt: (t: number) => { const c = catAt(t); const n = c ? cats[c].strikeMax : null; return n === null || n === undefined ? null : Math.min(48, n); } } : {}),
           session: session(day), soft: a.soft,
+          clusterLots: a.clusterLots?.on ? { count: a.clusterLots.count, minutes: a.clusterLots.minutes, lots: a.clusterLots.lots, until: minutesOfHhmm(a.clusterLots.until) } : null,
         }),
       }],
       // STUDY copy (2 Dec 2026, "C: spike-speed"): also skip a sale while BTC has run toward it fast (`setStudySpeed`).

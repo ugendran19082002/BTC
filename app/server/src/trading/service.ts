@@ -35,6 +35,7 @@ import { CLOSE_TOGETHER_KEY, closeTogetherProblems, keptCloseTogether, parseClos
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
+import { CLUSTER_LOTS_KEY, clusterLotsProblems, keptClusterLots, parseClusterLots, type ClusterLots } from '../strategy/cluster-lots.js';
 import { WEEKDAY_LOTS_KEY, keptWeekdayLots, parseWeekdayLots, weekdayLotsAt, weekdayLotsProblems, type WeekdayLots } from '../strategy/weekday-lots.js';
 import { BURST_BUY_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy } from '../strategy/burst-buy.js';
 import { BURST_FILL_MS, BURST_SLIP, burstWatch, type BurstDesk } from './burst-buy.js';
@@ -809,6 +810,19 @@ export class TradingService {
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(accountKey(WEEKDAY_LOTS_KEY, this.currentAccountId), JSON.stringify(keptWeekdayLots(x as WeekdayLots)));
     return { ok: true, weekdayLots: this.weekdayLotsSetting };
+  }
+
+  /** This account's sell burst lots as kept (strategy/cluster-lots.ts, 21 Dec 2026); off until it is set. */
+  get clusterLotsSetting(): ClusterLots {
+    return parseClusterLots(accountSetting(this.settings, CLUSTER_LOTS_KEY, this.currentAccountId));
+  }
+
+  /** Change this account's sell burst lots. Checked first; nothing kept that will not read. */
+  async setClusterLots(x: unknown): Promise<{ ok: true; clusterLots: ClusterLots } | { ok: false; reason: string }> {
+    const bad = clusterLotsProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(accountKey(CLUSTER_LOTS_KEY, this.currentAccountId), JSON.stringify(keptClusterLots(x as ClusterLots)));
+    return { ok: true, clusterLots: this.clusterLotsSetting };
   }
 
   /** The lots this account's enabled signal strategies are set to, on average; null with none, or not read. */

@@ -10,6 +10,7 @@ import { FLOW_SKIP_KEY, parseFlowSkip, type FlowSkip } from '../../strategy/flow
 import { LEVERAGE_PRICE_KEY, parseLeveragePrice } from '../../strategy/leverage-price.js';
 import { WIPE_SKIP_KEY, parseWipeSkip, type WipeSkip } from '../../strategy/wipe-skip.js';
 import { BTC_LEVEL_DELTA_KEY, parseBtcLevelDelta } from '../../strategy/btc-level-delta.js';
+import { CLUSTER_LOTS_KEY, parseClusterLots } from '../../strategy/cluster-lots.js';
 // Types only: the engine reads its switches when it loads, so it is loaded after they are set (run-one.ts), never by this file.
 import type { DistanceCat, ReplayAccount, ReplaySettings, ReplaySnapshot } from './replay.js';
 
@@ -101,6 +102,7 @@ export function accountOf(v: AccountValue, account: number, day: string, strateg
     dskip: parseDistanceSkip(setting(DISTANCE_SKIP_KEY)), guard: momentumGuardOf(setting(MOMENTUM_GUARD_KEY)),
     moveExit: { ...mv, sessions, on: mv.on, pct: mv.pct, minutes: mv.minutes, nearPct: mv.nearPct, from: mv.from ?? null, to: mv.to ?? null, src: 'vwap' },
     leverage: parseLeveragePrice(setting(LEVERAGE_PRICE_KEY)),
+    clusterLots: parseClusterLots(setting(CLUSTER_LOTS_KEY)),
   } as unknown as ReplayAccount;
 }
 

@@ -3,6 +3,7 @@ import { one, rows, query } from '../db/pool.js';
 import { canon, current, diffValue, type Change, type Seen } from './changes.js';
 import { replaySchema, type Mode } from './store.js';
 import { LOT_DAYS, WEEKDAY_LOTS_KEY, parseWeekdayLots } from '../strategy/weekday-lots.js';
+import { CLUSTER_LOTS_KEY, parseClusterLots } from '../strategy/cluster-lots.js';
 import { DEFAULT_CONFIG } from '../strategy/types.js';
 export type { Mode };
 
@@ -57,6 +58,9 @@ export function settingsOfAccount(seen: readonly Seen[], account: number): { set
     }
   }
   if (lotsAsTheStrategies(settings[WEEKDAY_LOTS_KEY], strategies)) delete settings[WEEKDAY_LOTS_KEY];
+  // The sell burst lots off change no trade (21 Dec 2026): left out, so saving them off does not make every saved replay old.
+  const cl = settings[CLUSTER_LOTS_KEY];
+  if (cl !== undefined && !parseClusterLots(typeof cl === 'string' ? cl : JSON.stringify(cl)).on) delete settings[CLUSTER_LOTS_KEY];
   return { settings, strategies };
 }
 

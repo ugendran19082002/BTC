@@ -1,0 +1,91 @@
+import { istMinutes } from './schedule.js';
+
+/**
+ * The sell burst lots (owner, 21 Dec 2026: "A: 11+ sales in 2 min, before 13:00 -- sell burst build pani vai, ui backend
+ * db"): a signal sale that comes in a burst of the account's own sales on the same side -- this one and the ones before it
+ * in the last `minutes` minutes, `count` or more -- is sold at `lots` lots in place of the strategy's own (or the weekday
+ * lots'), before `until` (IST). Kept per account (`CLUSTER_LOTS_KEY`); off until it is switched on.
+ *
+ * Why (studies of 9 and 21 Dec 2026, docs/research/2026-12-09-cluster-lots-idea.md): the more same-side sales in the
+ * minutes before, the better the next one -- loss for each rupee of profit 0.40 alone, 0.21 at 11-20, 0.05 at 21 or more.
+ * On 8-20 Dec, days the first study never saw, 2 lots at 11 in 2 minutes before 13:00 made +8,872 for 3,636 more loss
+ * and a better worst day (-3,341 -> -2,994); counting methods in 5 minutes to 14:00 made the worst day much worse.
+ *
+ * Only the size changes, and only up: the strike, the leverage, the exits and the caps (which count trades) are as they
+ * were. The extra lots are sold only where the wallet's free margin holds them (`clusterMarginWhy`); else the sale goes
+ * at its own lots and says why -- a burst never costs a signal its entry.
+ */
+export type ClusterLots = { on: boolean; count: number; minutes: number; lots: number; until: string };
+export const CLUSTER_LOTS_KEY = 'signal_cluster_lots';
+/** The tested rule (owner, 21 Dec 2026), off until switched on. */
+export const CLUSTER_LOTS_DEFAULT: ClusterLots = { on: false, count: 11, minutes: 2, lots: 2, until: '13:00' };
+export const CLUSTER_LOTS_MAX = 10;
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+const whole = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi;
+
+/** What is wrong with a setting, in words; empty when it can be kept. */
+export function clusterLotsProblems(x: unknown): string[] {
+  if (!x || typeof x !== 'object') return ['Give the switch, the count, the minutes, the lots and the time.'];
+  const v = x as Partial<ClusterLots>;
+  const bad: string[] = [];
+  if (typeof v.on !== 'boolean') bad.push('The switch is on or off.');
+  if (!whole(v.count, 2, 200)) bad.push('The count of sales is a whole number, 2 to 200.');
+  if (!whole(v.minutes, 1, 30)) bad.push('The minutes are a whole number, 1 to 30.');
+  if (!whole(v.lots, 2, CLUSTER_LOTS_MAX)) bad.push(`The lots in a burst are a whole number, 2 to ${CLUSTER_LOTS_MAX}.`);
+  if (typeof v.until !== 'string' || !HHMM.test(v.until)) bad.push('Until is a time, HH:MM.');
+  return bad;
+}
+/** Only the setting's own fields, as kept. */
+export const keptClusterLots = (v: ClusterLots): ClusterLots => ({ on: v.on, count: v.count, minutes: v.minutes, lots: v.lots, until: v.until });
+/** A kept setting, read: anything that will not read is off. */
+export function parseClusterLots(raw: string | null | undefined): ClusterLots {
+  if (!raw) return CLUSTER_LOTS_DEFAULT;
+  try {
+    const v = JSON.parse(raw) as ClusterLots;
+    return clusterLotsProblems(v).length ? CLUSTER_LOTS_DEFAULT : keptClusterLots(v);
+  } catch {
+    return CLUSTER_LOTS_DEFAULT;
+  }
+}
+export const minutesOfHhmm = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
+/** Within the rule's hours: from the day's start (IST midnight) to before `until`. */
+export const clusterHours = (s: ClusterLots, istMin: number) => istMin < minutesOfHhmm(s.until);
+
+/**
+ * The sales each account made, by side, kept for the rule's minutes (in memory: a restart forgets at most those minutes).
+ * Written as a sale is made, read before the next one.
+ */
+export class ClusterLog {
+  private readonly sales = new Map<string, number[]>();
+  /** The longest any rule may look back. */
+  private static readonly KEEP_MS = 30 * 60_000;
+  note(account: number | null, side: 'CE' | 'PE', at: number): void {
+    const k = `${account ?? 0}|${side}`;
+    const list = (this.sales.get(k) ?? []).filter((t) => t > at - ClusterLog.KEEP_MS);
+    list.push(at);
+    this.sales.set(k, list);
+  }
+  /** Sales on this side in the last `minutes`, up to and at `at`. */
+  count(account: number | null, side: 'CE' | 'PE', at: number, minutes: number): number {
+    const from = at - minutes * 60_000;
+    return (this.sales.get(`${account ?? 0}|${side}`) ?? []).filter((t) => t >= from && t <= at).length;
+  }
+}
+
+/**
+ * The lots a sale takes by the rule, before the margin is asked: null where it is off, outside its hours, short of the
+ * count, or the sale's own lots are already as many. `before` is the side's sales in the window, this one not counted.
+ */
+export function clusterLotsFor(s: ClusterLots, before: number, at: number, own: number): { lots: number; why: string } | null {
+  if (!s.on || !clusterHours(s, istMinutes(at))) return null;
+  const n = before + 1;
+  if (n < s.count || own >= s.lots) return null;
+  return { lots: s.lots, why: `sell burst: ${n} sales on this side in ${s.minutes} min (${s.count}+) → ${s.lots} lots` };
+}
+
+/** Why the extra lots are not sold: the free margin short of what they hold. Null: they fit. Unknown free margin: not sold. */
+export function clusterMarginWhy(freeUsd: number | null, extraUsd: number): string | null {
+  if (freeUsd === null) return 'sell burst: free margin not known, sold at its own lots';
+  if (!(extraUsd > 0) || freeUsd >= extraUsd) return null;
+  return `sell burst: free margin $${freeUsd.toFixed(2)} short of the extra lots' $${extraUsd.toFixed(2)}, sold at its own lots`;
+}
