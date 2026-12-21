@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 
 /** The phone's settings, to read only (owner, 18 Dec 2026): on or off and the figures; nothing to press, type into or save. */
 const desk = await vi.hoisted(async () => {
-  const names = ['getSessionLoss', 'getMoveExit', 'getWeekendDelta', 'getDistanceDelta', 'getDistanceSkip', 'getFlowSkip', 'getTrendGuard', 'getWipeSkip', 'getCloseTogether', 'getBtcLevelDelta', 'getLeveragePrice'] as const;
+  const names = ['getSessionLoss', 'getMoveExit', 'getWeekendDelta', 'getWeekdayLots', 'getDistanceDelta', 'getDistanceSkip', 'getFlowSkip', 'getTrendGuard', 'getWipeSkip', 'getCloseTogether', 'getBtcLevelDelta', 'getLeveragePrice'] as const;
   return Object.fromEntries(names.map((n) => [n, vi.fn()])) as Record<(typeof names)[number], ReturnType<typeof vi.fn>>;
 });
 vi.mock('@/api/desk', async (orig) => ({ ...(await orig<typeof import('@/api/desk')>()), ...desk }));
@@ -18,6 +18,7 @@ beforeEach(() => {
   desk.getSessionLoss.mockResolvedValue({ setting: { on: true, sessions: [{ from: '07:00', to: '17:30', limit: 20, unit: 'pct' }], pauseAt: 80, soft: null } });
   desk.getMoveExit.mockResolvedValue({ setting: move });
   desk.getWeekendDelta.mockResolvedValue({ setting: { on: true, am: 0.09, pm: 0.09 }, reading: { at: 1, weekend: false, delta: null, part: null } });
+  desk.getWeekdayLots.mockResolvedValue({ setting: { on: true, mon: 2, tue: null, wed: 1, thu: null, fri: null, sat: null, sun: null }, reading: { at: 1, day: 'mon', lots: 2, own: 1 } });
   desk.getDistanceDelta.mockResolvedValue({ setting: { on: true, ref: 0.14, zoneLo: 0.5, zoneHi: 0.8, near: 1.1, fall: 0.1, zoneDelta: 0.08, fallDelta: 0.1 } });
   desk.getDistanceSkip.mockResolvedValue({ setting: { on: true, ref: 0.14, rows: [{ from: '07:00', to: '10:00', atLeast: 4.3, under: 0.8 }, { from: '15:00', to: null, atLeast: 2.5, under: null }] },
     reading: { at: 1, ce: 4.5, pe: 1.2, row: { from: '07:00', to: '10:00', atLeast: 4.3, under: 0.8 }, skipCe: true, skipPe: false } });
@@ -38,6 +39,7 @@ describe('the settings on the phone', () => {
     expect((await rule('Close stops together')).getByText('The desk closes them one by one.')).toBeInTheDocument();
     expect((await rule('Session loss limit')).getByText('20% of the "At most open" margin')).toBeInTheDocument();
     expect((await rule('BTC-move exit')).getByText('13:00–17:30')).toBeInTheDocument();
+    expect((await rule('Weekday lots')).getAllByRole('definition').map((x) => x.textContent)).toEqual(['2 lots', "strategy's own", '1 lot', ...Array<string>(4).fill("strategy's own"), '2 lots']);
     expect((await rule('Distance skip')).getByText('no sale at 4.3% or more, or under 0.8%')).toBeInTheDocument();
     expect((await rule('Distance skip')).getByText('CE 4.50%, PE 1.20% · CE skipped')).toBeInTheDocument();
     expect((await rule('4-hour trend guard')).getByText('BTC −3.40% · PE skipped')).toBeInTheDocument();

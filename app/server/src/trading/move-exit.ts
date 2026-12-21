@@ -292,7 +292,7 @@ export type MoveExitDeps = {
   perpNow: () => { price: number; at: number } | null;
   /** The perp's price in a past minute from the record (`perpAtMinutes`), for a window older than the samples kept. */
   perpAtMinute?: (minute: number) => Promise<number | null>;
-  /** The perp's average price in each of these minutes from the record (`perpAtMinutes`): the slow exit by the minute (14 Dec 2026). */
+  /** The perp's average price in each of these minutes from the record (`perpAverages`): the slow exit by the minute (14 Dec 2026). */
   perpMinutes?: (minutes: number[]) => Promise<Map<number, number>>;
   /**
    * The perp's open interest change, per cent, over the `minutes` before `at − 1 min` (`perp_snapshots.oi_usd`), null when

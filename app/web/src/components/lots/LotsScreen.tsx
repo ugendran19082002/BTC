@@ -1,0 +1,276 @@
+import { useState, type ReactNode } from 'react';
+import { getLots, type LotsAccount, type LotsSource, type LotsView } from '@/api/lots';
+import { usePoll } from '@/hooks/usePoll';
+import { clock, inr, signedInr } from '@/lib/format';
+import { busiestDay, fitOf, lossDays, mostLots, netsOf, netsTogether, statsOf, sumOf, usualPeak, type DayNet, type Fit, type LossKind } from '@/lib/lots';
+import { cn } from '@/lib/utils';
+import { Section, Segments, TradeCard, nameIn, useNarrow, type Names } from '@/components/trade/burst-parts';
+
+/**
+ * The Lots menu (owner, 21 Dec 2026: "lot calculation menu ... one lot's margin, how much there is now, how many are
+ * eligible, the buffer ... 10 loss days' sum, the margin after a lot increase ... easy to understand"): for the lots being
+ * thought of, what each account needs and whether its wallet holds it. A calculator: nothing here is saved or sent.
+ */
+const LOTS = [1, 2, 3, 4, 5] as const;
+const TIMES = [30, 60, 90] as const;
+const LOSS_COUNTS = [3, 5, 10, 15] as const;
+const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const dayWord = (day: string) => `${WEEKDAY[new Date(`${day}T12:00:00Z`).getUTCDay()]} ${Number(day.slice(8, 10))} ${MONTH[Number(day.slice(5, 7)) - 1]}`;
+const lotWord = (n: number) => `${n} lot${n === 1 ? '' : 's'}`;
+const pct = (part: number, whole: number) => (whole > 0 ? `${Math.round(part / whole * 100)}%` : '—');
+const up = 'text-[var(--up)]', down = 'text-[var(--down)]', warn = 'text-[var(--warn)]', dim = 'text-muted-foreground';
+
+/** `wide`: only in the table -- a card says it beside its heading already. */
+type Col<R> = { title: string; hint?: string; wide?: boolean; cell: (r: R) => ReactNode };
+/** A table; on a narrow screen, a card for each row with the same figures under the same names. */
+function Rows<R>({ label, first, rows, cols, foot }: { label: string; first: string; rows: { key: string | number; head: ReactNode; right?: ReactNode; row: R }[]; cols: readonly Col<R>[]; foot?: { head: string; cells: readonly ReactNode[] } }) {
+  const narrow = useNarrow();
+  if (narrow) {
+    return (
+      <ul aria-label={label} className="m-0 grid list-none gap-2 p-0">
+        {rows.map((r) => <TradeCard key={r.key} head={r.head} right={r.right} pairs={cols.filter((c) => !c.wide).map((c) => [c.title, c.cell(r.row)] as const)} />)}
+        {foot && <TradeCard head={foot.head} pairs={cols.flatMap((c, i) => (foot.cells[i] == null ? [] : [[c.title, foot.cells[i]] as const]))} />}
+      </ul>
+    );
+  }
+  const cell = 'px-2 py-1.5 text-left align-top font-normal';
+  return (
+    <div className="overflow-x-auto">
+      <table aria-label={label} className="w-full border-collapse text-[12.5px] tabular-nums">
+        <thead>
+          <tr className="text-[11.5px] text-muted-foreground">
+            <th scope="col" className={cell}>{first}</th>
+            {cols.map((c) => <th key={c.title} scope="col" title={c.hint} className={cell}>{c.title}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key} className="border-0 border-t border-solid border-[var(--line-soft)]">
+              <td role="rowheader" className={cn(cell, 'font-semibold')}>{r.head}</td>
+              {cols.map((c) => <td key={c.title} className={cell}>{c.cell(r.row)}</td>)}
+            </tr>
+          ))}
+          {foot && (
+            <tr className="border-0 border-t border-solid border-border font-semibold">
+              <td role="rowheader" className={cn(cell, 'font-semibold')}>{foot.head}</td>
+              {foot.cells.map((x, i) => <td key={i} className={cn(cell, 'font-semibold')}>{x}</td>)}
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A figure with a smaller word under it. */
+const Two = ({ a, b, tone }: { a: ReactNode; b?: ReactNode; tone?: string | undefined }) => (
+  <span className="block"><b className={cn('whitespace-nowrap font-semibold', tone)}>{a}</b>{b != null && <span className={cn('block text-[11.5px]', dim)}>{b}</span>}</span>
+);
+const VERDICT: Record<Fit['verdict'], { word: string; tone: string }> = {
+  fits: { word: 'Fits', tone: up }, tight: { word: 'Tight', tone: warn }, no: { word: 'Does not fit', tone: down },
+};
+
+/** One account made ready: its busiest day, its days' money, its loss days. */
+type Ready = { a: LotsAccount; name: string; wallet: number | null; peak: ReturnType<typeof busiestDay>; usual: number | null; nets: DayNet[]; lost: DayNet[]; loss1: number };
+
+export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
+  const [days, setDays] = useState<number>(30);
+  const [source, setSource] = useState<LotsSource>('real');
+  const [lots, setLots] = useState<number>(2);
+  const [count, setCount] = useState<number>(10);
+  const [kind, setKind] = useState<LossKind>('worst');
+  const [who, setWho] = useState<number | 'all'>('all');
+  return (
+    <section aria-label="Calculator" className="grid min-w-0 gap-3">
+      <header>
+        <h2 className="m-0 text-[16px] font-bold">Calculator</h2>
+        <p className={cn('m-0 mt-0.5 text-[12.5px]', dim)}>Choose the lots a sale. See the margin it needs, what is left over, and what the loss days would cost. Nothing here changes the desk.</p>
+      </header>
+      <div className="flex flex-wrap gap-x-6 gap-y-2.5 rounded-lg border border-solid border-[var(--line-soft)] bg-[var(--panel-2)] p-3">
+        <Pick label="Lots a sale"><Segments label="Lots a sale" value={lots} options={LOTS.map((n) => [n, String(n)] as const)} onChange={setLots} /></Pick>
+        <Pick label="Loss days to survive"><Segments label="Loss days to survive" value={count} options={LOSS_COUNTS.map((n) => [n, String(n)] as const)} onChange={setCount} /></Pick>
+        <Pick label="Which loss days"><Segments<LossKind> label="Which loss days" value={kind} options={[['worst', 'Biggest'], ['latest', 'Latest']]} onChange={setKind} /></Pick>
+        <Pick label="Days from"><Segments<LotsSource> label="Days from" value={source} options={[['real', 'Real trades'], ['replay', 'Replay']]} onChange={setSource} /></Pick>
+        <Pick label="Over the last"><Segments label="Over the last" value={days} options={TIMES.map((n) => [n, `${n} days`] as const)} onChange={setDays} /></Pick>
+      </div>
+      {/* Other days or another source is another answer: the one on screen goes (the key), never read as the new one's. */}
+      <Read key={`${days}|${source}`} days={days} source={source}>
+        {(v) => <Sums v={v} accounts={accounts} lots={lots} count={count} kind={kind} who={who} onWho={setWho} />}
+      </Read>
+    </section>
+  );
+}
+
+function Read({ days, source, children }: { days: number; source: LotsSource; children: (v: LotsView) => ReactNode }) {
+  const { data, error } = usePoll(() => getLots(days, source), 30_000);
+  const say = (words: string) => <p className={cn('m-0 text-[12.5px]', dim)}>{words}</p>;
+  if (!data) return say(error ? `Lots: ${error.message}` : 'Reading the wallets and the days… the first time takes a few seconds.');
+  if (!Array.isArray(data.accounts)) return say('Lots: not on this server yet.');
+  return data.accounts.length ? <>{children(data)}</> : say('No account is running.');
+}
+const Pick = ({ label, children }: { label: string; children: ReactNode }) => <div className="grid min-w-0 content-start gap-1"><span className={cn('text-[11.5px]', dim)}>{label}</span>{children}</div>;
+
+function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; accounts: Names; lots: number; count: number; kind: LossKind; who: number | 'all'; onWho: (w: number | 'all') => void }) {
+  const nameOf = nameIn(accounts);
+  const rs = (usd: number) => inr(usd * v.usdInr), signed = (usd: number) => signedInr(usd * v.usdInr);
+  const ready: Ready[] = v.accounts.map((a) => {
+    const nets = netsOf(a.days), lost = lossDays(nets, kind, count);
+    return { a, name: nameOf(a.id), wallet: a.wallet?.totalUsd ?? null, peak: busiestDay(a.days), usual: usualPeak(a.days), nets, lost, loss1: -sumOf(lost) };
+  });
+  const fit = (r: Ready, n: number): Fit | null => (r.wallet === null || !r.peak ? null : fitOf(r.wallet, r.peak.peak1Usd, r.loss1, n));
+  const counted = Math.max(0, ...ready.map((r) => r.nets.length));
+  const older = v.source === 'replay' ? v.accounts.reduce((n, a) => n + a.days.filter((d) => d.old).length, 0) : 0;
+  const unread = <span className={dim}>not read yet</span>;
+  const lossWords = `${kind === 'worst' ? 'biggest' : 'latest'} loss day${count === 1 ? '' : 's'}`;
+  const total = (f: (r: Ready) => number | null) => ready.reduce<number | null>((t, r) => { const x = f(r); return t === null || x === null ? null : t + x; }, 0);
+  const chosen = who === 'all' || !ready.some((r) => r.a.id === who) ? null : ready.find((r) => r.a.id === who)!;
+  const chosenDays = chosen ? chosen.lost : lossDays(netsTogether(v.accounts), kind, count);
+  const chosenWallet = chosen ? chosen.wallet : total((r) => r.wallet);
+
+  return (
+    <>
+      <Answer rows={ready.map((r) => ({ name: r.name, f: fit(r, lots) }))} lots={lots} count={count} words={lossWords} rs={rs} />
+
+      <Section title="Now" hint="From Delta, as it stands. In use is held by the open sales; free is what new sales can take.">
+        <Rows
+          label="Now" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: r }))}
+          cols={[
+            { title: 'Wallet', cell: (r) => (r.a.wallet ? rs(r.a.wallet.totalUsd) : unread) },
+            { title: 'In use', cell: (r) => (r.a.wallet ? <Two a={rs(r.a.wallet.usedUsd)} b={pct(r.a.wallet.usedUsd, r.a.wallet.totalUsd)} /> : unread) },
+            { title: 'Free (buffer)', cell: (r) => (r.a.wallet ? <Two a={rs(r.a.wallet.freeUsd)} b={pct(r.a.wallet.freeUsd, r.a.wallet.totalUsd)} /> : unread) },
+            { title: 'Open now', cell: (r) => <Two a={`${r.a.open.sales} sales`} b={lotWord(r.a.open.lots)} /> },
+            { title: 'One open lot holds', cell: (r) => (r.a.wallet && r.a.open.lots > 0 ? rs(r.a.wallet.usedUsd / r.a.open.lots) : '—') },
+            { title: 'Room for more', hint: 'What is free, divided by what one open lot holds', cell: (r) => { const n = r.a.wallet && r.a.open.lots > 0 ? mostLots(r.a.wallet.freeUsd, r.a.wallet.usedUsd / r.a.open.lots) : null; return n === null ? '—' : `about ${lotWord(n)}`; } },
+            { title: 'Lots a sale now', cell: (r) => (r.a.lotsNow === null ? '—' : Number(r.a.lotsNow.toFixed(1))) },
+          ]}
+        />
+      </Section>
+
+      <Section
+        title={`If every sale is ${lotWord(lots)}`}
+        hint={<>The busiest moment is the most margin the account&apos;s open sales held at once in these {v.days} days. Money needed = that margin + the {count} {lossWords} together.</>}
+      >
+        <Rows
+          label="At the lots chosen" first="Account"
+          rows={ready.map((r) => { const f = fit(r, lots); return { key: r.a.id, head: r.name, right: f && <Result f={f} rs={rs} />, row: { r, f } }; })}
+          cols={[
+            { title: 'Wallet', cell: ({ r }) => (r.wallet === null ? unread : rs(r.wallet)) },
+            { title: 'Busiest moment needs', cell: ({ r, f }) => (r.peak ? <Two a={rs(r.peak.peak1Usd * lots)} b={`${dayWord(r.peak.day)}${r.peak.peakAt ? ` ${clock(r.peak.peakAt)}` : ''}${r.peak.live ? ', today so far' : ''}`} tone={f && f.spare < 0 ? down : undefined} /> : '—') },
+            { title: 'Left over then', cell: ({ r, f }) => (f && r.wallet ? <Two a={f.spare < 0 ? `short ${rs(-f.spare)}` : rs(f.spare)} b={f.spare < 0 ? undefined : `${pct(f.spare, r.wallet)} buffer`} tone={f.spare < 0 ? down : undefined} /> : '—') },
+            { title: `${count} loss days`, cell: ({ r }) => (r.lost.length ? <Two a={signed(-r.loss1 * lots)} b={r.lost.length < count ? `only ${r.lost.length} in these days` : undefined} tone={down} /> : 'none') },
+            { title: 'Wallet after them', cell: ({ f }) => (f ? <span className={f.after < 0 ? down : undefined}>{f.after < 0 ? 'nothing left' : rs(f.after)}</span> : '—') },
+            { title: 'Money needed', cell: ({ f }) => (f ? rs(f.need) : '—') },
+            { title: 'Result', wide: true, cell: ({ f }) => (f ? <Result f={f} rs={rs} /> : '—') },
+          ]}
+          foot={ready.length > 1 ? (() => {
+            const t = { w: total((r) => r.wallet), l: total((r) => r.loss1), n: total((r) => fit(r, lots)?.need ?? null), a: total((r) => fit(r, lots)?.add ?? null) };
+            return { head: `All ${ready.length}`, cells: [t.w === null ? '—' : rs(t.w), null, null, t.l === null ? '—' : signed(-t.l * lots), null, t.n === null ? '—' : rs(t.n), t.a === null ? '—' : t.a > 0 ? `Add ${rs(t.a)}` : 'Nothing to add'] };
+          })() : undefined}
+        />
+      </Section>
+
+      <Section title="1 to 5 lots, side by side" hint={<><b className={up}>Fits</b>: the wallet holds the busiest moment even after the loss days. <b className={warn}>Tight</b>: it holds the busiest moment, but not after the loss days. <b className={down}>Does not fit</b>: on a busy day sales would be refused for margin.</>}>
+        <Rows
+          label="1 to 5 lots" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: r }))}
+          cols={[
+            ...LOTS.map((n) => ({ title: lotWord(n), cell: (r: Ready) => { const f = fit(r, n); return f ? <Two a={VERDICT[f.verdict].word} b={f.add > 0 ? `add ${rs(f.add)}` : `spare ${rs(f.after - f.margin)}`} tone={VERDICT[f.verdict].tone} /> : '—'; } })),
+            { title: 'Most that fit', cell: (r: Ready) => (r.wallet === null || !r.peak ? '—' : <Two a={mostLots(r.wallet, r.peak.peak1Usd + r.loss1) ?? '—'} b={`${mostLots(r.wallet, r.peak.peak1Usd) ?? '—'} by margin alone`} />) },
+          ]}
+        />
+      </Section>
+
+      <Section title={`Profit days and loss days at ${lotWord(lots)}`} hint={`${v.source === 'real' ? 'Real days, after charges, checked against Delta each night' : 'Replayed days, after charges'}. Burst trades are left out: their lots are their own.`}>
+        <Rows
+          label="Profit and loss days" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: statsOf(r.nets) }))}
+          cols={[
+            { title: 'Days', cell: (s) => <Two a={s.days} b={`${s.profitDays} profit, ${s.lossDays} loss`} /> },
+            { title: 'Average profit day', cell: (s) => (s.avgProfit === null ? '—' : <span className={cn('whitespace-nowrap', up)}>{signed(s.avgProfit * lots)}</span>) },
+            { title: 'Average loss day', cell: (s) => (s.avgLoss === null ? '—' : <span className={cn('whitespace-nowrap', down)}>{signed(s.avgLoss * lots)}</span>) },
+            { title: 'Best day', cell: (s) => (s.best && s.best.net > 0 ? <Two a={signed(s.best.net * lots)} b={dayWord(s.best.day)} tone={up} /> : '—') },
+            { title: 'Worst day', cell: (s) => (s.worst && s.worst.net < 0 ? <Two a={signed(s.worst.net * lots)} b={dayWord(s.worst.day)} tone={down} /> : '—') },
+            { title: 'Biggest fall', hint: 'The most the total dropped from its highest', cell: (s) => (s.fall > 0 ? <Two a={signed(-s.fall * lots)} b={`${s.longestRun} loss day${s.longestRun === 1 ? '' : 's'} in a row at most`} tone={down} /> : '—') },
+            { title: 'Total', cell: (s) => <span className={s.net < 0 ? down : up}>{signed(s.net * lots)}</span> },
+          ]}
+        />
+      </Section>
+
+      <Section title={`The ${chosenDays.length < count ? chosenDays.length : count} ${lossWords} at ${lotWord(lots)}`} hint="Added up one by one, with what the wallet would be if they came one after another from today.">
+        {ready.length > 1 && <Segments<number | 'all'> label="Whose loss days" value={chosen ? chosen.a.id : 'all'} options={[['all', 'All together'], ...ready.map((r) => [r.a.id, r.name] as const)]} onChange={onWho} />}
+        {!chosenDays.length ? <p className={cn('m-0 text-[12.5px]', dim)}>No loss day in these {v.days} days.</p> : (
+          <Rows
+            label="Loss days" first="Day"
+            rows={chosenDays.map((d, i) => ({ key: d.day, head: `${i + 1}. ${dayWord(d.day)}`, row: { d, sum: sumOf(chosenDays.slice(0, i + 1)) } }))}
+            cols={[
+              { title: 'At 1 lot', cell: ({ d }) => signed(d.net) },
+              { title: `At ${lotWord(lots)}`, cell: ({ d }) => <span className={cn('whitespace-nowrap', down)}>{signed(d.net * lots)}</span> },
+              { title: 'Added up', cell: ({ sum }) => <b className={cn('font-semibold', down)}>{signed(sum * lots)}</b> },
+              { title: 'Wallet left', cell: ({ sum }) => (chosenWallet === null ? '—' : chosenWallet + sum * lots < 0 ? <span className={down}>nothing left</span> : rs(chosenWallet + sum * lots)) },
+            ]}
+          />
+        )}
+      </Section>
+
+      <PerLot ready={chosen ? [chosen] : ready} lots={lots} rs={rs} spot={v.spot} />
+
+      <Section title="How this is worked out">
+        <ul className={cn('m-0 grid gap-1 pl-4 text-[12.5px] leading-snug', dim)}>
+          <li>Every day is kept at 1 lot a sale and multiplied by the lots you choose. {counted} finished day{counted === 1 ? '' : 's'} counted; today&apos;s money is not, its margin so far is.</li>
+          <li>More lots on the same sales: twice the lots, twice the margin, twice the profit and twice the loss. The caps count trades, so they do not hold the lots down.</li>
+          <li>Real fills at more lots can be a little worse, and a sale the wallet cannot cover is refused, so a real day would not double exactly.</li>
+          {v.source === 'real' && <li>These days were sold with the settings of their own time. For today&apos;s settings, choose Replay.</li>}
+          {v.source === 'replay' && <li>{older > 0 ? `${older} of the account days are replayed with older settings than now: run them again on the Replay menu for today's.` : 'Every day is replayed with the settings as they are now.'} A replay&apos;s margin is worked out with the leverage by price as it is now.</li>}
+          <li>To change the lots: Settings, Limits, Weekday lots.</li>
+        </ul>
+      </Section>
+    </>
+  );
+}
+
+const Result = ({ f, rs }: { f: Fit; rs: (usd: number) => string }) => <Two a={VERDICT[f.verdict].word} b={f.add > 0 ? `add ${rs(f.add)}` : `spare ${rs(f.after - f.margin)}`} tone={VERDICT[f.verdict].tone} />;
+
+/** The answer in a sentence, over the tables. */
+function Answer({ rows, lots, count, words, rs }: { rows: { name: string; f: Fit | null }[]; lots: number; count: number; words: string; rs: (usd: number) => string }) {
+  const of = (v: Fit['verdict']) => rows.filter((r) => r.f?.verdict === v);
+  const names = (xs: typeof rows) => xs.map((x) => x.name).join(', ');
+  const no = of('no'), tight = of('tight'), fits = of('fits'), blank = rows.filter((r) => !r.f);
+  const add = rows.reduce((t, r) => t + (r.f?.add ?? 0), 0);
+  const tone = no.length ? 'bg-[var(--down-bg)]' : tight.length ? 'bg-[var(--warn-bg)]' : 'bg-[var(--line-soft)]';
+  return (
+    <div role="status" aria-label="The answer" className={cn('grid gap-0.5 rounded-lg px-3 py-2.5 text-[13.5px] leading-snug', tone)}>
+      <b className="text-[14.5px] font-semibold">At {lotWord(lots)} a sale:</b>
+      {no.length > 0 && <span><b className={down}>Does not fit</b>: {names(no)}. The busiest moment needs more margin than the wallet has.</span>}
+      {tight.length > 0 && <span><b className={warn}>Tight</b>: {names(tight)}. The margin is there, but not after the {count} {words}.</span>}
+      {fits.length > 0 && <span><b className={up}>Fits</b>: {names(fits)}, even after the {count} {words}.</span>}
+      {blank.length > 0 && <span className={dim}>Not known yet: {names(blank)} (no wallet read, or no days).</span>}
+      {add > 0 && <span>To be safe, add {rs(add)} in all.</span>}
+    </div>
+  );
+}
+
+/** One lot's margin at each option price, by the account's own leverage steps; accounts with the same steps share a table. */
+function PerLot({ ready, lots, rs, spot }: { ready: Ready[]; lots: number; rs: (usd: number) => string; spot: number | null }) {
+  const same = new Map<string, Ready[]>();
+  for (const r of ready) { const k = JSON.stringify(r.a.perLot.map((s) => [s.from, s.leverage])); same.set(k, [...(same.get(k) ?? []), r]); }
+  return (
+    <Section title="One lot's margin by option price" hint={`By the leverage steps in Settings${spot ? `, with BTC at $${Math.round(spot).toLocaleString('en-US')}` : ''}. A dearer option is sold at a lower leverage, so it holds more.`}>
+      {[...same.values()].map((group) => {
+        const steps = group[0]!.a.perLot;
+        return (
+          <div key={group[0]!.a.id} className="grid gap-1">
+            {same.size > 1 && <p className="m-0 text-[12px] font-semibold">{group.map((r) => r.name).join(', ')}</p>}
+            <Rows
+              label={`Margin by option price${same.size > 1 ? `, ${group.map((r) => r.name).join(', ')}` : ''}`} first="Option price"
+              rows={steps.map((s, i) => ({ key: s.from ?? 0, head: s.from === null ? (steps[1] ? `Under $${steps[1].from}` : 'Any price') : steps[i + 1] ? `$${s.from} to $${steps[i + 1]!.from}` : `$${s.from} or more`, row: s }))}
+              cols={[
+                { title: 'Leverage', cell: (s) => `${s.leverage}×` },
+                { title: '1 lot', cell: (s) => (s.usd === null ? '—' : rs(s.usd)) },
+                ...(lots > 1 ? [{ title: lotWord(lots), cell: (s: (typeof steps)[number]) => (s.usd === null ? '—' : rs(s.usd * lots)) }] : []),
+              ]}
+            />
+          </div>
+        );
+      })}
+    </Section>
+  );
+}

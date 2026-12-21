@@ -427,6 +427,7 @@ const FIELD_WORDS: Record<string, string> = {
   stopPct: 'Stop', targetPct: 'Target', volMax: 'Volume limit', flowMax: 'Flow limit', windowMin: 'Window', blowMax: 'Blow-up limit', ivMax: 'IV limit',
   lots: 'Lots', legs: 'Legs', mode: 'Mode', on: 'On / off', sizeByTime: 'Lots by time', lateTrail: 'Late trail', alsoRule1: "Also on rule 1's bursts",
   bursts: 'Bursts', rows: 'Rows', sessions: 'Time rows', from: 'From', 'funding.line': 'Funding line', 'volume.ratio': 'Volume ratio',
+  mon: 'Monday', tue: 'Tuesday', wed: 'Wednesday', thu: 'Thursday', fri: 'Friday', sat: 'Saturday', sun: 'Sunday',
 };
 /** Units for a setting's parts: what the bare number means. */
 const FIELD_UNITS: Record<string, string> = { stopPct: '%', targetPct: '%', moveMax: '%', move15Max: '%', blowMax: '%', rearmMin: ' min', windowMin: ' min', volMax: '×' };
@@ -435,7 +436,7 @@ const SETTING_WORDS: Record<string, string> = {
   signal_trend_guard: 'Trend guard', signal_wipe_skip: 'Wipe-out skip', signal_leverage_by_price: 'Leverage by price', signal_every_swap: 'Every swap', signal_cap_swap: 'Cap swap',
   signal_momentum_guard: 'Momentum guard', signal_reentry: 'Re-entry', signal_zone_fresh_s: 'Zone fresh', signal_max_open: 'Max open',
   signal_strike_max_pct: 'Strike max %', signal_strike_max_fixed: 'Strike max (fixed)', session_loss_limit: 'Session loss limit',
-  daily_loss_limit_on: 'Daily loss limit', signal_weekend_delta: 'Weekend delta', signal_btc_level_delta: 'BTC-level delta',
+  daily_loss_limit_on: 'Daily loss limit', signal_weekend_delta: 'Weekend delta', signal_weekday_lots: 'Weekday lots', signal_btc_level_delta: 'BTC-level delta',
   signal_burst_buy: 'Burst buy', signal_burst_buy_2: 'Burst buy rule 2', signal_burst_sell: 'Burst sell', signal_stop_together: 'Close stops together',
 };
 const words = (s: string) => s.replace(/^config\./, '').replace(/[._]/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^\w/, (c) => c.toUpperCase());

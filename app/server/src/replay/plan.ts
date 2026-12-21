@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { one, rows, query } from '../db/pool.js';
 import { canon, current, diffValue, type Change, type Seen } from './changes.js';
 import { replaySchema, type Mode } from './store.js';
+import { LOT_DAYS, WEEKDAY_LOTS_KEY, parseWeekdayLots } from '../strategy/weekday-lots.js';
+import { DEFAULT_CONFIG } from '../strategy/types.js';
 export type { Mode };
 
 /**
@@ -54,7 +56,20 @@ export function settingsOfAccount(seen: readonly Seen[], account: number): { set
       strategies[s.key] = { enabled: v.enabled ?? null, config: replayed(v.config) };
     }
   }
+  if (lotsAsTheStrategies(settings[WEEKDAY_LOTS_KEY], strategies)) delete settings[WEEKDAY_LOTS_KEY];
   return { settings, strategies };
+}
+
+/**
+ * Weekday lots that change no trade (21 Dec 2026): off, or every day at the lots all the account's strategies have anyway.
+ * Left out of a replay's settings, so switching them on at the lots already traded does not make every saved replay old.
+ */
+function lotsAsTheStrategies(value: unknown, strategies: Record<string, unknown>): boolean {
+  if (value === undefined) return false;
+  const s = parseWeekdayLots(typeof value === 'string' ? value : JSON.stringify(value));
+  if (!s.on) return true;
+  const own = Object.values(strategies).filter((x) => (x as { enabled?: unknown }).enabled === true).map((x) => (x as { config?: { lots?: unknown } | null }).config?.lots ?? DEFAULT_CONFIG.lots);
+  return LOT_DAYS.every((d) => s[d] === null || (own.length > 0 && own.every((n) => n === s[d])));
 }
 
 export const fingerprint = (v: unknown): string => createHash('sha256').update(canon(v)).digest('hex').slice(0, 16);

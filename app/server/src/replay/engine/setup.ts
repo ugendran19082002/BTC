@@ -5,6 +5,7 @@ import { SESSION_LOSS_KEY, parseSessionLoss } from '../../trading/session-loss.j
 import { MOVE_EXIT_KEY, parseMoveExit } from '../../trading/move-exit.js';
 import { TREND_GUARD_KEY, parseTrendGuard } from '../../strategy/trend-guard.js';
 import { WEEKEND_DELTA_KEY, parseWeekendDelta } from '../../strategy/weekend-delta.js';
+import { LOT_DAYS, WEEKDAY_LOTS_KEY, parseWeekdayLots, weekdayLotsOn } from '../../strategy/weekday-lots.js';
 import { FLOW_SKIP_KEY, parseFlowSkip, type FlowSkip } from '../../strategy/flow-skip.js';
 import { LEVERAGE_PRICE_KEY, parseLeveragePrice } from '../../strategy/leverage-price.js';
 import { WIPE_SKIP_KEY, parseWipeSkip, type WipeSkip } from '../../strategy/wipe-skip.js';
@@ -108,7 +109,10 @@ export function replayOf(v: AccountValue, account: number, day: string, now: num
   settings: ReplaySettings; snapshot: ReplaySnapshot; rule: DistanceRule; flow: FlowSkip; wipe: WipeSkip; notes: string[];
 } {
   const notes: string[] = [];
-  const strategies = strategiesOf(v, account);
+  // The day's own lots where the weekday lots are on (21 Dec 2026), as the runner sells them; the session limit is worked
+  // out from the strategies' lots (`sessionFor`), so it follows, as live.
+  const dayLots = weekdayLotsOn(parseWeekdayLots(rawOf(v, WEEKDAY_LOTS_KEY)), LOT_DAYS[new Date(`${day}T12:00:00Z`).getUTCDay()]!);
+  const strategies = strategiesOf(v, account).map((s) => (dayLots ? { ...s, config: { ...s.config, lots: dayLots.lots } } : s));
   const acc = accountOf(v, account, day, strategies, notes);
   const f0 = strategies[0]?.config ?? DEFAULT_CONFIG;
   const rule = distanceRuleOf(v);

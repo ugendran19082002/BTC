@@ -96,6 +96,7 @@ test('[critical] the margin model takes the lots the account\'s strategies are s
     store: { configuredLots: (a: number) => Promise<number | null> };
     currentSpot: () => number | null; currentAccountId: number | null;
     sessionPctBase: () => Promise<{ maxOpen: number; perPositionUsd: number | null; source: string | null }>;
+    setWeekdayLots: (x: unknown) => Promise<{ ok: boolean }>;
   };
   const acct = 987655;
   assert.equal(await svc.store.configuredLots(acct), null, 'no strategies: none');
@@ -111,7 +112,14 @@ test('[critical] the margin model takes the lots the account\'s strategies are s
   try {
     const b = await svc.sessionPctBase();
     assert.equal(b.source, 'model');
-    assert.ok(Math.abs(b.perPositionUsd! - 2 * fundsRequiredPerContract({ spot: 80_000, premium: 0, leverage: DEFAULT_LEVERAGE })) < 1e-9);
+    const oneLot = fundsRequiredPerContract({ spot: 80_000, premium: 0, leverage: DEFAULT_LEVERAGE });
+    assert.ok(Math.abs(b.perPositionUsd! - 2 * oneLot) < 1e-9);
+    // The weekday lots on (21 Dec 2026): the day's lots in place of the strategies'; off again, theirs.
+    const every = (on: boolean) => ({ on, mon: 3, tue: 3, wed: 3, thu: 3, fri: 3, sat: 3, sun: 3 });
+    assert.equal((await svc.setWeekdayLots(every(true))).ok, true);
+    assert.ok(Math.abs((await svc.sessionPctBase()).perPositionUsd! - 3 * oneLot) < 1e-9);
+    assert.equal((await svc.setWeekdayLots(every(false))).ok, true);
+    assert.ok(Math.abs((await svc.sessionPctBase()).perPositionUsd! - 2 * oneLot) < 1e-9);
   } finally { svc.currentSpot = realSpot; svc.currentAccountId = realAcct; }
 });
 
@@ -193,4 +201,16 @@ test('[critical] a lower % saved in a running session is refused in words and no
     assert.equal(high.status, 200);
     assert.equal(high.body.setting.sessions[0].limit, 20);
   } finally { svc.sessionGuard.wouldLower = real; }
+});
+
+test('[critical] the Lots menu: each running account with its wallet, its lots, one lot\'s margin by price; a range or source it does not know refused', async () => {
+  const r = await api('GET', '/api/lots');
+  assert.equal(r.status, 200);
+  assert.deepEqual([r.body.source, r.body.days], ['real', 30]);
+  const a = (r.body.accounts as Record<string, any>[]).find((x) => x.id === main())!;
+  assert.deepEqual(Object.keys(a).sort(), ['days', 'id', 'lotsNow', 'open', 'perLot', 'wallet']);
+  assert.deepEqual(a.perLot.map((x: { from: number | null; leverage: number }) => [x.from, x.leverage]), [[null, 200]], 'leverage by price off: one step');
+  assert.equal((await api('GET', '/api/lots?days=60&source=replay')).body.source, 'replay');
+  assert.equal((await api('GET', '/api/lots?days=45')).status, 400);
+  assert.equal((await api('GET', '/api/lots?source=other')).status, 400);
 });

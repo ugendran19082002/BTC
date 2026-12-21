@@ -8,8 +8,10 @@ import { rows } from '../db/pool.js';
  *
  * For the perp entry of trades placed before it was kept on the trade
  * (2 Oct 2026); the screens mark these as approximate.
+ *
+ * `markUpTo`: the mark stands in only for minutes starting at or before it; a later one with no average yet is absent.
  */
-export async function perpAtMinutes(minutes: readonly number[]): Promise<Map<number, number>> {
+export async function perpAtMinutes(minutes: readonly number[], markUpTo = Infinity): Promise<Map<number, number>> {
   const at = [...new Set(minutes.map((m) => Math.floor(m / 60_000) * 60_000))];
   if (!at.length) return new Map();
   const xs = await rows<{ at: string; vwap: number | null; mark: number | null }>(
@@ -18,7 +20,18 @@ export async function perpAtMinutes(minutes: readonly number[]): Promise<Map<num
     [at],
   );
   return new Map(xs.flatMap((x) => {
-    const p = x.vwap ?? x.mark;
+    const p = x.vwap ?? (Number(x.at) <= markUpTo ? x.mark : null);
     return p !== null && Number(p) > 0 ? [[Number(x.at), Number(p)] as const] : [];
   }));
 }
+
+/** How long after a minute ends its average is waited for: the tape is written every 20 s (`flushTradeFlow`), and a margin. */
+export const MINUTE_AVERAGE_WAIT_MS = 30_000;
+/**
+ * The minutes' averages for the slow move exit (21 Dec 2026): a minute just finished is absent until its average is
+ * written, its mark standing in only after `MINUTE_AVERAGE_WAIT_MS`. On 21 Dec, 14:30, accounts 1 and 2 looked in the
+ * seconds before the 14:29 average was written, kept that minute's mark (−1.38%) and did not exit; 3 and 4 read the
+ * average (−1.56%) and did.
+ */
+export const perpAverages = (minutes: readonly number[], now = Date.now()): Promise<Map<number, number>> =>
+  perpAtMinutes(minutes, now - 60_000 - MINUTE_AVERAGE_WAIT_MS);

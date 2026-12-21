@@ -25,7 +25,7 @@ import { istDate, startOfDayIst } from '../strategy/schedule.js';
 import type { MtmSample } from './pnl-history.js';
 import { cachedAsks, cachedQuote, candles } from '../market/delta.js';
 import { lastPerp, onPerpPrint, perpOiUsdChangePct, perpRange } from '../market/flow.js';
-import { perpAtMinutes } from '../market/perp-minute.js';
+import { perpAtMinutes, perpAverages } from '../market/perp-minute.js';
 import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, keptMoveExit, moveExitProblems, parseMoveExit, type MoveExit, type MovePick } from './move-exit.js';
 import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type DistanceDelta } from '../strategy/distance-delta.js';
 import { DISTANCE_SKIP_KEY, distanceSkipProblems, keptDistanceSkip, parseDistanceSkip, type DistanceSkip } from '../strategy/distance-skip.js';
@@ -35,6 +35,7 @@ import { CLOSE_TOGETHER_KEY, closeTogetherProblems, keptCloseTogether, parseClos
 import { WIPE_SKIP_KEY, wipeSkipProblems, keptWipeSkip, parseWipeSkip, type WipeSkip } from '../strategy/wipe-skip.js';
 import { FLOW_SKIP_KEY, flowSkipProblems, keptFlowSkip, parseFlowSkip, type FlowSkip } from '../strategy/flow-skip.js';
 import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaProblems, type WeekendDelta } from '../strategy/weekend-delta.js';
+import { WEEKDAY_LOTS_KEY, keptWeekdayLots, parseWeekdayLots, weekdayLotsAt, weekdayLotsProblems, type WeekdayLots } from '../strategy/weekday-lots.js';
 import { BURST_BUY_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy } from '../strategy/burst-buy.js';
 import { BURST_FILL_MS, BURST_SLIP, burstWatch, type BurstDesk } from './burst-buy.js';
 import { BURST_SELL_KEY, burstSellProblems, keptBurstSell, parseBurstSell, type BurstSell } from '../strategy/burst-sell.js';
@@ -547,8 +548,9 @@ export class TradingService {
     openTrades: () => this.openTrades(),
     perpNow: () => lastPerp(),
     perpAtMinute: async (minute) => (await perpAtMinutes([minute])).get(minute) ?? null,
-    // The slow exit by the minute (14 Dec 2026): the record's minute averages, read together.
-    perpMinutes: (minutes) => perpAtMinutes(minutes),
+    // The slow exit by the minute (14 Dec 2026): the record's minute averages, read together; a minute just finished waits
+    // for its average (21 Dec 2026), so every account judges the same figure.
+    perpMinutes: (minutes) => perpAverages(minutes),
     // The OI check (14 Dec 2026): read from the desk's own perp record, only while the fast exit has hits.
     oiChange: (at, minutes) => perpOiUsdChangePct(at, minutes),
     held: (r) => this.sayMoveHeld(r),
@@ -796,6 +798,24 @@ export class TradingService {
     return { ok: true, weekendDelta: this.weekendDeltaSetting };
   }
 
+  /** This account's lots by the day of the week as kept (strategy/weekday-lots.ts, 21 Dec 2026); off until it is set. */
+  get weekdayLotsSetting(): WeekdayLots {
+    return parseWeekdayLots(accountSetting(this.settings, WEEKDAY_LOTS_KEY, this.currentAccountId));
+  }
+
+  /** Change this account's lots by the day of the week. Checked first; nothing kept that will not read. */
+  async setWeekdayLots(x: unknown): Promise<{ ok: true; weekdayLots: WeekdayLots } | { ok: false; reason: string }> {
+    const bad = weekdayLotsProblems(x);
+    if (bad.length) return { ok: false, reason: bad.join(' ') };
+    await this.settings.set(accountKey(WEEKDAY_LOTS_KEY, this.currentAccountId), JSON.stringify(keptWeekdayLots(x as WeekdayLots)));
+    return { ok: true, weekdayLots: this.weekdayLotsSetting };
+  }
+
+  /** The lots this account's enabled signal strategies are set to, on average; null with none, or not read. */
+  async strategyLots(): Promise<number | null> {
+    return this.store.configuredLots(this.currentAccountId).catch(() => null);
+  }
+
   /** The OI check letting the fast exit's hits go (14 Dec 2026): the log only, once a minute at most. */
   private sayMoveHeld(r: { picks: MovePick[]; oiChangePct: number; s: MoveExit; at: number }): void {
     const sides = [...new Set(r.picks.map((p) => p.side))].join(' and ');
@@ -940,9 +960,10 @@ export class TradingService {
     const holding = modelOnly ? 0 : (await this.openTrades()).filter((r) => r.state.position !== 0).length;
     const measured = holding >= 10 && (this.lastMarginUsedUsd ?? 0) > 0 ? this.lastMarginUsedUsd! / holding : null;
     const spot = this.currentSpot();
-    // The model is a contract's margin: times the lots this account's strategies trade, so 2-lot strategies count twice.
+    // The model is a contract's margin: times the lots this account's strategies trade, so 2-lot strategies count twice --
+    // or the day's own, where the weekday lots are on (21 Dec 2026).
     const lots = measured !== null ? 1
-      : (await this.store.configuredLots(this.currentAccountId).catch(() => null)) ?? await this.store.recentAvgLots(this.currentAccountId).catch(() => 1);
+      : weekdayLotsAt(this.weekdayLotsSetting, Date.now())?.lots ?? (await this.store.configuredLots(this.currentAccountId).catch(() => null)) ?? await this.store.recentAvgLots(this.currentAccountId).catch(() => 1);
     const model = spot && spot > 0 ? fundsRequiredPerContract({ spot, premium: 0, leverage: DEFAULT_LEVERAGE }) * lots : null;
     const perPositionUsd = measured ?? model;
     return {

@@ -3,6 +3,7 @@ import { DISTANCE_DELTA_KEY, distanceReadings, distanceRuleOn, parseDistanceDelt
 import { DISTANCE_SKIP_KEY, distanceSkipWhy, parseDistanceSkip, skipRowAt } from './distance-skip.js';
 import { BTC_LEVEL_DELTA_KEY, btcHighAt, btcLevelPick, parseBtcLevelDelta } from './btc-level-delta.js';
 import { WEEKEND_DELTA_KEY, parseWeekendDelta, weekendDeltaAt } from './weekend-delta.js';
+import { WEEKDAY_LOTS_KEY, parseWeekdayLots, weekdayLotsAt } from './weekday-lots.js';
 import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
 import { TREND_GUARD_KEY, parseTrendGuard, trendGuardWhy } from './trend-guard.js';
 import { saleLeverageWords } from './leverage-price.js';
@@ -978,6 +979,13 @@ export class StrategyRunner {
       const r = distanceRuleOn(dist, rd.now, rd.hourAgo);
       if (r.on && r.delta !== null) { pickNow = { ...pickNow, delta: { ...(pickNow.delta ?? {}), max: r.delta } }; distWords += ` · distance rule (${r.by}): ${r.why} → delta ${r.delta}`; }
     }
+    /*
+     * The weekday lots (owner, 21 Dec 2026; strategy/weekday-lots.ts): the day's own lots in place of the strategy's, for
+     * every signal sale of this account. Off until set; a day left blank keeps the strategy's. The size only: the strike,
+     * the exits and the caps, which count trades, are as they were.
+     */
+    const dayLots = action === 'sell' ? weekdayLotsAt(parseWeekdayLots(accountSetting(svc.settings, WEEKDAY_LOTS_KEY, svc.accountId)), now) : null;
+    if (dayLots) distWords += ` · ${dayLots.why}`;
     const block = (at.block > 0 ? ` · block ${at.block + 1}, from ${time12(at.from)}` : '') + vol.words + distWords;
     /*
      * The distance skip (owner, 7 Dec 2026; strategy/distance-skip.ts): a sale is not made while its own side's reference
@@ -1006,7 +1014,7 @@ export class StrategyRunner {
      * that morning, was lifted the same day: the reduce-only churn it answered was the desk reading only a hundred of
      * the account's open orders (0015), and the rule cut the strategies to one trade in six.
      */
-    const pickFrom = (cs: readonly Candidate[]) => selectLegs({ ...vol.s, config: { ...vol.s.config, ...pickNow, legs: leg } }, cs, { wallWithinEm: wallWithinEm(), spot: snap.spot, hoursToExpiry: hoursLeft(snap.expiryTs, now) });
+    const pickFrom = (cs: readonly Candidate[]) => selectLegs({ ...vol.s, config: { ...vol.s.config, ...pickNow, legs: leg, ...(dayLots ? { lots: dayLots.lots } : {}) } }, cs, { wallWithinEm: wallWithinEm(), spot: snap.spot, hoursToExpiry: hoursLeft(snap.expiryTs, now) });
     const board = sellable(snap.expiry, snap.candidates, now);
     let sel = pickFrom(board);
     let chosen = sel.legs[0];

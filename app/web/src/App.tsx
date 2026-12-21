@@ -2,7 +2,7 @@ import { lazy, memo, startTransition, Suspense, useCallback, useEffect, useMemo,
 import { FoldButton, useFold } from '@/components/ui/fold';
 import {
   Activity, AlertTriangle, BarChart3, Bot, Briefcase, ListChecks, ListOrdered, RefreshCw, Smartphone, CalendarRange, History, SlidersHorizontal, Zap, TrendingDown,
-  type LucideIcon,
+  Calculator, type LucideIcon,
 } from 'lucide-react';
 import { NotSignedIn } from '@/api/client';
 import { getCandles, getChain, getExpiries, getHealth, getSpot } from '@/api/desk';
@@ -74,6 +74,7 @@ const screenChunks = {
   ReplayScreen: () => import('@/components/report/ReplayScreen'),
   BurstBuyCard: () => import('@/components/trade/BurstBuyCard'),
   BurstSellCard: () => import('@/components/trade/BurstSellCard'),
+  LotsScreen: () => import('@/components/lots/LotsScreen'),
 };
 const Overview = lazy(() => import('@/components/overview/Overview').then((m) => ({ default: m.Overview })));
 const OrderTicket = lazy(() => import('@/components/trade/OrderTicket').then((m) => ({ default: m.OrderTicket })));
@@ -92,6 +93,7 @@ const LogsPanel = memo(lazy(() => screenChunks.LogsPanel().then((m) => ({ defaul
 const ReplayScreen = memo(lazy(() => screenChunks.ReplayScreen().then((m) => ({ default: m.ReplayScreen }))));
 const BurstBuyCard = memo(lazy(() => screenChunks.BurstBuyCard().then((m) => ({ default: m.BurstBuyCard }))));
 const BurstSellCard = memo(lazy(() => screenChunks.BurstSellCard().then((m) => ({ default: m.BurstSellCard }))));
+const LotsScreen = memo(lazy(() => screenChunks.LotsScreen().then((m) => ({ default: m.LotsScreen }))));
 const AccountSummaryCard = lazy(() => import('@/components/accounts/AccountSummaryCard').then((m) => ({ default: m.AccountSummaryCard })));
 // The calendar library is a sixth of the first download and is needed only
 // once somebody chooses a past date.
@@ -114,7 +116,7 @@ const Board = memo(ChainTable);
 /** One empty list, so "no bars yet" is the same prop every render. */
 const NO_BARS: never[] = [];
 
-type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'replay' | 'burst' | 'burst-sell' | 'settings' | 'errors';
+type Tab = 'desk' | 'trade' | 'orders' | 'strategy' | 'pnl' | 'methods' | 'market' | 'replay' | 'burst' | 'burst-sell' | 'lots' | 'settings' | 'errors';
 
 /** Of two answers to the same question, the one that arrived last; either may be missing. */
 function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | null): T | null {
@@ -133,6 +135,7 @@ function newer<T>(a: T | null, aAt: number | null, b: T | null, bAt: number | nu
 // Replay (15 Dec 2026): each day's real trades beside the same day replayed with that day's settings.
 // Burst buy (15 Dec 2026, owner: "thaniya buy burst menu"): one setting for the whole desk, every account's buys.
 // Burst sell (17 Dec 2026, owner: "burst buy maari burst Sell menu"): the other side's deep option sold at a burst, on paper or live.
+// Calculator (21 Dec 2026, owner: "lot calculation menu", named by the owner): a calculator -- the margin, the buffer and the loss days at more lots.
 // Settings (18 Dec 2026): the account's limits, guards, strike rules, exits and swaps, from Strategy and Positions.
 const MENU: readonly { group: string; screens: readonly { tab: Tab; label: string; icon: LucideIcon }[] }[] = [
   { group: 'Trading', screens: [
@@ -150,6 +153,7 @@ const MENU: readonly { group: string; screens: readonly { tab: Tab; label: strin
     { tab: 'methods', label: 'Methods', icon: ListChecks },
     { tab: 'market', label: 'Market report', icon: CalendarRange },
     { tab: 'replay', label: 'Replay', icon: History },
+    { tab: 'lots', label: 'Calculator', icon: Calculator },
   ] },
   { group: 'Desk', screens: [
     { tab: 'settings', label: 'Settings', icon: SlidersHorizontal },
@@ -983,6 +987,13 @@ export default function App() {
       ) : tab === 'replay' ? (
         <ErrorBoundary where="Replay">
           <ReplayScreen key={`replay-${shown}`} account={shownId} accounts={accountNames} />
+        </ErrorBoundary>
+      ) : tab === 'lots' ? (
+        // The Lots calculator (21 Dec 2026): every account side by side, so no account tabs.
+        <ErrorBoundary where="Calculator">
+          <div className="card min-w-0 p-3">
+            <LotsScreen accounts={accountNames} />
+          </div>
         </ErrorBoundary>
       ) : tab === 'burst' ? (
         // The burst buy (15 Dec 2026): one setting for the whole desk -- no account tabs -- and every account's buys.

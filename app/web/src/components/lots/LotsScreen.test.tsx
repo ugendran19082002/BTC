@@ -1,0 +1,94 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+
+/** The Lots menu (owner, 21 Dec 2026): what each account needs at the lots chosen, and whether its wallet holds it. */
+const getLots = vi.fn();
+vi.mock('@/api/lots', () => ({ getLots: (...a: unknown[]) => getLots(...a) }));
+const { LotsScreen, dayWord } = await import('@/components/lots/LotsScreen');
+const NAMES = [{ id: 1, name: 'High' }, { id: 2, name: 'Medium' }];
+const day = (d: string, net: number | null, peak: number, live = false) => ({ day: d, live, trades: 5, lots: 1, net1Usd: net, peak1Usd: peak, peakAt: Date.parse(`${d}T12:01:00+05:30`), peakOpen: 5 });
+const steps = [{ from: null, leverage: 200, usd: 0.2 }, { from: 40, leverage: 175, usd: 0.25 }];
+// USD at 100 rupees, so every figure can be read off: High 300, Medium 150.
+const view = (over: object = {}) => ({
+  at: 1, usdInr: 100, spot: 45_900, source: 'real', from: '2026-11-22', to: '2026-12-21', days: 30,
+  accounts: [
+    { id: 1, wallet: { totalUsd: 300, freeUsd: 200, usedUsd: 100 }, open: { sales: 400, lots: 400 }, lotsNow: 1, perLot: steps, days: [day('2026-12-16', -20, 60), day('2026-12-17', 15, 50), day('2026-12-21', null, 100, true)] },
+    { id: 2, wallet: { totalUsd: 150, freeUsd: 50, usedUsd: 100 }, open: { sales: 380, lots: 380 }, lotsNow: 1, perLot: steps, days: [day('2026-12-16', -30, 60), day('2026-12-17', 10, 50), day('2026-12-18', 5, 90)] },
+  ],
+  ...over,
+});
+const rowOf = (table: string, name: string) => within(screen.getByRole('table', { name: table })).getByRole('row', { name: new RegExp(`^${name}`) });
+
+beforeEach(() => { getLots.mockReset(); getLots.mockResolvedValue(view()); });
+
+describe('the Lots menu', () => {
+  it('[critical] at 2 lots: the margin and the loss twice over, the money short, and the answer in a sentence', async () => {
+    render(<LotsScreen accounts={NAMES} />);
+    const answer = await screen.findByRole('status', { name: 'The answer' });
+    // High: 2 × 100 margin + 2 × 20 loss = 240 of 300. Medium: 2 × 90 = 180 of 150.
+    expect(answer).toHaveTextContent('At 2 lots a sale:');
+    expect(answer).toHaveTextContent('Fits: High, even after the 10 biggest loss days.');
+    expect(answer).toHaveTextContent('Does not fit: Medium.');
+    expect(answer).toHaveTextContent('add ₹9,000 in all');
+    const high = rowOf('At the lots chosen', 'High'), medium = rowOf('At the lots chosen', 'Medium');
+    expect(high).toHaveTextContent('₹20,000');
+    expect(high).toHaveTextContent('today so far');
+    expect(high).toHaveTextContent('33% buffer');
+    expect(high).toHaveTextContent('₹24,000');
+    expect(medium).toHaveTextContent('short ₹3,000');
+    expect(medium).toHaveTextContent('add ₹9,000');
+    expect(rowOf('At the lots chosen', 'All 2')).toHaveTextContent('Add ₹9,000');
+  });
+
+  it('[critical] at 1 lot both fit; the count of loss days and which ones change the sum', async () => {
+    render(<LotsScreen accounts={NAMES} />);
+    fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'Lots a sale' })).getByRole('radio', { name: '1' }));
+    expect(await screen.findByRole('status', { name: 'The answer' })).toHaveTextContent('Fits: High, Medium');
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Loss days to survive' })).getByRole('radio', { name: '5' }));
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Which loss days' })).getByRole('radio', { name: 'Latest' }));
+    expect(screen.getByRole('status', { name: 'The answer' })).toHaveTextContent('after the 5 latest loss days');
+  });
+
+  it('what there is now: the wallet, in use, free and its share, one lot\'s margin, the room for more', async () => {
+    render(<LotsScreen accounts={NAMES} />);
+    await screen.findByRole('table', { name: 'Now' });
+    const high = rowOf('Now', 'High');
+    for (const t of ['₹30,000', '₹10,000', '33%', '₹20,000', '67%', '400 sales', '₹25.00', 'about 800 lots']) expect(high).toHaveTextContent(t);
+    expect(within(screen.getByRole('table', { name: 'Margin by option price' })).getAllByRole('row').map((r) => r.textContent)).toEqual(['Option priceLeverage1 lot2 lots', 'Under $40200×₹20.00₹40.00', '$40 or more175×₹25.00₹50.00']);
+  });
+
+  it('[critical] the loss days added up one by one, all together or one account\'s, with the wallet left', async () => {
+    render(<LotsScreen accounts={NAMES} />);
+    await screen.findByRole('table', { name: 'Loss days' });
+    // Both on 16 Dec: 50 at 1 lot, 100 at 2; the wallets together 450.
+    expect(rowOf('Loss days', '1. Wed 16 Dec')).toHaveTextContent('₹10,000');
+    expect(rowOf('Loss days', '1. Wed 16 Dec')).toHaveTextContent('₹35,000');
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Whose loss days' })).getByRole('radio', { name: 'Medium' }));
+    expect(rowOf('Loss days', '1. Wed 16 Dec')).toHaveTextContent('₹9,000');
+  });
+
+  it('[critical] another source is read again, and the last one\'s figures are gone until it is', async () => {
+    render(<LotsScreen accounts={NAMES} />);
+    await screen.findByRole('table', { name: 'Now' });
+    expect(getLots).toHaveBeenLastCalledWith(30, 'real');
+    getLots.mockReturnValue(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole('radio', { name: 'Replay' }));
+    await waitFor(() => expect(getLots).toHaveBeenLastCalledWith(30, 'replay'));
+    expect(screen.queryByRole('table', { name: 'Now' })).toBeNull();
+    expect(screen.getByText(/Reading the wallets/)).toBeInTheDocument();
+  });
+
+  it('a wallet not read, no days, and a failed read are said, never shown as zero', async () => {
+    getLots.mockResolvedValue(view({ accounts: [{ ...view().accounts[0], wallet: null }, { ...view().accounts[1], days: [] }] }));
+    const { unmount } = render(<LotsScreen accounts={NAMES} />);
+    expect(await screen.findByRole('status', { name: 'The answer' })).toHaveTextContent('Not known yet: High, Medium');
+    expect(rowOf('Now', 'High')).toHaveTextContent('not read yet');
+    expect(rowOf('At the lots chosen', 'Medium')).toHaveTextContent('none');
+    unmount();
+    getLots.mockRejectedValue(new Error('no answer'));
+    render(<LotsScreen accounts={NAMES} />);
+    expect(await screen.findByText('Lots: no answer')).toBeInTheDocument();
+  });
+
+  it('a day in words', () => { expect(dayWord('2026-12-21')).toBe('Mon 21 Dec'); });
+});

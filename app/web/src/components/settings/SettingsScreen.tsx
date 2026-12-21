@@ -11,6 +11,7 @@ import { MoveExitCard } from '@/components/trade/MoveExitCard';
 import { SessionLossLimit } from '@/components/trade/SessionLossLimit';
 import { ShortLimit } from '@/components/trade/ShortLimit';
 import { TrendGuardCard } from '@/components/trade/TrendGuardCard';
+import { WeekdayLotsCard } from '@/components/trade/WeekdayLotsCard';
 import { WeekendDeltaCard } from '@/components/trade/WeekendDeltaCard';
 import { WipeSkipCard } from '@/components/trade/WipeSkipCard';
 import { LeveragePriceCard } from '@/components/strategy/LeveragePrice';
@@ -53,7 +54,10 @@ const SETTINGS_SECTIONS: readonly Section[] = [
             </Card>
           )}
         </Stack>
-        <Stack><Card><SessionLossLimit /></Card></Stack>
+        <Stack>
+          <Card><WeekdayLotsCard /></Card>
+          <Card><SessionLossLimit /></Card>
+        </Stack>
       </>
     ),
   },

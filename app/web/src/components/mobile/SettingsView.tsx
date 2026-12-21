@@ -1,15 +1,16 @@
 import type { ReactNode } from 'react';
 import {
   getBtcLevelDelta, getCloseTogether, getDistanceDelta, getDistanceSkip, getFlowSkip, getLeveragePrice, getMoveExit, getSessionLoss,
-  getTrendGuard, getWeekendDelta, getWipeSkip,
+  getTrendGuard, getWeekdayLots, getWeekendDelta, getWipeSkip,
   type BtcLevelDeltaSetting, type CloseTogetherSetting, type DistanceDeltaSetting, type DistanceSkipSetting, type FlowSkipSetting,
-  type LeveragePriceSetting, type MoveExitSetting, type SessionLossSetting, type TrendGuardSetting, type WeekendDeltaSetting, type WipeSkipSetting,
-  type BtcLevelReading, type DistanceReading, type DistanceSkipReading, type FlowSkipReading, type TrendGuardReading, type WeekendDeltaReading, type WipeSkipReading,
+  type LeveragePriceSetting, type MoveExitSetting, type SessionLossSetting, type TrendGuardSetting, type WeekdayLotsSetting, type WeekendDeltaSetting, type WipeSkipSetting,
+  type BtcLevelReading, type DistanceReading, type DistanceSkipReading, type FlowSkipReading, type TrendGuardReading, type WeekdayLotsReading, type WeekendDeltaReading, type WipeSkipReading,
 } from '@/api/desk';
 import { usePoll } from '@/hooks/usePoll';
 import { cn } from '@/lib/utils';
 import { usePhoneData } from '@/components/mobile/phone-context';
 import { Empty, Panel, Pill } from '@/components/mobile/parts';
+import { LOT_DAY_ROWS, lotsWord } from '@/components/trade/WeekdayLotsCard';
 
 /**
  * The account's settings on the phone, to read only (owner, 18 Dec 2026: "mobile view only ... option on pandra maari
@@ -39,6 +40,7 @@ export function moveLines(s: MoveExitSetting): Line[] {
   ];
 }
 export const weekendLines = (s: WeekendDeltaSetting): Line[] => [['Sat, Sun to 13:00', `delta ${n2(s.am)}`], ['Sat, Sun from 13:00', `delta ${n2(s.pm)}`]];
+export const weekdayLotsLines = (s: WeekdayLotsSetting): Line[] => LOT_DAY_ROWS.map(([d, name]) => [name, s[d] === null ? "strategy's own" : lotsWord(s[d])]);
 export const distanceLines = (s: DistanceDeltaSetting): Line[] => [
   [`${n2(s.zoneLo)}–${n2(s.zoneHi)}% from BTC`, `delta ${n2(s.zoneDelta)}`],
   [`Under ${n2(s.near)}% and ${n2(s.fall)} closer in 1 h`, `delta ${n2(s.fallDelta)}`],
@@ -78,6 +80,7 @@ export const flowNow = (r: FlowSkipReading) =>
 export const trendNow = (r: TrendGuardReading) => (r.movePct === null ? 'no BTC reading' : `BTC ${signed(r.movePct)}% · ${sides(r)}`);
 export const wipeNow = (r: WipeSkipReading) => `open CE ${r.ce}, PE ${r.pe} · ${r.inHours ? sides(r) : 'outside the hours'}`;
 export const weekendNow = (r: WeekendDeltaReading) => (!r.weekend ? 'a weekday' : r.delta !== null ? `delta ${n2(r.delta)}` : "strategy's own delta");
+export const weekdayLotsNow = (r: WeekdayLotsReading) => (r.lots === null ? `strategy's own${r.own === null ? '' : ` (${Number(r.own.toFixed(1))})`}` : lotsWord(r.lots));
 export const levelNow = (r: BtcLevelReading) => `${r.below === null ? 'no high on record' : `BTC ${r.below.toFixed(1)}% below the high`} · ${r.delta === null ? "strategy's own delta" : `delta ${n2(r.delta)}`}`;
 
 /** One rule: its name, ON or OFF, and -- while on -- its figures. */
@@ -124,6 +127,7 @@ export function AccountSettingsView() {
         <Read name="Session loss limit" get={getSessionLoss} off="No session limit." lines={sessionLines} />
         <Read name="BTC-move exit" get={getMoveExit} off="Sales keep their own stops and targets." lines={moveLines} />
         <Read name="Weekend delta" get={getWeekendDelta} off="Weekends use each strategy's own delta." lines={weekendLines} now={weekendNow} />
+        <Read name="Weekday lots" get={getWeekdayLots} off="Every day sells each strategy's own lots." lines={weekdayLotsLines} now={weekdayLotsNow} />
         <Read name="Distance rule" get={getDistanceDelta} off="Each strategy's own delta at all distances." lines={distanceLines} now={distanceNow} />
         <Read name="Distance skip" get={getDistanceSkip} off="Sales are made at any distance." lines={distanceSkipLines} now={distanceSkipNow} />
         <Read name="Afternoon flow skip" get={getFlowSkip} off="Funding and volume are not checked." lines={flowLines} now={flowNow} />

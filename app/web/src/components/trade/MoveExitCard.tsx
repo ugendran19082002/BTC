@@ -48,7 +48,7 @@ const SLOW_MOVES = [1.2, 1.5, 2.0];
 const SLOW_WINDOWS = [60, 90, 120];
 const SLOW_NEARS = [1.5, 1.7, 2.0];
 const SLOW_FROMS: (string | null)[] = [null, '09:00', '12:00'];
-const SLOW_TOS: (string | null)[] = [null, '15:00'];
+const SLOW_TOS: (string | null)[] = [null, '14:00', '14:30', '15:00'];
 const same = (a: MoveExitSetting, b: MoveExitSetting) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
 /** "From 12:00 to the 17:30 expiry" / "All day": the hours watched, in words. */
 const hoursWords = (x: MoveExitSetting) => (!x.from && !x.to ? 'All day' : `From ${x.from ?? 'the day\'s start'} to ${x.to ?? 'the 17:30 expiry'}`);

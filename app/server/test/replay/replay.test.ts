@@ -283,6 +283,22 @@ test('[critical] the replay engine\'s settings come from the saved value alone: 
   const sat = E.replayOf(v, 7, '2026-12-12', 0, cats).settings.accounts[0]!.delta;
   assert.deepEqual(fri, { start: 0.12, steps: [{ at: '13:00', value: 0.1 }] }, 'a weekday: the strategies\' own');
   assert.deepEqual(sat, { start: 0.09, steps: [{ at: '13:00', value: 0.08 }] }, 'a Saturday: the weekend delta');
+  // The weekday lots (21 Dec 2026): the day's own; a blank day, and off, the strategy's.
+  const lots = (setting: unknown, day: string) => {
+    const w = P.settingsOfAccount([...seen, { kind: 'setting' as const, key: 'signal_weekday_lots@7', account: 7, value: setting }], 7) as any;
+    return E.replayOf(w, 7, day, 0, cats).snapshot.accounts[0]!.strategies[0]!.config.lots;
+  };
+  const own = (E.replayOf(v, 7, '2026-12-11', 0, cats).snapshot.accounts[0]!.strategies[0]!.config.lots);
+  const wl = { on: true, mon: 2, tue: null, wed: null, thu: null, fri: 3, sat: null, sun: null };
+  assert.deepEqual([lots(wl, '2026-12-14'), lots(wl, '2026-12-11'), lots(wl, '2026-12-12'), lots({ ...wl, on: false }, '2026-12-14')], [2, 3, own, own]);
+  // Lots that change no trade do not make a saved replay old: the same fingerprint as without them; lots that do, another.
+  const strat = (n: number) => ({ kind: 'strategy' as const, key: '71', account: 7, value: { enabled: true, name: 'x', config: { trigger: 'signal', lots: n } } });
+  const print = (setting: unknown, n = 1) => P.fingerprint(P.settingsOfAccount([strat(n), ...(setting ? [{ kind: 'setting' as const, key: 'signal_weekday_lots@7', account: 7, value: setting }] : [])], 7));
+  const ones = { on: true, mon: 1, tue: 1, wed: 1, thu: 1, fri: 1, sat: null, sun: 1 };
+  assert.equal(print(ones), print(null));
+  assert.equal(print({ ...ones, mon: 2, on: false }), print(null));
+  assert.notEqual(print({ ...ones, mon: 2 }), print(null));
+  assert.notEqual(print(ones, 2), print(null, 2));
 });
 
 test('[critical] the worker: each account-day saved under its settings and reused after a stop; a failed day is said, the rest still saved; a day\'s own settings read back from the log', async () => {

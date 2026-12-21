@@ -1015,6 +1015,45 @@ test('[critical] the BTC-level delta (11 Dec 2026; by the fall from the 30-day h
     await api('POST', '/api/strategies/sig-level/enabled', { enabled: false });
   }
 });
+test('[critical] the weekday lots (21 Dec 2026): each day (IST) sells its own lots at the same strike and price; a blank day, and off, the strategy\'s own', async () => {
+  await freshAccount();
+  const { WEEKDAY_LOTS_DEFAULT } = await import('../../src/strategy/weekday-lots.js');
+  const own = config.lots;
+  const cfg = { ...config, signal: { ...config.signal, maxOpen: 10 } };
+  assert.equal((await api('POST', '/api/strategies', { name: 'Sig weekday', config: cfg })).status, 200);
+  const r = new StrategyRunner(strategyStore(), () => clock, async () => board);
+  const sell = async (at: number) => { clock = at; await r.onSignal(signal()); return (await runsOf('sig-weekday')).at(-1)!.detail; };
+  // The last Monday, Tuesday and Wednesday at 10:00 IST, whatever day the test runs on.
+  const lastDay = (wd: number) => { let at = TEN; while (new Date(at + 330 * 60_000).getUTCDay() !== wd) at -= 86_400_000; return at; };
+  const MON = lastDay(1), TUE = lastDay(2), WED = lastDay(3);
+  const sale = (detail: string) => { const m = /would sell PE (\d+) x(\d+) @ ([\d.]+)/.exec(detail); assert.ok(m, detail); return { strike: m[1], lots: Number(m[2]), price: m[3] }; };
+  try {
+    await api('POST', '/api/strategies/sig-weekday/enabled', { enabled: true });
+    await tradingService().settings.set('scheduler_enabled', '1');
+    const get = async () => (await api('GET', '/api/desk/weekday-lots')).body;
+    assert.deepEqual((await get()).setting, WEEKDAY_LOTS_DEFAULT);
+    assert.deepEqual(Object.keys((await get()).reading).sort(), ['at', 'day', 'lots', 'own']);
+    const off = sale(await sell(MON));
+    assert.equal(off.lots, own, 'off: the strategy\'s own');
+    const bad = await api('POST', '/api/desk/weekday-lots', { ...WEEKDAY_LOTS_DEFAULT, on: true, mon: 0 });
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.error, /Monday's lots are a whole number, 1 to 10/);
+    const want = { ...WEEKDAY_LOTS_DEFAULT, on: true, mon: own + 1, tue: own + 2, wed: null };
+    assert.equal((await api('POST', '/api/desk/weekday-lots', want)).status, 200);
+    assert.deepEqual((await get()).setting, want);
+    const monday = await sell(MON);
+    assert.deepEqual(sale(monday), { ...off, lots: own + 1 }, 'the size alone');
+    assert.match(monday, new RegExp(`Monday → ${own + 1} lots`));
+    assert.equal(sale(await sell(TUE)).lots, own + 2);
+    const wed = await sell(WED);
+    assert.equal(sale(wed).lots, own, 'a day left blank');
+    assert.doesNotMatch(wed, /Wednesday/);
+  } finally {
+    clock = TEN;
+    await api('POST', '/api/desk/weekday-lots', WEEKDAY_LOTS_DEFAULT);
+    await api('POST', '/api/strategies/sig-weekday/enabled', { enabled: false });
+  }
+});
 test('[critical] the weekend delta (14 Dec 2026): Saturday and Sunday (IST) sell the account\'s morning and afternoon delta; a weekday, and off, the strategy\'s own; the distance rule still wins', async () => {
   await freshAccount();
   const { optionSnapshotsSchema } = await import('../../src/market/option-snapshots.js');

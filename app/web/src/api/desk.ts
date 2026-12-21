@@ -301,6 +301,16 @@ export type WeekendDeltaReading = { at: number; weekend: boolean; delta: number 
 export const getWeekendDelta = () => json<{ setting: WeekendDeltaSetting; reading?: WeekendDeltaReading }>(withAccount('/api/desk/weekend-delta'));
 export const saveWeekendDelta = (setting: WeekendDeltaSetting) => post<{ ok: true; setting: WeekendDeltaSetting }>(withAccount('/api/desk/weekend-delta'), setting);
 /**
+ * The weekday lots (21 Dec 2026, server strategy/weekday-lots.ts): the lots of a new signal sale by the day of the week (IST),
+ * null for the strategy's own. Off until set.
+ */
+export type LotDay = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+export type WeekdayLotsSetting = { on: boolean } & Record<LotDay, number | null>;
+/** The day now, the lots the rule gives it (null: the strategy's own), and the strategies' own (their average; null with none). */
+export type WeekdayLotsReading = { at: number; day: LotDay; lots: number | null; own: number | null };
+export const getWeekdayLots = () => json<{ setting: WeekdayLotsSetting; reading?: WeekdayLotsReading }>(withAccount('/api/desk/weekday-lots'));
+export const saveWeekdayLots = (setting: WeekdayLotsSetting) => post<{ ok: true; setting: WeekdayLotsSetting }>(withAccount('/api/desk/weekday-lots'), setting);
+/**
  * The BTC-level delta (11 Dec 2026, server strategy/btc-level-delta.ts): the delta of a new sale read from the account's table
  * of rows (`from`: % below the high at or over, until the next) by time sessions (a session ending at or before its start runs over
  * midnight); a blank (null) cell keeps the strategy's own. `lowerOnly`: a cell above the strategy's own is not taken.

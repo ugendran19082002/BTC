@@ -20,6 +20,7 @@ import { distanceReadings, distanceRuleOn, sideReadings } from '../../strategy/d
 import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
 import { btcHighAt, btcLevelPick } from '../../strategy/btc-level-delta.js';
 import { isWeekendIst, weekendDeltaAt } from '../../strategy/weekend-delta.js';
+import { lotDayAt, weekdayLotsAt } from '../../strategy/weekday-lots.js';
 import { burstRows, burstTotals, burstWatch } from '../../trading/burst-buy.js';
 import { burstSellRows, burstSellTotals, burstSellWatch, spotNow } from '../../trading/burst-sell.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
@@ -812,6 +813,24 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const res = await tradingService().setWeekendDelta(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
     return { ok: true, setting: res.weekendDelta };
+  });
+
+  /*
+   * The lots by the day of the week of the account asked for (21 Dec 2026, strategy/weekday-lots.ts): off until set. `POST`
+   * `{ on, mon, tue, wed, thu, fri, sat, sun }`, each day whole lots or null (the strategy's own), checked, then kept;
+   * refused (400) with the reason. `GET` says the day it is now (IST), the lots a sale takes by this rule (null: the
+   * strategy's own) and what the strategies' own are (`own`, their average; null with none).
+   */
+  app.get('/api/desk/weekday-lots', async () => {
+    const svc = tradingService();
+    const setting = svc.weekdayLotsSetting;
+    const at = Date.now();
+    return { setting, reading: { at, day: lotDayAt(at), lots: weekdayLotsAt(setting, at)?.lots ?? null, own: await svc.strategyLots() } };
+  });
+  app.post('/api/desk/weekday-lots', async (req, reply) => {
+    const res = await tradingService().setWeekdayLots(req.body ?? null);
+    if (!res.ok) return refuse(reply, 400, { error: res.reason });
+    return { ok: true, setting: res.weekdayLots };
   });
 
   /*
