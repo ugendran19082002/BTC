@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { USDINR } from '../../domain/score.js';
-import { realLotDays, replayLotDays } from '../../report/lot-days.js';
+import { replayLotDays } from '../../report/lot-days.js';
 import { settingsNow } from '../../replay/plan.js';
 import { istDate } from '../../strategy/schedule.js';
 import { weekdayLotsAt } from '../../strategy/weekday-lots.js';
@@ -12,7 +12,7 @@ import { refuse } from '../refuse.js';
 /**
  * The Lots menu (owner, 21 Dec 2026): what each account has now -- the wallet, the margin in use, what is free, what is
  * open, one lot's margin at each option price -- and its session days at one lot a sale (`report/lot-days.ts`), from the
- * real trades or the saved replays. The screen does the sums for the lots being thought of. Read-only: it changes nothing.
+ * saved replays. The screen does the sums for the lots being thought of. Read-only: it changes nothing.
  */
 const RANGES = [30, 60, 90] as const;
 const shift = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
@@ -38,20 +38,17 @@ async function accountNow(svc: TradingService, spot: number | null, now: number)
 
 export function registerLotsRoutes(app: FastifyInstance): void {
   app.get('/api/lots', async (req, reply) => {
-    const q = (req.query ?? {}) as { days?: unknown; source?: unknown };
+    const q = (req.query ?? {}) as { days?: unknown };
     const days = q.days === undefined ? 30 : Number(q.days);
-    const source = q.source === undefined ? 'real' : q.source;
     if (!(RANGES as readonly number[]).includes(days)) return refuse(reply, 400, { error: `Days is one of ${RANGES.join(', ')}.` });
-    if (source !== 'real' && source !== 'replay') return refuse(reply, 400, { error: 'Source is real or replay.' });
     const now = Date.now();
     const to = istDate(now), from = shift(to, -(days - 1));
     const list = Array.from({ length: days }, (_, i) => shift(from, i));
     const desks = tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId));
     const ids = desks.map((d) => d.accountId!);
     const spot = await spotNow(now).catch(() => null);
-    const byAccount = source === 'real' ? await realLotDays(list, ids, now)
-      : await replayLotDays(list, ids, await settingsNow(ids), (id) => desks.find((d) => d.accountId === id)!.leveragePriceSetting, now);
+    const byAccount = await replayLotDays(list, ids, await settingsNow(ids), (id) => desks.find((d) => d.accountId === id)!.leveragePriceSetting, now);
     const accounts = await Promise.all(desks.map(async (d) => ({ ...await accountNow(d, spot, now), days: byAccount.get(d.accountId!) ?? [] })));
-    return { at: now, usdInr: USDINR, spot, source, from, to, days, accounts };
+    return { at: now, usdInr: USDINR, spot, from, to, days, accounts };
   });
 }

@@ -3,13 +3,12 @@ import type { LotDayRow } from '@/api/lots';
 import { busiestDay, fitOf, lossDays, mostLots, netsOf, netsTogether, statsOf, sumOf, usualPeak } from '@/lib/lots';
 
 /** The Lots menu's sums (owner, 21 Dec 2026): each checked by hand. */
-const row = (day: string, net: number | null, peak = 50, live = false): LotDayRow => ({ day, live, trades: 10, lots: 1, net1Usd: net, peak1Usd: peak, peakAt: 1, peakOpen: 10 });
-const DAYS = [row('2026-12-14', 4), row('2026-12-15', -2, 80), row('2026-12-16', -16, 70), row('2026-12-17', 15), row('2026-12-18', -5, 110), row('2026-12-21', null, 120, true)];
+const row = (day: string, net: number, peak = 50): LotDayRow => ({ day, trades: 10, lots: 1, net1Usd: net, peak1Usd: peak, peakAt: 1, peakOpen: 10 });
+const DAYS = [row('2026-12-14', 4), row('2026-12-15', -2, 80), row('2026-12-16', -16, 70), row('2026-12-17', 15), row('2026-12-18', -5, 110)];
 
 describe('the lots sums', () => {
-  it('[critical] the biggest loss days, biggest first; the latest, newest first; today and unchecked days never', () => {
+  it('[critical] the biggest loss days, biggest first; the latest, newest first', () => {
     const n = netsOf(DAYS);
-    expect(n.map((d) => d.day)).not.toContain('2026-12-21');
     expect(lossDays(n, 'worst', 2)).toEqual([{ day: '2026-12-16', net: -16 }, { day: '2026-12-18', net: -5 }]);
     expect(lossDays(n, 'latest', 2).map((d) => d.day)).toEqual(['2026-12-18', '2026-12-16']);
     expect(sumOf(lossDays(n, 'worst', 10))).toBe(-23);
@@ -35,8 +34,8 @@ describe('the lots sums', () => {
     expect(statsOf([])).toMatchObject({ days: 0, avgProfit: null, avgLoss: null, best: null, worst: null, fall: 0 });
   });
 
-  it('[critical] the busiest moment counts today\'s so far; the usual day does not', () => {
-    expect(busiestDay(DAYS)?.day).toBe('2026-12-21');
+  it('[critical] the busiest moment is the day that held the most; the usual day is the middle one', () => {
+    expect(busiestDay(DAYS)?.day).toBe('2026-12-18');
     expect(usualPeak(DAYS)).toBe(70);
     expect(busiestDay([])).toBeNull();
     expect(usualPeak([])).toBeNull();

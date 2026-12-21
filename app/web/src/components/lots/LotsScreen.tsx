@@ -1,10 +1,11 @@
 import { type ReactNode } from 'react';
 import { usePersisted } from '@/hooks/usePersisted';
-import { getLots, type LotsAccount, type LotsSource, type LotsView } from '@/api/lots';
+import { getLots, type LotsAccount, type LotsView } from '@/api/lots';
 import { usePoll } from '@/hooks/usePoll';
 import { clock, inr, signedInr } from '@/lib/format';
 import { busiestDay, fitOf, lossDays, mostLots, netsOf, netsTogether, statsOf, sumOf, usualPeak, type DayNet, type Fit, type LossKind } from '@/lib/lots';
 import { cn } from '@/lib/utils';
+import { NumberField } from '@/components/ui/number-field';
 import { Section, Segments, TradeCard, nameIn, useNarrow, type Names } from '@/components/trade/burst-parts';
 
 /**
@@ -15,6 +16,9 @@ import { Section, Segments, TradeCard, nameIn, useNarrow, type Names } from '@/c
 const LOTS = [1, 2, 3, 4, 5] as const;
 const TIMES = [30, 60, 90] as const;
 const LOSS_COUNTS = [3, 5, 10, 15] as const;
+/** The count typed by hand: any whole number of days up to the longest range. */
+const COUNT_MAX = 90;
+const countOk = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= COUNT_MAX;
 const WEEKDAY = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTH = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const dayWord = (day: string) => `${WEEKDAY[new Date(`${day}T12:00:00Z`).getUTCDay()]} ${Number(day.slice(8, 10))} ${MONTH[Number(day.slice(5, 7)) - 1]}`;
@@ -76,22 +80,21 @@ const VERDICT: Record<Fit['verdict'], { word: string; tone: string }> = {
 type Ready = { a: LotsAccount; name: string; wallet: number | null; peak: ReturnType<typeof busiestDay>; usual: number | null; nets: DayNet[]; lost: DayNet[]; loss1: number };
 
 /** The choices above the sums, kept in this browser (owner, 21 Dec 2026): the same after a refresh or another menu. */
-type CalcPicks = { days: number; source: LotsSource; lots: number; count: number; kind: LossKind; who: number | 'all' };
-const PICKS_FIRST: CalcPicks = { days: 30, source: 'real', lots: 2, count: 10, kind: 'worst', who: 'all' };
+type CalcPicks = { days: number; lots: number; count: number; kind: LossKind; who: number | 'all' };
+const PICKS_FIRST: CalcPicks = { days: 30, lots: 2, count: 10, kind: 'worst', who: 'all' };
 /** What was kept, each choice only if it is still one offered; else its first. */
 function keptPicks(x: unknown): CalcPicks {
   const v = (x && typeof x === 'object' ? x : {}) as Partial<CalcPicks>, d = PICKS_FIRST;
   const one = <T,>(value: unknown, offered: readonly T[], first: T): T => (offered.includes(value as T) ? (value as T) : first);
   return {
-    days: one<number>(v.days, TIMES, d.days), source: one<LotsSource>(v.source, ['real', 'replay'], d.source),
-    lots: one<number>(v.lots, LOTS, d.lots), count: one<number>(v.count, LOSS_COUNTS, d.count),
+    days: one<number>(v.days, TIMES, d.days), lots: one<number>(v.lots, LOTS, d.lots), count: countOk(v.count) ? v.count : d.count,
     kind: one<LossKind>(v.kind, ['worst', 'latest'], d.kind), who: typeof v.who === 'number' ? v.who : 'all',
   };
 }
 
 export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
   const [kept, setKept] = usePersisted<CalcPicks>('calculator', PICKS_FIRST);
-  const { days, source, lots, count, kind, who } = keptPicks(kept);
+  const { days, lots, count, kind, who } = keptPicks(kept);
   const pick = (x: Partial<CalcPicks>) => setKept((was) => ({ ...keptPicks(was), ...x }));
   return (
     <section aria-label="Calculator" className="grid min-w-0 gap-3">
@@ -101,21 +104,30 @@ export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
       </header>
       <div className="flex flex-wrap gap-x-6 gap-y-2.5 rounded-lg border border-solid border-[var(--line-soft)] bg-[var(--panel-2)] p-3">
         <Pick label="Lots a sale"><Segments label="Lots a sale" value={lots} options={LOTS.map((n) => [n, String(n)] as const)} onChange={(lots) => pick({ lots })} /></Pick>
-        <Pick label="Loss days to survive"><Segments label="Loss days to survive" value={count} options={LOSS_COUNTS.map((n) => [n, String(n)] as const)} onChange={(count) => pick({ count })} /></Pick>
+        <Pick label="Loss days to survive">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Segments label="Loss days to survive" value={count} options={LOSS_COUNTS.map((n) => [n, String(n)] as const)} onChange={(count) => pick({ count })} />
+            <span className={cn('text-[12px]', dim)}>or</span>
+            {/* Shows a number only where it is not one of the buttons'; one that cannot be used goes back when left. */}
+            <NumberField
+              label={`Your own number of loss days, 1 to ${COUNT_MAX}`} unit="days" decimals={0} className="w-[84px]"
+              value={(LOSS_COUNTS as readonly number[]).includes(count) ? Number.NaN : count} onChange={(n) => { if (countOk(n)) pick({ count: n }); }}
+            />
+          </div>
+        </Pick>
         <Pick label="Which loss days"><Segments<LossKind> label="Which loss days" value={kind} options={[['worst', 'Biggest'], ['latest', 'Latest']]} onChange={(kind) => pick({ kind })} /></Pick>
-        <Pick label="Days from"><Segments<LotsSource> label="Days from" value={source} options={[['real', 'Real trades'], ['replay', 'Replay']]} onChange={(source) => pick({ source })} /></Pick>
         <Pick label="Over the last"><Segments label="Over the last" value={days} options={TIMES.map((n) => [n, `${n} days`] as const)} onChange={(days) => pick({ days })} /></Pick>
       </div>
-      {/* Other days or another source is another answer: the one on screen goes (the key), never read as the new one's. */}
-      <Read key={`${days}|${source}`} days={days} source={source}>
+      {/* Other days are another answer: the one on screen goes (the key), never read as the new one's. */}
+      <Read key={days} days={days}>
         {(v) => <Sums v={v} accounts={accounts} lots={lots} count={count} kind={kind} who={who} onWho={(who) => pick({ who })} />}
       </Read>
     </section>
   );
 }
 
-function Read({ days, source, children }: { days: number; source: LotsSource; children: (v: LotsView) => ReactNode }) {
-  const { data, error } = usePoll(() => getLots(days, source), 30_000);
+function Read({ days, children }: { days: number; children: (v: LotsView) => ReactNode }) {
+  const { data, error } = usePoll(() => getLots(days), 30_000);
   const say = (words: string) => <p className={cn('m-0 text-[12.5px]', dim)}>{words}</p>;
   if (!data) return say(error ? `Lots: ${error.message}` : 'Reading the wallets and the days… the first time takes a few seconds.');
   if (!Array.isArray(data.accounts)) return say('Lots: not on this server yet.');
@@ -132,7 +144,7 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
   });
   const fit = (r: Ready, n: number): Fit | null => (r.wallet === null || !r.peak ? null : fitOf(r.wallet, r.peak.peak1Usd, r.loss1, n));
   const counted = Math.max(0, ...ready.map((r) => r.nets.length));
-  const older = v.source === 'replay' ? v.accounts.reduce((n, a) => n + a.days.filter((d) => d.old).length, 0) : 0;
+  const older = v.accounts.reduce((n, a) => n + a.days.filter((d) => d.old).length, 0);
   const unread = <span className={dim}>not read yet</span>;
   const lossWords = `${kind === 'worst' ? 'biggest' : 'latest'} loss day${count === 1 ? '' : 's'}`;
   const total = (f: (r: Ready) => number | null) => ready.reduce<number | null>((t, r) => { const x = f(r); return t === null || x === null ? null : t + x; }, 0);
@@ -168,9 +180,9 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
           rows={ready.map((r) => { const f = fit(r, lots); return { key: r.a.id, head: r.name, right: f && <Result f={f} rs={rs} />, row: { r, f } }; })}
           cols={[
             { title: 'Wallet', cell: ({ r }) => (r.wallet === null ? unread : rs(r.wallet)) },
-            { title: 'Busiest moment needs', cell: ({ r, f }) => (r.peak ? <Two a={rs(r.peak.peak1Usd * lots)} b={`${dayWord(r.peak.day)}${r.peak.peakAt ? ` ${clock(r.peak.peakAt)}` : ''}${r.peak.live ? ', today so far' : ''}`} tone={f && f.spare < 0 ? down : undefined} /> : '—') },
+            { title: 'Busiest moment needs', cell: ({ r, f }) => (r.peak ? <Two a={rs(r.peak.peak1Usd * lots)} b={`${dayWord(r.peak.day)}${r.peak.peakAt ? ` ${clock(r.peak.peakAt)}` : ''}`} tone={f && f.spare < 0 ? down : undefined} /> : '—') },
             { title: 'Left over then', cell: ({ r, f }) => (f && r.wallet ? <Two a={f.spare < 0 ? `short ${rs(-f.spare)}` : rs(f.spare)} b={f.spare < 0 ? undefined : `${pct(f.spare, r.wallet)} buffer`} tone={f.spare < 0 ? down : undefined} /> : '—') },
-            { title: `${count} loss days`, cell: ({ r }) => (r.lost.length ? <Two a={signed(-r.loss1 * lots)} b={r.lost.length < count ? `only ${r.lost.length} in these days` : undefined} tone={down} /> : 'none') },
+            { title: `${count} loss day${count === 1 ? '' : 's'}`, cell: ({ r }) => (r.lost.length ? <Two a={signed(-r.loss1 * lots)} b={r.lost.length < count ? `only ${r.lost.length} in these days` : undefined} tone={down} /> : 'none') },
             { title: 'Wallet after them', cell: ({ f }) => (f ? <span className={f.after < 0 ? down : undefined}>{f.after < 0 ? 'nothing left' : rs(f.after)}</span> : '—') },
             { title: 'Money needed', cell: ({ f }) => (f ? rs(f.need) : '—') },
             { title: 'Result', wide: true, cell: ({ f }) => (f ? <Result f={f} rs={rs} /> : '—') },
@@ -192,7 +204,7 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
         />
       </Section>
 
-      <Section title={`Profit days and loss days at ${lotWord(lots)}`} hint={`${v.source === 'real' ? 'Real days, after charges, checked against Delta each night' : 'Replayed days, after charges'}. Burst trades are left out: their lots are their own.`}>
+      <Section title={`Profit days and loss days at ${lotWord(lots)}`} hint="Replayed days, after charges. Burst trades are left out: their lots are their own.">
         <Rows
           label="Profit and loss days" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: statsOf(r.nets) }))}
           cols={[
@@ -227,11 +239,10 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
 
       <Section title="How this is worked out">
         <ul className={cn('m-0 grid gap-1 pl-4 text-[12.5px] leading-snug', dim)}>
-          <li>Every day is kept at 1 lot a sale and multiplied by the lots you choose. {counted} finished day{counted === 1 ? '' : 's'} counted; today&apos;s money is not, its margin so far is.</li>
+          <li>Every day is kept at 1 lot a sale and multiplied by the lots you choose. {counted} replayed day{counted === 1 ? '' : 's'} counted; today is not, until it is over and replayed tonight.</li>
           <li>More lots on the same sales: twice the lots, twice the margin, twice the profit and twice the loss. The caps count trades, so they do not hold the lots down.</li>
           <li>Real fills at more lots can be a little worse, and a sale the wallet cannot cover is refused, so a real day would not double exactly.</li>
-          {v.source === 'real' && <li>These days were sold with the settings of their own time. For today&apos;s settings, choose Replay.</li>}
-          {v.source === 'replay' && <li>{older > 0 ? `${older} of the account days are replayed with older settings than now: run them again on the Replay menu for today's.` : 'Every day is replayed with the settings as they are now.'} A replay&apos;s margin is worked out with the leverage by price as it is now.</li>}
+          <li>{older > 0 ? `${older} of the account days are replayed with older settings than now: run them again on the Replay menu for today's.` : 'Every day is replayed with the settings as they are now.'} A replay&apos;s margin is worked out with the leverage by price as it is now.</li>
           <li>To change the lots: Settings, Limits, Weekday lots.</li>
         </ul>
       </Section>

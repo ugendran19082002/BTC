@@ -1,8 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closePool, query } from '../../src/db/pool.js';
-import { busiest, realLotDays, replayDay, replayLotDays, resetLotDaysForTest } from '../../src/report/lot-days.js';
-import { ledgerSchema } from '../../src/ledger/ledger.js';
+import { busiest, replayDay, replayLotDays, resetLotDaysForTest } from '../../src/report/lot-days.js';
 import { replaySchema, saveReplayDay } from '../../src/replay/store.js';
 import { fundsRequiredPerContract } from '../../src/trading/margin.js';
 import { initTradingService, tradingService } from '../../src/trading/service.js';
@@ -31,42 +30,6 @@ test('[critical] a replayed day: divided by its lots; a contract keeps its first
   near(d.peak1Usd, m(50, 100) + m(20, 100));
   assert.equal(d.peakAt, ist(day, '10:00'));
   assert.equal(replayDay(day, lev, []), null);
-});
-
-test('[critical] real days: the ledger\'s net less the bursts\', the margin of the day\'s own sales, bursts left out; today\'s money not yet', async () => {
-  await ledgerSchema();
-  resetLotDaysForTest();
-  const A = 990_001, day = '2026-11-20', now = ist('2026-11-22', '10:00');
-  const add = (n: number, from: string, until: string | null, o: { lots?: number; origin?: string; d?: string } = {}) => {
-    const d = o.d ?? day, exp = `${d.slice(8, 10)}${d.slice(5, 7)}${d.slice(2, 4)}`, lots = o.lots ?? 2;
-    const fills = [{ ts: ist(d, from), role: 'entry', size: lots }, ...(until ? [{ ts: ist(d, until), role: 'exit', size: lots }] : [])];
-    return query(
-      `INSERT INTO trades (trade_id, symbol, phase, position, plan, state, updated_at, broker_account_id) VALUES ($1, 'x', $2, $3, $4, $5, $6, $7)`,
-      [`P-BTC-80000-${exp}-lots${n}`, until ? 'flat' : 'position_open', until ? 0 : -lots, JSON.stringify({ lots, leverage: 100, origin: o.origin ?? 'strategy', action: 'sell' }),
-        JSON.stringify({ entrySize: lots, perpEntry: 80_000, entryAvgPrice: 30, fills }), ist(d, until ?? from), A]);
-  };
-  const m = fundsRequiredPerContract({ spot: 80_000, premium: 30, leverage: 100 });
-  try {
-    await add(1, '09:00', '12:00'); await add(2, '10:00', '11:00'); await add(3, '15:00', '16:00');
-    await add(4, '10:30', '10:40', { lots: 100, origin: 'burst' });
-    await add(5, '09:30', null, { d: '2026-11-22' });
-    await query(`INSERT INTO ledger_days (broker_account_id, day, desk, status, how, checked_at) VALUES ($1, $2, '{"netUsd": 9}', 'match', 'auto', 1)`, [A, day]);
-    await query(`INSERT INTO mtm_samples (at, day, realised, unrealised, charges, net, broker_account_id, sales_net) VALUES ($1, $2, 0, 0, 0, 1, $3, 1), ($1::bigint + 1, $2, 0, 0, 0, 9, $3, -5)`, [ist(day, '17:29'), day, A]);
-    const got = (await realLotDays(['2026-11-19', day, '2026-11-21', '2026-11-22'], [A, A + 1], now)).get(A)!;
-    assert.deepEqual(got.map((d) => d.day), [day, '2026-11-22'], 'days without a sale are not days');
-    const [d, today] = got;
-    assert.equal(d!.trades, 3);
-    near(d!.net1Usd!, -2.5, 'sales alone -5, at 2 lots a sale');
-    near(d!.peak1Usd, 2 * m);
-    assert.equal(d!.peakAt, ist(day, '10:00'));
-    assert.deepEqual([today!.live, today!.net1Usd], [true, null]);
-    near(today!.peak1Usd, m, 'today so far');
-  } finally {
-    await query('DELETE FROM trades WHERE broker_account_id = $1', [A]);
-    await query('DELETE FROM ledger_days WHERE broker_account_id = $1', [A]);
-    await query('DELETE FROM mtm_samples WHERE broker_account_id = $1', [A]);
-    resetLotDaysForTest();
-  }
 });
 
 test('[critical] replay days: the settings\' as they are now first, else the newest; one made while its day ran never', async () => {

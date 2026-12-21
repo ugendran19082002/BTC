@@ -11,9 +11,9 @@ import type { LotDayRow, LotsAccount } from '@/api/lots';
 export type LossKind = 'worst' | 'latest';
 export type DayNet = { day: string; net: number };
 
-/** Days over and checked, oldest first, as money. */
+/** The days as money, oldest first. */
 export const netsOf = (days: readonly LotDayRow[]): DayNet[] =>
-  days.filter((d) => !d.live && d.net1Usd !== null).map((d) => ({ day: d.day, net: d.net1Usd! })).sort((a, b) => a.day.localeCompare(b.day));
+  days.map((d) => ({ day: d.day, net: d.net1Usd })).sort((a, b) => a.day.localeCompare(b.day));
 
 /** Every account's days added up, day by day. */
 export function netsTogether(accounts: readonly Pick<LotsAccount, 'days'>[]): DayNet[] {
@@ -52,11 +52,11 @@ export function statsOf(days: readonly DayNet[]): DayStats {
   };
 }
 
-/** The day whose busiest moment held the most, today's so far among them. */
+/** The day whose busiest moment held the most. */
 export const busiestDay = (days: readonly LotDayRow[]): LotDayRow | null => days.reduce<LotDayRow | null>((b, d) => (b === null || d.peak1Usd > b.peak1Usd ? d : b), null);
 /** An ordinary day's busiest moment: the middle one. */
 export function usualPeak(days: readonly LotDayRow[]): number | null {
-  const p = days.filter((d) => !d.live).map((d) => d.peak1Usd).sort((a, b) => a - b);
+  const p = days.map((d) => d.peak1Usd).sort((a, b) => a - b);
   return p.length ? (p.length % 2 ? p[(p.length - 1) / 2]! : (p[p.length / 2 - 1]! + p[p.length / 2]!) / 2) : null;
 }
 

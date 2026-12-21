@@ -1,5 +1,4 @@
 import { rows } from '../db/pool.js';
-import { ledgerSchema } from '../ledger/ledger.js';
 import { fundsRequiredPerContract } from '../trading/margin.js';
 import { leverageAtPrice, type LeverageByPrice } from '../strategy/leverage-price.js';
 import { replaySchema } from '../replay/store.js';
@@ -14,25 +13,19 @@ import { istDate } from '../strategy/schedule.js';
  *  - `net1`: the day's net after charges, of the strategies' sales alone (a burst's lots are its own, not scaled);
  *  - `peak1`: the most margin the day's open sales held at one moment, and when.
  *
- * Real days: the net is the ledger's (the desk's figures as checked against Delta's wallet each night), less the burst
- * trades' part (`mtm_samples`: the day's last net less its sales alone, kept since 16 Dec 2026). The margin is worked out
- * trade by trade, at the price, BTC and leverage each was sold at, as Delta asks for it (`fundsRequiredPerContract`). Set
- * against Delta's own figure on 21 Dec 2026 (wallet less free: about $110, $108, $116, $112) it gave $109, $111, $115, $112.
- *
- * Replay days: the replay saved with the settings as they are now, else the newest saved one of that day (`old`). A
- * replayed trade keeps no leverage or BTC price: the account's leverage by price as it is now, a contract keeping its first
- * sale's while it is open (`saleLeverage`), and the strike in BTC's place -- 1 to 3% of it.
+ * Replayed days only (owner, 21 Dec 2026: "days from: remove the real option"): the replay saved with the settings as they
+ * are now, else the newest saved one of that day (`old`). A replayed trade keeps no leverage or BTC price: the account's
+ * leverage by price as it is now, a contract keeping its first sale's while it is open (`saleLeverage`), and the strike in
+ * BTC's place -- 1 to 3% of it.
  *
  * Read-only. A finished day never changes, so it is worked out once and kept in memory.
  */
 export type LotDay = {
   day: string;
-  /** The day is not over: its margin so far counts, its money does not yet. */
-  live: boolean;
   trades: number;
   /** The lots a sale had that day, on average: what the day's figures were divided by. */
   lots: number;
-  net1Usd: number | null;
+  net1Usd: number;
   peak1Usd: number; peakAt: number | null; peakOpen: number;
   /** A replay made with settings older than now's. */
   old?: boolean;
@@ -54,80 +47,11 @@ export function busiest(spans: readonly Span[]): { usd: number; at: number | nul
 }
 
 const endOf = (day: string) => Date.parse(`${day}T17:30:00+05:30`);
-const expOf = (day: string) => `${day.slice(8, 10)}${day.slice(5, 7)}${day.slice(2, 4)}`;
 /** Finished days worked out, by what they were asked for. A day read before it ended is never kept. */
 const kept = new Map<string, LotDay | null>();
 const KEEP_MAX = 4_000;
 const keep = (key: string, v: LotDay | null) => { if (kept.size >= KEEP_MAX) kept.delete(kept.keys().next().value!); kept.set(key, v); };
 export const resetLotDaysForTest = () => kept.clear();
-
-type RealRow = { account: string; lots: number; leverage: number | null; spot: number | null; price: number | null; at: string | null; done: string | null };
-/** The margin and trades of one session day, every account's: by the trades' expiry (their id), burst trades left out. */
-async function realMargins(day: string, now: number): Promise<Map<number, Omit<LotDay, 'net1Usd'>>> {
-  const end = endOf(day);
-  const r = await rows<RealRow>(
-    `SELECT broker_account_id AS account, abs((state->>'entrySize')::float) AS lots, (plan->>'leverage')::float AS leverage,
-            coalesce((state->>'perpEntry')::float, (plan->'underlying'->>'entry')::float) AS spot, (state->>'entryAvgPrice')::float AS price,
-            state->'fills'->0->>'ts' AS at, CASE WHEN phase = 'flat' AND jsonb_array_length(state->'fills') > 1 THEN state->'fills'->-1->>'ts' END AS done
-       FROM trades
-      WHERE updated_at >= $1 AND split_part(trade_id, '-', 4) = $2 AND broker_account_id IS NOT NULL
-        AND coalesce(plan->>'origin', '') NOT IN ('burst', 'burst-sell') AND coalesce(plan->>'action', 'sell') = 'sell'
-        AND (state->>'entrySize')::float <> 0 AND updated_at < $3`,
-    // Sold after the last expiry at the earliest; written last at its close, or by a late settle that night.
-    [end - 86_400_000, expOf(day), end + 86_400_000]);
-  const by = new Map<number, { spans: Span[]; lots: number; trades: number }>();
-  for (const x of r) {
-    const lots = Number(x.lots), at = Number(x.at);
-    if (!(lots > 0) || !(at > 0) || !(Number(x.spot) > 0) || !(Number(x.leverage) > 0)) continue;
-    const id = Number(x.account);
-    const a = by.get(id) ?? { spans: [], lots: 0, trades: 0 };
-    by.set(id, a);
-    a.trades++; a.lots += lots;
-    // No close on record: held to the expiry, or -- today -- open still.
-    a.spans.push({ from: at, until: x.done ? Number(x.done) : end, usd: fundsRequiredPerContract({ spot: Number(x.spot), premium: Number(x.price ?? 0), leverage: Number(x.leverage) }) * lots });
-  }
-  return new Map([...by].map(([id, a]) => {
-    const lots = a.lots / a.trades, b = busiest(a.spans);
-    return [id, { day, live: now < end, trades: a.trades, lots, peak1Usd: b.usd / lots, peakAt: b.at, peakOpen: b.open }];
-  }));
-}
-
-/** Each day's net of the sales alone, in USD, as the ledger has it: account|day -> net. A day not checked yet has none. */
-async function ledgerNets(from: string, to: string): Promise<Map<string, number>> {
-  await ledgerSchema();
-  const r = await rows<{ account: string; day: string; net: number | null; burst: number | null }>(
-    `SELECT d.broker_account_id AS account, d.day, (d.desk->>'netUsd')::float AS net, m.net - m.sales_net AS burst
-       FROM ledger_days d
-       LEFT JOIN LATERAL (SELECT net, sales_net FROM mtm_samples m WHERE m.day = d.day AND m.broker_account_id = d.broker_account_id ORDER BY m.at DESC LIMIT 1) m ON true
-      WHERE d.day >= $1 AND d.day <= $2`, [from, to]);
-  const out = new Map<string, number>();
-  for (const x of r) if (x.net !== null && Number.isFinite(Number(x.net))) out.set(`${x.account}|${x.day}`, Number(x.net) - Number(x.burst ?? 0));
-  return out;
-}
-
-export async function realLotDays(days: readonly string[], accounts: readonly number[], now = Date.now()): Promise<Map<number, LotDay[]>> {
-  const out = new Map<number, LotDay[]>(accounts.map((a) => [a, []]));
-  if (!days.length) return out;
-  const nets = await ledgerNets(days[0]!, days.at(-1)!);
-  // A day at a time: a few dozen short reads by the index, never one long one on the desk's database.
-  for (const day of days) {
-    const need = accounts.some((a) => !kept.has(`real|${a}|${day}`));
-    const got = need ? await realMargins(day, now) : null;
-    for (const a of accounts) {
-      const key = `real|${a}|${day}`;
-      let d = kept.get(key) ?? null;
-      if (!kept.has(key)) {
-        const m = got!.get(a);
-        const net = nets.get(`${a}|${day}`);
-        d = m ? { ...m, net1Usd: m.live || net === undefined ? null : net / m.lots } : null;
-        // Kept once the day is over and its money checked: the ledger's check runs that night.
-        if (now >= endOf(day) + 86_400_000 && (d === null || d.net1Usd !== null)) keep(key, d);
-      }
-      if (d) out.get(a)!.push(d);
-    }
-  }
-  return out;
-}
 
 /** Which saved replay stands for each account-day: the settings' as they are now, else the newest. */
 type Pick = { account: number; day: string; hash: string; replayedAt: number; old: boolean };
@@ -179,5 +103,5 @@ export function replayDay(day: string, lev: LeverageByPrice, trades: readonly Re
     spans.push({ from, until, usd: fundsRequiredPerContract({ spot: t.strike, premium: t.entry, leverage }) * t.lots });
   }
   const each = lots / trades.length, b = busiest(spans);
-  return { day, live: false, trades: trades.length, lots: each, net1Usd: net / USDINR / each, peak1Usd: b.usd / each, peakAt: b.at, peakOpen: b.open };
+  return { day, trades: trades.length, lots: each, net1Usd: net / USDINR / each, peak1Usd: b.usd / each, peakAt: b.at, peakOpen: b.open };
 }

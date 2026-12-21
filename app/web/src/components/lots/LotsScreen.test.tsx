@@ -6,13 +6,13 @@ const getLots = vi.fn();
 vi.mock('@/api/lots', () => ({ getLots: (...a: unknown[]) => getLots(...a) }));
 const { LotsScreen, dayWord } = await import('@/components/lots/LotsScreen');
 const NAMES = [{ id: 1, name: 'High' }, { id: 2, name: 'Medium' }];
-const day = (d: string, net: number | null, peak: number, live = false) => ({ day: d, live, trades: 5, lots: 1, net1Usd: net, peak1Usd: peak, peakAt: Date.parse(`${d}T12:01:00+05:30`), peakOpen: 5 });
+const day = (d: string, net: number, peak: number) => ({ day: d, trades: 5, lots: 1, net1Usd: net, peak1Usd: peak, peakAt: Date.parse(`${d}T12:01:00+05:30`), peakOpen: 5 });
 const steps = [{ from: null, leverage: 200, usd: 0.2 }, { from: 40, leverage: 175, usd: 0.25 }];
 // USD at 100 rupees, so every figure can be read off: High 300, Medium 150.
 const view = (over: object = {}) => ({
-  at: 1, usdInr: 100, spot: 45_900, source: 'real', from: '2026-11-22', to: '2026-12-21', days: 30,
+  at: 1, usdInr: 100, spot: 45_900, from: '2026-11-22', to: '2026-12-21', days: 30,
   accounts: [
-    { id: 1, wallet: { totalUsd: 300, freeUsd: 200, usedUsd: 100 }, open: { sales: 400, lots: 400 }, lotsNow: 1, perLot: steps, days: [day('2026-12-16', -20, 60), day('2026-12-17', 15, 50), day('2026-12-21', null, 100, true)] },
+    { id: 1, wallet: { totalUsd: 300, freeUsd: 200, usedUsd: 100 }, open: { sales: 400, lots: 400 }, lotsNow: 1, perLot: steps, days: [day('2026-12-16', -20, 60), day('2026-12-17', 15, 50), day('2026-12-19', 5, 100)] },
     { id: 2, wallet: { totalUsd: 150, freeUsd: 50, usedUsd: 100 }, open: { sales: 380, lots: 380 }, lotsNow: 1, perLot: steps, days: [day('2026-12-16', -30, 60), day('2026-12-17', 10, 50), day('2026-12-18', 5, 90)] },
   ],
   ...over,
@@ -32,7 +32,7 @@ describe('the Lots menu', () => {
     expect(answer).toHaveTextContent('add ₹9,000 in all');
     const high = rowOf('At the lots chosen', 'High'), medium = rowOf('At the lots chosen', 'Medium');
     expect(high).toHaveTextContent('₹20,000');
-    expect(high).toHaveTextContent('today so far');
+    expect(high).toHaveTextContent('Sat 19 Dec');
     expect(high).toHaveTextContent('33% buffer');
     expect(high).toHaveTextContent('₹24,000');
     expect(medium).toHaveTextContent('short ₹3,000');
@@ -67,13 +67,13 @@ describe('the Lots menu', () => {
     expect(rowOf('Loss days', '1. Wed 16 Dec')).toHaveTextContent('₹9,000');
   });
 
-  it('[critical] another source is read again, and the last one\'s figures are gone until it is', async () => {
+  it('[critical] another range is read again, and the last one\'s figures are gone until it is', async () => {
     render(<LotsScreen accounts={NAMES} />);
     await screen.findByRole('table', { name: 'Now' });
-    expect(getLots).toHaveBeenLastCalledWith(30, 'real');
+    expect(getLots).toHaveBeenLastCalledWith(30);
     getLots.mockReturnValue(new Promise(() => undefined));
-    fireEvent.click(screen.getByRole('radio', { name: 'Replay' }));
-    await waitFor(() => expect(getLots).toHaveBeenLastCalledWith(30, 'replay'));
+    fireEvent.click(screen.getByRole('radio', { name: '60 days' }));
+    await waitFor(() => expect(getLots).toHaveBeenLastCalledWith(60));
     expect(screen.queryByRole('table', { name: 'Now' })).toBeNull();
     expect(screen.getByText(/Reading the wallets/)).toBeInTheDocument();
   });
@@ -94,21 +94,40 @@ describe('the Lots menu', () => {
     const first = render(<LotsScreen accounts={NAMES} />);
     const press = async (group: string, name: string) => fireEvent.click(within(await screen.findByRole('radiogroup', { name: group })).getByRole('radio', { name }));
     await press('Lots a sale', '3'); await press('Loss days to survive', '5'); await press('Which loss days', 'Latest');
-    await press('Days from', 'Replay'); await press('Over the last', '60 days');
+    await press('Over the last', '60 days');
     first.unmount(); getLots.mockClear();
     render(<LotsScreen accounts={NAMES} />);
-    for (const [group, name] of [['Lots a sale', '3'], ['Loss days to survive', '5'], ['Which loss days', 'Latest'], ['Days from', 'Replay'], ['Over the last', '60 days']] as const) {
+    for (const [group, name] of [['Lots a sale', '3'], ['Loss days to survive', '5'], ['Which loss days', 'Latest'], ['Over the last', '60 days']] as const) {
       expect(within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name })).toHaveAttribute('aria-checked', 'true');
     }
-    await waitFor(() => expect(getLots).toHaveBeenCalledWith(60, 'replay'));
+    await waitFor(() => expect(getLots).toHaveBeenCalledWith(60));
   });
 
   it('a kept choice no longer offered, or unreadable, is the first one again', async () => {
-    localStorage.setItem('btc-desk:calculator', JSON.stringify({ lots: 99, days: 7, source: 'x', count: 5, who: 'nobody' }));
+    localStorage.setItem('btc-desk:calculator', JSON.stringify({ lots: 99, days: 7, source: 'real', count: 0, who: 'nobody' }));
     render(<LotsScreen accounts={NAMES} />);
-    await waitFor(() => expect(getLots).toHaveBeenCalledWith(30, 'real'));
+    await waitFor(() => expect(getLots).toHaveBeenCalledWith(30));
     expect(within(screen.getByRole('radiogroup', { name: 'Lots a sale' })).getByRole('radio', { name: '2' })).toHaveAttribute('aria-checked', 'true');
-    expect(within(screen.getByRole('radiogroup', { name: 'Loss days to survive' })).getByRole('radio', { name: '5' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(screen.getByRole('radiogroup', { name: 'Loss days to survive' })).getByRole('radio', { name: '10' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText('Real trades')).toBeNull();
+  });
+
+  it('[critical] a count of my own: used in the sums, kept, no button lit; one that cannot be used changes nothing', async () => {
+    const first = render(<LotsScreen accounts={NAMES} />);
+    const own = () => screen.getByRole('textbox', { name: /Your own number of loss days/ });
+    const lit = () => within(screen.getByRole('radiogroup', { name: 'Loss days to survive' })).getAllByRole('radio').filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.textContent);
+    await screen.findByRole('status', { name: 'The answer' });
+    expect(own()).toHaveValue('');
+    fireEvent.change(own(), { target: { value: '7' } });
+    expect(screen.getByRole('status', { name: 'The answer' })).toHaveTextContent('even after the 7 biggest loss days');
+    expect(lit()).toEqual([]);
+    for (const bad of ['0', '91', '2.5', '']) { fireEvent.focus(own()); fireEvent.change(own(), { target: { value: bad } }); fireEvent.blur(own()); expect(own()).toHaveValue('7'); }
+    first.unmount();
+    render(<LotsScreen accounts={NAMES} />);
+    expect(own()).toHaveValue('7');
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Loss days to survive' })).getByRole('radio', { name: '3' }));
+    expect(own()).toHaveValue('');
+    expect(lit()).toEqual(['3']);
   });
 
   it('a day in words', () => { expect(dayWord('2026-12-21')).toBe('Mon 21 Dec'); });

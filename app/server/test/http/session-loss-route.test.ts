@@ -203,14 +203,13 @@ test('[critical] a lower % saved in a running session is refused in words and no
   } finally { svc.sessionGuard.wouldLower = real; }
 });
 
-test('[critical] the Lots menu: each running account with its wallet, its lots, one lot\'s margin by price; a range or source it does not know refused', async () => {
+test('[critical] the Lots menu: each running account with its wallet, its lots, one lot\'s margin by price; a range it does not know refused', async () => {
   const r = await api('GET', '/api/lots');
   assert.equal(r.status, 200);
-  assert.deepEqual([r.body.source, r.body.days], ['real', 30]);
+  assert.equal(r.body.days, 30);
   const a = (r.body.accounts as Record<string, any>[]).find((x) => x.id === main())!;
   assert.deepEqual(Object.keys(a).sort(), ['days', 'id', 'lotsNow', 'open', 'perLot', 'wallet']);
   assert.deepEqual(a.perLot.map((x: { from: number | null; leverage: number }) => [x.from, x.leverage]), [[null, 200]], 'leverage by price off: one step');
-  assert.equal((await api('GET', '/api/lots?days=60&source=replay')).body.source, 'replay');
+  assert.equal((await api('GET', '/api/lots?days=60')).body.days, 60);
   assert.equal((await api('GET', '/api/lots?days=45')).status, 400);
-  assert.equal((await api('GET', '/api/lots?source=other')).status, 400);
 });

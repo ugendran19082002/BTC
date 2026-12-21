@@ -2,17 +2,15 @@ import { json } from '@/api/client';
 
 /**
  * The Lots menu (owner, 21 Dec 2026; server: http/routes/lots.routes.ts, report/lot-days.ts): each account's wallet now and
- * its session days, every day's figure at ONE lot a sale. Read-only.
+ * its replayed days, every day's figure at ONE lot a sale. Read-only.
  */
-export type LotsSource = 'real' | 'replay';
 export type LotDayRow = {
   day: string;
-  /** Today, not over: its margin so far counts, its money does not. */
-  live: boolean;
   trades: number; lots: number;
-  /** The sales' net after charges; null where the day is not over or its money not checked. */
-  net1Usd: number | null;
+  /** The sales' net after charges. */
+  net1Usd: number;
   peak1Usd: number; peakAt: number | null; peakOpen: number;
+  /** Replayed with settings older than now's. */
   old?: boolean;
 };
 export type LotsAccount = {
@@ -24,5 +22,5 @@ export type LotsAccount = {
   perLot: { from: number | null; leverage: number; usd: number | null }[];
   days: LotDayRow[];
 };
-export type LotsView = { at: number; usdInr: number; spot: number | null; source: LotsSource; from: string; to: string; days: number; accounts: LotsAccount[] };
-export const getLots = (days: number, source: LotsSource) => json<LotsView>(`/api/lots?days=${days}&source=${source}`);
+export type LotsView = { at: number; usdInr: number; spot: number | null; from: string; to: string; days: number; accounts: LotsAccount[] };
+export const getLots = (days: number) => json<LotsView>(`/api/lots?days=${days}`);
