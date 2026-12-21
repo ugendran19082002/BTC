@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
+import { usePersisted } from '@/hooks/usePersisted';
 import { getLots, type LotsAccount, type LotsSource, type LotsView } from '@/api/lots';
 import { usePoll } from '@/hooks/usePoll';
 import { clock, inr, signedInr } from '@/lib/format';
@@ -74,13 +75,24 @@ const VERDICT: Record<Fit['verdict'], { word: string; tone: string }> = {
 /** One account made ready: its busiest day, its days' money, its loss days. */
 type Ready = { a: LotsAccount; name: string; wallet: number | null; peak: ReturnType<typeof busiestDay>; usual: number | null; nets: DayNet[]; lost: DayNet[]; loss1: number };
 
+/** The choices above the sums, kept in this browser (owner, 21 Dec 2026): the same after a refresh or another menu. */
+type CalcPicks = { days: number; source: LotsSource; lots: number; count: number; kind: LossKind; who: number | 'all' };
+const PICKS_FIRST: CalcPicks = { days: 30, source: 'real', lots: 2, count: 10, kind: 'worst', who: 'all' };
+/** What was kept, each choice only if it is still one offered; else its first. */
+function keptPicks(x: unknown): CalcPicks {
+  const v = (x && typeof x === 'object' ? x : {}) as Partial<CalcPicks>, d = PICKS_FIRST;
+  const one = <T,>(value: unknown, offered: readonly T[], first: T): T => (offered.includes(value as T) ? (value as T) : first);
+  return {
+    days: one<number>(v.days, TIMES, d.days), source: one<LotsSource>(v.source, ['real', 'replay'], d.source),
+    lots: one<number>(v.lots, LOTS, d.lots), count: one<number>(v.count, LOSS_COUNTS, d.count),
+    kind: one<LossKind>(v.kind, ['worst', 'latest'], d.kind), who: typeof v.who === 'number' ? v.who : 'all',
+  };
+}
+
 export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
-  const [days, setDays] = useState<number>(30);
-  const [source, setSource] = useState<LotsSource>('real');
-  const [lots, setLots] = useState<number>(2);
-  const [count, setCount] = useState<number>(10);
-  const [kind, setKind] = useState<LossKind>('worst');
-  const [who, setWho] = useState<number | 'all'>('all');
+  const [kept, setKept] = usePersisted<CalcPicks>('calculator', PICKS_FIRST);
+  const { days, source, lots, count, kind, who } = keptPicks(kept);
+  const pick = (x: Partial<CalcPicks>) => setKept((was) => ({ ...keptPicks(was), ...x }));
   return (
     <section aria-label="Calculator" className="grid min-w-0 gap-3">
       <header>
@@ -88,15 +100,15 @@ export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
         <p className={cn('m-0 mt-0.5 text-[12.5px]', dim)}>Choose the lots a sale. See the margin it needs, what is left over, and what the loss days would cost. Nothing here changes the desk.</p>
       </header>
       <div className="flex flex-wrap gap-x-6 gap-y-2.5 rounded-lg border border-solid border-[var(--line-soft)] bg-[var(--panel-2)] p-3">
-        <Pick label="Lots a sale"><Segments label="Lots a sale" value={lots} options={LOTS.map((n) => [n, String(n)] as const)} onChange={setLots} /></Pick>
-        <Pick label="Loss days to survive"><Segments label="Loss days to survive" value={count} options={LOSS_COUNTS.map((n) => [n, String(n)] as const)} onChange={setCount} /></Pick>
-        <Pick label="Which loss days"><Segments<LossKind> label="Which loss days" value={kind} options={[['worst', 'Biggest'], ['latest', 'Latest']]} onChange={setKind} /></Pick>
-        <Pick label="Days from"><Segments<LotsSource> label="Days from" value={source} options={[['real', 'Real trades'], ['replay', 'Replay']]} onChange={setSource} /></Pick>
-        <Pick label="Over the last"><Segments label="Over the last" value={days} options={TIMES.map((n) => [n, `${n} days`] as const)} onChange={setDays} /></Pick>
+        <Pick label="Lots a sale"><Segments label="Lots a sale" value={lots} options={LOTS.map((n) => [n, String(n)] as const)} onChange={(lots) => pick({ lots })} /></Pick>
+        <Pick label="Loss days to survive"><Segments label="Loss days to survive" value={count} options={LOSS_COUNTS.map((n) => [n, String(n)] as const)} onChange={(count) => pick({ count })} /></Pick>
+        <Pick label="Which loss days"><Segments<LossKind> label="Which loss days" value={kind} options={[['worst', 'Biggest'], ['latest', 'Latest']]} onChange={(kind) => pick({ kind })} /></Pick>
+        <Pick label="Days from"><Segments<LotsSource> label="Days from" value={source} options={[['real', 'Real trades'], ['replay', 'Replay']]} onChange={(source) => pick({ source })} /></Pick>
+        <Pick label="Over the last"><Segments label="Over the last" value={days} options={TIMES.map((n) => [n, `${n} days`] as const)} onChange={(days) => pick({ days })} /></Pick>
       </div>
       {/* Other days or another source is another answer: the one on screen goes (the key), never read as the new one's. */}
       <Read key={`${days}|${source}`} days={days} source={source}>
-        {(v) => <Sums v={v} accounts={accounts} lots={lots} count={count} kind={kind} who={who} onWho={setWho} />}
+        {(v) => <Sums v={v} accounts={accounts} lots={lots} count={count} kind={kind} who={who} onWho={(who) => pick({ who })} />}
       </Read>
     </section>
   );

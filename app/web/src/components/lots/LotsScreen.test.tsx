@@ -19,7 +19,7 @@ const view = (over: object = {}) => ({
 });
 const rowOf = (table: string, name: string) => within(screen.getByRole('table', { name: table })).getByRole('row', { name: new RegExp(`^${name}`) });
 
-beforeEach(() => { getLots.mockReset(); getLots.mockResolvedValue(view()); });
+beforeEach(() => { localStorage.clear(); getLots.mockReset(); getLots.mockResolvedValue(view()); });
 
 describe('the Lots menu', () => {
   it('[critical] at 2 lots: the margin and the loss twice over, the money short, and the answer in a sentence', async () => {
@@ -88,6 +88,27 @@ describe('the Lots menu', () => {
     getLots.mockRejectedValue(new Error('no answer'));
     render(<LotsScreen accounts={NAMES} />);
     expect(await screen.findByText('Lots: no answer')).toBeInTheDocument();
+  });
+
+  it('[critical] the choices are kept: the same after leaving and coming back, and read again with them', async () => {
+    const first = render(<LotsScreen accounts={NAMES} />);
+    const press = async (group: string, name: string) => fireEvent.click(within(await screen.findByRole('radiogroup', { name: group })).getByRole('radio', { name }));
+    await press('Lots a sale', '3'); await press('Loss days to survive', '5'); await press('Which loss days', 'Latest');
+    await press('Days from', 'Replay'); await press('Over the last', '60 days');
+    first.unmount(); getLots.mockClear();
+    render(<LotsScreen accounts={NAMES} />);
+    for (const [group, name] of [['Lots a sale', '3'], ['Loss days to survive', '5'], ['Which loss days', 'Latest'], ['Days from', 'Replay'], ['Over the last', '60 days']] as const) {
+      expect(within(screen.getByRole('radiogroup', { name: group })).getByRole('radio', { name })).toHaveAttribute('aria-checked', 'true');
+    }
+    await waitFor(() => expect(getLots).toHaveBeenCalledWith(60, 'replay'));
+  });
+
+  it('a kept choice no longer offered, or unreadable, is the first one again', async () => {
+    localStorage.setItem('btc-desk:calculator', JSON.stringify({ lots: 99, days: 7, source: 'x', count: 5, who: 'nobody' }));
+    render(<LotsScreen accounts={NAMES} />);
+    await waitFor(() => expect(getLots).toHaveBeenCalledWith(30, 'real'));
+    expect(within(screen.getByRole('radiogroup', { name: 'Lots a sale' })).getByRole('radio', { name: '2' })).toHaveAttribute('aria-checked', 'true');
+    expect(within(screen.getByRole('radiogroup', { name: 'Loss days to survive' })).getByRole('radio', { name: '5' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('a day in words', () => { expect(dayWord('2026-12-21')).toBe('Mon 21 Dec'); });
