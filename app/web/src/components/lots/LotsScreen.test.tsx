@@ -130,5 +130,17 @@ describe('the Lots menu', () => {
     expect(lit()).toEqual(['3']);
   });
 
+  it('[critical] each account in plain words: safe lots, the sum written out, short or left over', async () => {
+    render(<LotsScreen accounts={NAMES} />);
+    const cards = await screen.findByRole('list', { name: 'Each account' });
+    // High at 2 lots: wallet 300, margin 2 × 100, loss 2 × 20 -> 60 left; safe up to 300 / 120 = 2 lots.
+    const high = within(cards).getByRole('listitem', { name: 'High at 2 lots' });
+    for (const t of ['Fits', 'Safe up to 2 lots a sale', '₹30,000', '− ₹20,000', '− ₹4,000', 'Left over', '₹6,000']) expect(high).toHaveTextContent(t);
+    // Medium at 2 lots: wallet 150, margin 2 × 90, loss 2 × 30 -> 240 needed, short 90; safe up to 150 / 120 = 1 lot.
+    const medium = within(cards).getByRole('listitem', { name: 'Medium at 2 lots' });
+    for (const t of ['Does not fit', 'Safe up to 1 lot a sale', 'Short by', '₹9,000', 'Sales would be refused']) expect(medium).toHaveTextContent(t);
+    expect(screen.getByRole('list', { name: 'How to use' })).toHaveTextContent('Pick the lots a sale');
+  });
+
   it('a day in words', () => { expect(dayWord('2026-12-21')).toBe('Mon 21 Dec'); });
 });

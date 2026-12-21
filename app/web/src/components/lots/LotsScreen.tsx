@@ -100,7 +100,12 @@ export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
     <section aria-label="Calculator" className="grid min-w-0 gap-3">
       <header>
         <h2 className="m-0 text-[16px] font-bold">Calculator</h2>
-        <p className={cn('m-0 mt-0.5 text-[12.5px]', dim)}>Choose the lots a sale. See the margin it needs, what is left over, and what the loss days would cost. Nothing here changes the desk.</p>
+        <p className={cn('m-0 mt-0.5 text-[12.5px]', dim)}>Will my wallet hold more lots? Nothing here changes the desk.</p>
+        <ol aria-label="How to use" className="m-0 mt-2 flex list-none flex-wrap gap-x-5 gap-y-1 p-0 text-[12.5px]">
+          <li><b>1.</b> Pick the lots a sale.</li>
+          <li><b>2.</b> Pick how many bad days the wallet must survive.</li>
+          <li><b>3.</b> Read each account&apos;s card: <b className={up}>green</b> safe, <b className={warn}>yellow</b> add money first, <b className={down}>red</b> too small.</li>
+        </ol>
       </header>
       <div className="flex flex-wrap gap-x-6 gap-y-2.5 rounded-lg border border-solid border-[var(--line-soft)] bg-[var(--panel-2)] p-3">
         <Pick label="Lots a sale"><Segments label="Lots a sale" value={lots} options={LOTS.map((n) => [n, String(n)] as const)} onChange={(lots) => pick({ lots })} /></Pick>
@@ -155,17 +160,19 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
   return (
     <>
       <Answer rows={ready.map((r) => ({ name: r.name, f: fit(r, lots) }))} lots={lots} count={count} words={lossWords} rs={rs} />
+      <Cards ready={ready} fit={fit} lots={lots} count={count} words={lossWords} rs={rs} />
+      <h3 className="m-0 mt-1 text-[13.5px] font-semibold">The details</h3>
 
       <Section title="Now" hint="From Delta, as it stands. In use is held by the open sales; free is what new sales can take.">
         <Rows
           label="Now" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: r }))}
           cols={[
             { title: 'Wallet', cell: (r) => (r.a.wallet ? rs(r.a.wallet.totalUsd) : unread) },
-            { title: 'In use', cell: (r) => (r.a.wallet ? <Two a={rs(r.a.wallet.usedUsd)} b={pct(r.a.wallet.usedUsd, r.a.wallet.totalUsd)} /> : unread) },
-            { title: 'Free (buffer)', cell: (r) => (r.a.wallet ? <Two a={rs(r.a.wallet.freeUsd)} b={pct(r.a.wallet.freeUsd, r.a.wallet.totalUsd)} /> : unread) },
+            { title: 'Margin in use', cell: (r) => (r.a.wallet ? <Two a={rs(r.a.wallet.usedUsd)} b={pct(r.a.wallet.usedUsd, r.a.wallet.totalUsd)} /> : unread) },
+            { title: 'Free now', cell: (r) => (r.a.wallet ? <Two a={rs(r.a.wallet.freeUsd)} b={pct(r.a.wallet.freeUsd, r.a.wallet.totalUsd)} /> : unread) },
             { title: 'Open now', cell: (r) => <Two a={`${r.a.open.sales} sales`} b={lotWord(r.a.open.lots)} /> },
-            { title: 'One open lot holds', cell: (r) => (r.a.wallet && r.a.open.lots > 0 ? rs(r.a.wallet.usedUsd / r.a.open.lots) : '—') },
-            { title: 'Room for more', hint: 'What is free, divided by what one open lot holds', cell: (r) => { const n = r.a.wallet && r.a.open.lots > 0 ? mostLots(r.a.wallet.freeUsd, r.a.wallet.usedUsd / r.a.open.lots) : null; return n === null ? '—' : `about ${lotWord(n)}`; } },
+            { title: 'Margin of 1 open lot', cell: (r) => (r.a.wallet && r.a.open.lots > 0 ? rs(r.a.wallet.usedUsd / r.a.open.lots) : '—') },
+            { title: 'Room for more', hint: 'Free now, divided by the margin of 1 open lot', cell: (r) => { const n = r.a.wallet && r.a.open.lots > 0 ? mostLots(r.a.wallet.freeUsd, r.a.wallet.usedUsd / r.a.open.lots) : null; return n === null ? '—' : `about ${lotWord(n)}`; } },
             { title: 'Lots a sale now', cell: (r) => (r.a.lotsNow === null ? '—' : Number(r.a.lotsNow.toFixed(1))) },
           ]}
         />
@@ -173,18 +180,18 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
 
       <Section
         title={`If every sale is ${lotWord(lots)}`}
-        hint={<>The busiest moment is the most margin the account&apos;s open sales held at once in these {v.days} days. Money needed = that margin + the {count} {lossWords} together.</>}
+        hint={<>Most margin at once = the most margin the open sales held at one moment in these {v.days} days. Total needed = that + the {count} {lossWords} added up.</>}
       >
         <Rows
           label="At the lots chosen" first="Account"
           rows={ready.map((r) => { const f = fit(r, lots); return { key: r.a.id, head: r.name, right: f && <Result f={f} rs={rs} />, row: { r, f } }; })}
           cols={[
             { title: 'Wallet', cell: ({ r }) => (r.wallet === null ? unread : rs(r.wallet)) },
-            { title: 'Busiest moment needs', cell: ({ r, f }) => (r.peak ? <Two a={rs(r.peak.peak1Usd * lots)} b={`${dayWord(r.peak.day)}${r.peak.peakAt ? ` ${clock(r.peak.peakAt)}` : ''}`} tone={f && f.spare < 0 ? down : undefined} /> : '—') },
-            { title: 'Left over then', cell: ({ r, f }) => (f && r.wallet ? <Two a={f.spare < 0 ? `short ${rs(-f.spare)}` : rs(f.spare)} b={f.spare < 0 ? undefined : `${pct(f.spare, r.wallet)} buffer`} tone={f.spare < 0 ? down : undefined} /> : '—') },
+            { title: 'Most margin at once', hint: 'The most margin the open sales held at one moment in these days', cell: ({ r, f }) => (r.peak ? <Two a={rs(r.peak.peak1Usd * lots)} b={`${dayWord(r.peak.day)}${r.peak.peakAt ? ` ${clock(r.peak.peakAt)}` : ''}`} tone={f && f.spare < 0 ? down : undefined} /> : '—') },
+            { title: 'Free at that moment', cell: ({ r, f }) => (f && r.wallet ? <Two a={f.spare < 0 ? `short ${rs(-f.spare)}` : rs(f.spare)} b={f.spare < 0 ? undefined : `${pct(f.spare, r.wallet)} buffer`} tone={f.spare < 0 ? down : undefined} /> : '—') },
             { title: `${count} loss day${count === 1 ? '' : 's'}`, cell: ({ r }) => (r.lost.length ? <Two a={signed(-r.loss1 * lots)} b={r.lost.length < count ? `only ${r.lost.length} in these days` : undefined} tone={down} /> : 'none') },
-            { title: 'Wallet after them', cell: ({ f }) => (f ? <span className={f.after < 0 ? down : undefined}>{f.after < 0 ? 'nothing left' : rs(f.after)}</span> : '—') },
-            { title: 'Money needed', cell: ({ f }) => (f ? rs(f.need) : '—') },
+            { title: 'Wallet after the loss days', cell: ({ f }) => (f ? <span className={f.after < 0 ? down : undefined}>{f.after < 0 ? 'nothing left' : rs(f.after)}</span> : '—') },
+            { title: 'Total needed', hint: 'Most margin at once + the loss days', cell: ({ f }) => (f ? rs(f.need) : '—') },
             { title: 'Result', wide: true, cell: ({ f }) => (f ? <Result f={f} rs={rs} /> : '—') },
           ]}
           foot={ready.length > 1 ? (() => {
@@ -194,7 +201,7 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
         />
       </Section>
 
-      <Section title="1 to 5 lots, side by side" hint={<><b className={up}>Fits</b>: the wallet holds the busiest moment even after the loss days. <b className={warn}>Tight</b>: it holds the busiest moment, but not after the loss days. <b className={down}>Does not fit</b>: on a busy day sales would be refused for margin.</>}>
+      <Section title="1 to 5 lots, side by side" hint={<><b className={up}>Fits</b>: the wallet holds the most margin at once, even after the loss days. <b className={warn}>Tight</b>: it holds it, but not after the loss days. <b className={down}>Does not fit</b>: on a busy day sales would be refused for margin.</>}>
         <Rows
           label="1 to 5 lots" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: r }))}
           cols={[
@@ -252,6 +259,61 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
 
 const Result = ({ f, rs }: { f: Fit; rs: (usd: number) => string }) => <Two a={VERDICT[f.verdict].word} b={f.add > 0 ? `add ${rs(f.add)}` : `spare ${rs(f.after - f.margin)}`} tone={VERDICT[f.verdict].tone} />;
 
+/** A share of the bar, as a width. */
+const share = (part: number, whole: number) => `${Math.max(0, Math.min(100, whole > 0 ? (part / whole) * 100 : 0))}%`;
+const dot = (cls: string) => <span aria-hidden="true" className={cn('mr-1 inline-block h-2 w-2 rounded-full', cls)} />;
+
+/**
+ * Each account in plain words (owner, 21 Dec 2026: "the calculator screen, make it easy to understand"): its verdict, the
+ * most lots that are safe, a bar of the wallet, and the sum written out -- the wallet, less the margin, less the loss days.
+ */
+function Cards({ ready, fit, lots, count, words, rs }: { ready: Ready[]; fit: (r: Ready, n: number) => Fit | null; lots: number; count: number; words: string; rs: (usd: number) => string }) {
+  return (
+    <ul aria-label="Each account" className="m-0 grid list-none gap-2 p-0 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">
+      {ready.map((r) => {
+        const f = fit(r, lots);
+        const safe = r.wallet === null || !r.peak ? null : mostLots(r.wallet, r.peak.peak1Usd + r.loss1);
+        const tone = f ? VERDICT[f.verdict].tone : dim;
+        const line = (k: ReactNode, v: ReactNode, cls?: string) => <div className={cn('flex items-baseline justify-between gap-2', cls)}><dt className={dim}>{k}</dt><dd className="m-0 text-right font-semibold">{v}</dd></div>;
+        // The bar is the wallet, or what is needed where that is more; the wallet's end is marked.
+        const whole = f && r.wallet !== null ? Math.max(r.wallet, f.need) : 0;
+        return (
+          <li key={r.a.id} aria-label={`${r.name} at ${lotWord(lots)}`} className="grid content-start gap-2 rounded-lg border border-solid border-[var(--line-soft)] bg-[var(--panel-2)] p-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <b className="text-[14px] font-semibold">{r.name}</b>
+              <b className={cn('text-[13px] font-semibold', tone)}>{f ? VERDICT[f.verdict].word : 'Not known yet'}</b>
+            </div>
+            <p className="m-0 text-[13px]">Safe up to <b className="text-[15px] font-bold">{safe === null ? '—' : lotWord(safe)}</b> a sale</p>
+            {f && r.wallet !== null && (
+              <>
+                <div aria-hidden="true" className="relative flex h-2.5 overflow-hidden rounded-full bg-[var(--line-soft)]">
+                  <span className="h-full bg-foreground/70" style={{ width: share(f.margin, whole) }} />
+                  <span className="h-full bg-[var(--down)]" style={{ width: share(f.loss, whole) }} />
+                  <span className="h-full bg-[var(--up)]" style={{ width: share(Math.max(0, r.wallet - f.need), whole) }} />
+                  {f.need > r.wallet && <span className="absolute inset-y-0 w-0.5 bg-background" style={{ left: share(r.wallet, whole) }} />}
+                </div>
+                <dl className="m-0 grid gap-0.5 text-[12.5px] tabular-nums">
+                  {line('Wallet', rs(r.wallet))}
+                  {line(<>{dot('bg-foreground/70')}Most margin at once</>, `− ${rs(f.margin)}`)}
+                  {line(<>{dot('bg-[var(--down)]')}{count} {words}</>, `− ${rs(f.loss)}`)}
+                  {f.add > 0
+                    ? line(<b className={tone}>Short by</b>, <span className={tone}>{rs(f.add)}</span>, 'border-0 border-t border-solid border-[var(--line-soft)] pt-1')
+                    : line(<>{dot('bg-[var(--up)]')}<b className={up}>Left over</b></>, <span className={up}>{rs(r.wallet - f.need)}</span>, 'border-0 border-t border-solid border-[var(--line-soft)] pt-1')}
+                </dl>
+                <p className={cn('m-0 text-[11.5px] leading-snug', dim)}>
+                  {f.verdict === 'fits' ? `At ${lotWord(lots)} the wallet holds the busiest day and still covers the ${count} ${words}.`
+                    : f.verdict === 'tight' ? `The margin is there, but the ${count} ${words} would leave too little. Add ${rs(f.add)} first.`
+                    : `On its busiest day it would need ${rs(f.margin)} of margin; the wallet has ${rs(r.wallet)}. Sales would be refused.`}
+                </p>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** The answer in a sentence, over the tables. */
 function Answer({ rows, lots, count, words, rs }: { rows: { name: string; f: Fit | null }[]; lots: number; count: number; words: string; rs: (usd: number) => string }) {
   const of = (v: Fit['verdict']) => rows.filter((r) => r.f?.verdict === v);
@@ -262,7 +324,7 @@ function Answer({ rows, lots, count, words, rs }: { rows: { name: string; f: Fit
   return (
     <div role="status" aria-label="The answer" className={cn('grid gap-0.5 rounded-lg px-3 py-2.5 text-[13.5px] leading-snug', tone)}>
       <b className="text-[14.5px] font-semibold">At {lotWord(lots)} a sale:</b>
-      {no.length > 0 && <span><b className={down}>Does not fit</b>: {names(no)}. The busiest moment needs more margin than the wallet has.</span>}
+      {no.length > 0 && <span><b className={down}>Does not fit</b>: {names(no)}. On its busiest day it needs more margin than the wallet has.</span>}
       {tight.length > 0 && <span><b className={warn}>Tight</b>: {names(tight)}. The margin is there, but not after the {count} {words}.</span>}
       {fits.length > 0 && <span><b className={up}>Fits</b>: {names(fits)}, even after the {count} {words}.</span>}
       {blank.length > 0 && <span className={dim}>Not known yet: {names(blank)} (no wallet read, or no days).</span>}
