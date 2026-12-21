@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CLUSTER_LOTS_DEFAULT, ClusterLog, clusterHours, clusterLotsFor, clusterLotsProblems, clusterMarginWhy, keptClusterLots, parseClusterLots, type ClusterLots } from '../../src/strategy/cluster-lots.js';
+import { CLUSTER_LOTS_DEFAULT, ClusterLog, clusterDayOn, clusterHours, clusterLotsFor, clusterLotsProblems, clusterMarginWhy, keptClusterLots, parseClusterLots, type ClusterLots } from '../../src/strategy/cluster-lots.js';
 
 /** The sell burst lots (owner, 21 Dec 2026: "A: 11+ sales in 2 min, before 13:00"): more lots for a sale in a burst of same-side sales. */
 const ON: ClusterLots = { ...CLUSTER_LOTS_DEFAULT, on: true };
 const ist = (s: string) => Date.parse(`2026-12-21T${s}+05:30`);
 
 test('[critical] off by default at the tested rule; refused in words; what will not read is off', () => {
-  assert.deepEqual(CLUSTER_LOTS_DEFAULT, { on: false, count: 11, minutes: 2, lots: 2, until: '13:00' });
+  assert.deepEqual(CLUSTER_LOTS_DEFAULT, { on: false, count: 11, minutes: 2, lots: 2, until: '13:00', days: ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] });
   assert.deepEqual(clusterLotsProblems(ON), []);
   assert.match(clusterLotsProblems(null).join(' '), /switch/);
   assert.match(clusterLotsProblems({ ...ON, on: 'yes' }).join(' '), /on or off/);
@@ -18,6 +18,22 @@ test('[critical] off by default at the tested rule; refused in words; what will 
   for (const raw of [null, undefined, '', 'x', '{"on":true}', JSON.stringify({ ...ON, lots: 99 })]) assert.deepEqual(parseClusterLots(raw), CLUSTER_LOTS_DEFAULT);
   assert.deepEqual(parseClusterLots(JSON.stringify(ON)), ON);
   assert.deepEqual(keptClusterLots({ ...ON, extra: 1 } as ClusterLots), ON);
+});
+
+test('[critical] the days (owner, 21 Dec 2026: "days select"): kept in week order, every day where none were kept; refused when empty, repeated or unknown; off on a day not picked', () => {
+  for (const d of [[], ['mon', 'mon'], ['monday'], 'mon', [1]]) assert.match(clusterLotsProblems({ ...ON, days: d }).join(' '), /at least one day, each once/, JSON.stringify(d));
+  assert.deepEqual(clusterLotsProblems({ ...ON, days: ['fri', 'mon'] }), []);
+  assert.deepEqual(keptClusterLots({ ...ON, days: ['fri', 'mon'] }).days, ['mon', 'fri']);
+  const { days: _d, ...old } = ON;
+  assert.deepEqual(clusterLotsProblems(old), [], 'a setting without days is every day');
+  assert.deepEqual(parseClusterLots(JSON.stringify(old)), ON);
+  // 21 Dec 2026 is a Monday (IST).
+  const notMon: ClusterLots = { ...ON, days: ['tue', 'wed', 'thu', 'fri', 'sat', 'sun'] };
+  assert.equal(clusterDayOn(notMon, 'mon'), false);
+  assert.equal(clusterLotsFor(notMon, 30, ist('10:00:00'), 1), null, 'Monday not picked');
+  assert.equal(clusterLotsFor({ ...ON, days: ['mon'] }, 30, ist('10:00:00'), 1)?.lots, 2, 'Monday only');
+  // 00:30 IST on Tuesday 22 Dec is Tuesday's, not the desk day's Monday.
+  assert.equal(clusterLotsFor({ ...ON, days: ['mon'] }, 30, Date.parse('2026-12-22T00:30:00+05:30'), 1), null);
 });
 
 test('[critical] the 11th sale on a side in 2 minutes before 13:00 takes 2 lots; the 10th, after 13:00, off, or already 2, its own', () => {

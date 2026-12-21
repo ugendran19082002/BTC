@@ -1068,10 +1068,11 @@ test('[critical] the sell burst lots (21 Dec 2026): the count-th same-side sale 
     await tradingService().settings.set('scheduler_enabled', '1');
     const get = async () => (await api('GET', '/api/desk/cluster-lots')).body;
     assert.deepEqual((await get()).setting, CLUSTER_LOTS_DEFAULT);
-    assert.deepEqual(Object.keys((await get()).reading).sort(), ['at', 'inHours']);
+    assert.deepEqual(Object.keys((await get()).reading).sort(), ['at', 'day', 'dayOn', 'inHours']);
     const bad = await api('POST', '/api/desk/cluster-lots', { ...CLUSTER_LOTS_DEFAULT, on: true, lots: 1 });
     assert.equal(bad.status, 400);
     assert.match(bad.body.error, /lots in a burst are a whole number, 2 to 10/);
+    assert.equal((await api('POST', '/api/desk/cluster-lots', { ...CLUSTER_LOTS_DEFAULT, days: [] })).status, 400);
     // Off: three sales in a minute, all at the strategy's own.
     for (let i = 0; i < 3; i++) assert.equal((await sell(TEN + i * 10_000)).lots, own);
     const want = { ...CLUSTER_LOTS_DEFAULT, on: true, count: 3, minutes: 2, lots: own + 1 };
@@ -1083,6 +1084,14 @@ test('[critical] the sell burst lots (21 Dec 2026): the count-th same-side sale 
     assert.deepEqual([first.lots, second.lots], [own, own]);
     assert.deepEqual({ ...third, detail: '' }, { ...second, lots: own + 1, detail: '' }, 'the size alone');
     assert.match(third.detail, new RegExp(`sell burst: 3 sales on this side in 2 min \\(3\\+\\) → ${own + 1} lots`));
+    // Not one of its days: its own, however many came before.
+    const { lotDayAt } = await import('../../src/strategy/weekday-lots.js');
+    const today = lotDayAt(H + 45_000);
+    assert.equal((await api('POST', '/api/desk/cluster-lots', { ...want, days: want.days.filter((d) => d !== today) })).status, 200);
+    assert.equal((await get()).reading.dayOn, false);
+    const off = await sell(H + 45_000);
+    assert.equal(off.lots, own);
+    assert.doesNotMatch(off.detail, /sell burst/);
     // After the rule's time: its own, however many came before.
     assert.equal((await api('POST', '/api/desk/cluster-lots', { ...want, until: '09:00' })).status, 200);
     const late = await sell(H + 50_000);

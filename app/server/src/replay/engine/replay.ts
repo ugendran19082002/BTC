@@ -1,6 +1,7 @@
 import { distanceSkipWhy } from '../../strategy/distance-skip.js';
 import { btcLevelPick, highDaysNeeded, type BtcLevelDelta } from '../../strategy/btc-level-delta.js';
-import { minutesOfHhmm, type ClusterLots } from '../../strategy/cluster-lots.js';
+import { clusterDayOn, minutesOfHhmm, type ClusterLots } from '../../strategy/cluster-lots.js';
+import { LOT_DAYS } from '../../strategy/weekday-lots.js';
 import { rows } from '../../db/pool.js';
 import { liveCheckHere, noteSkip, setStudyFlip, setStudySlMin, studySlMinStats, studyFloorOf, type AccountExtras, type BoardRow, type BtTrade } from './backtest.js';
 import type { ExitStep, MomentumGuard, Strategy } from '../../strategy/types.js';
@@ -957,7 +958,8 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
           } } : null,
           ...(cats ? { strikeCapAt: (t: number) => { const c = catAt(t); const n = c ? cats[c].strikeMax : null; return n === null || n === undefined ? null : Math.min(48, n); } } : {}),
           session: session(day), soft: a.soft,
-          clusterLots: a.clusterLots?.on ? { count: a.clusterLots.count, minutes: a.clusterLots.minutes, lots: a.clusterLots.lots, until: minutesOfHhmm(a.clusterLots.until) } : null,
+          // The burst's days: the desk day's weekday (its hours end by 13:00, so every sale it raises is on that calendar day).
+          clusterLots: a.clusterLots?.on && clusterDayOn(a.clusterLots, LOT_DAYS[new Date(`${day}T12:00:00Z`).getUTCDay()]!) ? { count: a.clusterLots.count, minutes: a.clusterLots.minutes, lots: a.clusterLots.lots, until: minutesOfHhmm(a.clusterLots.until) } : null,
         }),
       }],
       // STUDY copy (2 Dec 2026, "C: spike-speed"): also skip a sale while BTC has run toward it fast (`setStudySpeed`).

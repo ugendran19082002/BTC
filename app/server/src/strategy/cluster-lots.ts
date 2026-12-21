@@ -1,4 +1,5 @@
 import { istMinutes } from './schedule.js';
+import { LOT_DAYS, lotDayAt, type LotDay } from './weekday-lots.js';
 
 /**
  * The sell burst lots (owner, 21 Dec 2026: "A: 11+ sales in 2 min, before 13:00 -- sell burst build pani vai, ui backend
@@ -14,11 +15,14 @@ import { istMinutes } from './schedule.js';
  * Only the size changes, and only up: the strike, the leverage, the exits and the caps (which count trades) are as they
  * were. The extra lots are sold only where the wallet's free margin holds them (`clusterMarginWhy`); else the sale goes
  * at its own lots and says why -- a burst never costs a signal its entry.
+ *
+ * `days` (owner, 21 Dec 2026: "clusterlotscard add days select"): the weekdays (IST) the rule works on; all seven unless
+ * cut down. A setting kept without it reads as every day.
  */
-export type ClusterLots = { on: boolean; count: number; minutes: number; lots: number; until: string };
+export type ClusterLots = { on: boolean; count: number; minutes: number; lots: number; until: string; days: LotDay[] };
 export const CLUSTER_LOTS_KEY = 'signal_cluster_lots';
 /** The tested rule (owner, 21 Dec 2026), off until switched on. */
-export const CLUSTER_LOTS_DEFAULT: ClusterLots = { on: false, count: 11, minutes: 2, lots: 2, until: '13:00' };
+export const CLUSTER_LOTS_DEFAULT: ClusterLots = { on: false, count: 11, minutes: 2, lots: 2, until: '13:00', days: [...LOT_DAYS] };
 export const CLUSTER_LOTS_MAX = 10;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const whole = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi;
@@ -33,10 +37,17 @@ export function clusterLotsProblems(x: unknown): string[] {
   if (!whole(v.minutes, 1, 30)) bad.push('The minutes are a whole number, 1 to 30.');
   if (!whole(v.lots, 2, CLUSTER_LOTS_MAX)) bad.push(`The lots in a burst are a whole number, 2 to ${CLUSTER_LOTS_MAX}.`);
   if (typeof v.until !== 'string' || !HHMM.test(v.until)) bad.push('Until is a time, HH:MM.');
+  if (v.days !== undefined) {
+    const d = v.days as unknown;
+    if (!Array.isArray(d) || !d.length || d.some((x) => !(LOT_DAYS as readonly unknown[]).includes(x)) || new Set(d).size !== d.length) bad.push('Pick at least one day, each once (sun to sat).');
+  }
   return bad;
 }
-/** Only the setting's own fields, as kept. */
-export const keptClusterLots = (v: ClusterLots): ClusterLots => ({ on: v.on, count: v.count, minutes: v.minutes, lots: v.lots, until: v.until });
+/** Only the setting's own fields, as kept; the days in week order, every day where none were given. */
+export const keptClusterLots = (v: ClusterLots): ClusterLots => ({
+  on: v.on, count: v.count, minutes: v.minutes, lots: v.lots, until: v.until,
+  days: v.days ? LOT_DAYS.filter((d) => v.days.includes(d)) : [...LOT_DAYS],
+});
 /** A kept setting, read: anything that will not read is off. */
 export function parseClusterLots(raw: string | null | undefined): ClusterLots {
   if (!raw) return CLUSTER_LOTS_DEFAULT;
@@ -50,6 +61,8 @@ export function parseClusterLots(raw: string | null | undefined): ClusterLots {
 export const minutesOfHhmm = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 /** Within the rule's hours: from the day's start (IST midnight) to before `until`. */
 export const clusterHours = (s: ClusterLots, istMin: number) => istMin < minutesOfHhmm(s.until);
+/** One of the rule's days (IST weekday). */
+export const clusterDayOn = (s: ClusterLots, day: LotDay) => s.days.includes(day);
 
 /**
  * The sales each account made, by side, kept for the rule's minutes (in memory: a restart forgets at most those minutes).
@@ -73,11 +86,11 @@ export class ClusterLog {
 }
 
 /**
- * The lots a sale takes by the rule, before the margin is asked: null where it is off, outside its hours, short of the
+ * The lots a sale takes by the rule, before the margin is asked: null where it is off, not one of its days, outside its hours, short of the
  * count, or the sale's own lots are already as many. `before` is the side's sales in the window, this one not counted.
  */
 export function clusterLotsFor(s: ClusterLots, before: number, at: number, own: number): { lots: number; why: string } | null {
-  if (!s.on || !clusterHours(s, istMinutes(at))) return null;
+  if (!s.on || !clusterDayOn(s, lotDayAt(at)) || !clusterHours(s, istMinutes(at))) return null;
   const n = before + 1;
   if (n < s.count || own >= s.lots) return null;
   return { lots: s.lots, why: `sell burst: ${n} sales on this side in ${s.minutes} min (${s.count}+) → ${s.lots} lots` };

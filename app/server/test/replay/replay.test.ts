@@ -300,13 +300,15 @@ test('[critical] the replay engine\'s settings come from the saved value alone: 
   assert.notEqual(print({ ...ones, mon: 2 }), print(null));
   assert.notEqual(print(ones, 2), print(null, 2));
   // The sell burst lots (21 Dec 2026): read into the account as kept; off makes no saved replay old, on does.
-  const burst = { on: true, count: 11, minutes: 2, lots: 2, until: '13:00' };
+  const burst = { on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] };
   const withBurst = (setting: unknown) => P.settingsOfAccount([...seen, { kind: 'setting' as const, key: 'signal_cluster_lots@7', account: 7, value: setting }], 7) as any;
   assert.deepEqual(E.replayOf(withBurst(burst), 7, '2026-12-14', 0, cats).settings.accounts[0]!.clusterLots, burst);
   assert.equal(E.replayOf(v, 7, '2026-12-14', 0, cats).settings.accounts[0]!.clusterLots!.on, false);
   const printB = (setting: unknown) => P.fingerprint(P.settingsOfAccount([strat(1), { kind: 'setting' as const, key: 'signal_cluster_lots@7', account: 7, value: setting }], 7));
   assert.equal(printB({ ...burst, on: false }), print(null));
   assert.notEqual(printB(burst), print(null));
+  assert.notEqual(printB({ ...burst, days: ['mon'] }), printB(burst), 'other days, another replay');
+  assert.deepEqual(E.replayOf(withBurst({ ...burst, days: undefined }), 7, '2026-12-14', 0, cats).settings.accounts[0]!.clusterLots, burst, 'kept without days: every day');
 });
 
 test('[critical] the worker: each account-day saved under its settings and reused after a stop; a failed day is said, the rest still saved; a day\'s own settings read back from the log', async () => {
