@@ -63,6 +63,34 @@ describe('Sell burst lots', () => {
     await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: ['sun', 'fri'] }));
   });
 
+  it('[critical] Custom (owner, 22 Dec 2026: "custom add"): any count, minutes and lots in the server\'s range; a kept custom figure shows as Custom', async () => {
+    render(<ClusterLotsCard />);
+    fireEvent.click(await screen.findByRole('switch', { name: /^Sell burst lots/ }));
+    fireEvent.click(row('Sales in a burst').getByRole('button', { name: 'Custom' }));
+    const count = screen.getByRole('textbox', { name: 'Sales in a burst, custom' });
+    fireEvent.change(count, { target: { value: '201' } }); fireEvent.keyDown(count, { key: 'Enter' });
+    expect(screen.getByRole('alert')).toHaveTextContent('A whole number from 2 to 200 sales.');
+    fireEvent.change(count, { target: { value: '27' } }); fireEvent.keyDown(count, { key: 'Enter' });
+    expect(row('Sales in a burst').getByRole('button', { name: 'Custom · 27+' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(row('Within').getByRole('button', { name: 'Custom' }));
+    const mins = screen.getByRole('textbox', { name: 'Within, custom' });
+    fireEvent.change(mins, { target: { value: '10' } }); fireEvent.keyDown(mins, { key: 'Enter' });
+    fireEvent.click(row('Lots in a burst').getByRole('button', { name: 'Custom' }));
+    const lots = screen.getByRole('textbox', { name: 'Lots in a burst, custom' });
+    fireEvent.change(lots, { target: { value: '4' } }); fireEvent.keyDown(lots, { key: 'Enter' });
+    expect(row('Lots in a burst').getByRole('button', { name: 'Custom · 4' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/27th or later on the same side .* within 10 min/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ ...OFF, on: true, count: 27, minutes: 10, lots: 4 }));
+  });
+
+  it('a kept custom figure opens as Custom', async () => {
+    getClusterLots.mockResolvedValue({ setting: { ...OFF, on: true, count: 25, minutes: 10 }, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
+    render(<ClusterLotsCard />);
+    expect(await screen.findByRole('button', { name: 'Custom · 25+' })).toHaveAttribute('aria-pressed', 'true');
+    expect(row('Within').getByRole('button', { name: 'Custom · 10 min' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('a refusal is said; Cancel puts the kept setting back', async () => {
     saveClusterLots.mockRejectedValue(new Error('The lots in a burst are a whole number, 2 to 10.'));
     render(<ClusterLotsCard />);

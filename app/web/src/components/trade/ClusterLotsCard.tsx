@@ -17,6 +17,12 @@ const COUNTS = [5, 8, 11, 15, 20] as const;
 const MINUTES = [1, 2, 3, 5] as const;
 const LOTS = [2, 3] as const;
 const UNTIL = ['11:00', '12:00', '13:00', '14:00'] as const;
+/** "Custom" (owner, 22 Dec 2026: "custom add"): any figure the server keeps (strategy/cluster-lots.ts limits). */
+export const BURST_CUSTOM = {
+  count: { min: 2, max: 200, whole: true, unit: 'sales' },
+  minutes: { min: 1, max: 30, whole: true, unit: 'min' },
+  lots: { min: 2, max: 10, whole: true, unit: 'lots' },
+} as const;
 const withOwn = <T,>(xs: readonly T[], v: T) => (xs.includes(v) ? xs : [...xs, v]);
 const WEEK: readonly LotDay[] = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const WEEKDAYS: readonly LotDay[] = ['mon', 'tue', 'wed', 'thu', 'fri'];
@@ -75,9 +81,9 @@ export function ClusterLotsCard({ several = false }: { several?: boolean }) {
       />
       {draft.on && (
         <div className="grid gap-1.5">
-          <Chips<number> label="Sales in a burst" value={draft.count} choices={withOwn(COUNTS, draft.count)} word={(c) => `${c}+`} onPick={(count) => set({ count })} />
-          <Chips<number> label="Within" value={draft.minutes} choices={withOwn(MINUTES, draft.minutes)} word={(c) => `${c} min`} onPick={(minutes) => set({ minutes })} />
-          <Chips<number> label="Lots in a burst" value={draft.lots} choices={withOwn(LOTS, draft.lots)} word={(c) => String(c)} onPick={(lots) => set({ lots })} />
+          <Chips<number> label="Sales in a burst" value={draft.count} choices={COUNTS} word={(c) => `${c}+`} onPick={(count) => set({ count })} custom={BURST_CUSTOM.count} />
+          <Chips<number> label="Within" value={draft.minutes} choices={MINUTES} word={(c) => `${c} min`} onPick={(minutes) => set({ minutes })} custom={BURST_CUSTOM.minutes} />
+          <Chips<number> label="Lots in a burst" value={draft.lots} choices={LOTS} word={(c) => String(c)} onPick={(lots) => set({ lots })} custom={BURST_CUSTOM.lots} />
           <Chips<string> label="Until" value={draft.until} choices={withOwn(UNTIL, draft.until)} word={(c) => c} onPick={(until) => set({ until })} />
           <div className="flex flex-wrap items-center gap-2">
             <span className="min-w-[96px] text-[13px]">Days</span>
