@@ -290,6 +290,8 @@ export type MoveExitDeps = {
   openTrades: () => Promise<Pick<TradeRecord, 'state' | 'plan'>[]>;
   /** The perp's last trade as the socket heard it, and when; null with none. */
   perpNow: () => { price: number; at: number } | null;
+  /** Each sample as it is taken, written for the replay (`market/perp-samples.ts`, 22 Dec 2026); never waited on. */
+  record?: (at: number, price: number) => void;
   /** The perp's price in a past minute from the record (`perpAtMinutes`), for a window older than the samples kept. */
   perpAtMinute?: (minute: number) => Promise<number | null>;
   /** The perp's average price in each of these minutes from the record (`perpAverages`): the slow exit by the minute (14 Dec 2026). */
@@ -380,6 +382,7 @@ export class MoveExitWatch {
       const fresh = p && p.price > 0 && now - p.at <= MOVE_PERP_FRESH_MS ? p : null;
       if (fresh) {
         this.samples.push({ at: fresh.at, px: fresh.price });
+        try { this.d.record?.(fresh.at, fresh.price); } catch { /* a lost sample never stops a look */ }
         while (this.samples.length && now - this.samples[0]!.at > MOVE_HISTORY_MS) this.samples.shift();
       }
       const s = this.d.setting();

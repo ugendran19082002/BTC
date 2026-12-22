@@ -335,6 +335,7 @@ async function migrateEverything(): Promise<void> {
   const { uiSettings } = await import('../ui/settings.js');
   const { optionSnapshotsSchema } = await import('../market/option-snapshots.js');
   const { quotes10sSchema } = await import('../market/quotes-10s.js');
+  const { perpSamplesSchema } = await import('../market/perp-samples.js');
   const { optionMarksSchema } = await import('../market/option-marks.js');
   const { flowSchema } = await import('../market/flow.js');
   const { initStrategyStore } = await import('../http/routes/strategy.routes.js');
@@ -353,6 +354,7 @@ async function migrateEverything(): Promise<void> {
   await uiSettings().ready;
   await optionSnapshotsSchema();
   await quotes10sSchema();
+  await perpSamplesSchema();
   await optionMarksSchema();
   await flowSchema();
   await initStrategyStore();

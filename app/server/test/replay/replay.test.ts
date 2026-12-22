@@ -581,3 +581,21 @@ test('[critical] replay again from the start (16 Dec 2026: "replay again, not re
   await W.doRun({ ...run, status: 'running' }, fake as any, () => t + 1_000);
   assert.deepEqual(asked, []);
 });
+
+test('[critical] the fast move exit on the desk\'s own perp samples (22 Dec 2026): judged at each look since the last row, as the desk; null where the samples do not reach', async () => {
+  const R = await import('../../src/replay/engine/replay.js');
+  // 22 Dec: BTC 45,581 at 10:46:03; 45,189 at 10:56:03 (-0.86%), 45,225 at 10:56:10 (-0.78%). Line 0.8% / 10 min / 1.5% near.
+  const t0 = Date.parse('2026-12-22T10:46:03+05:30'), m = { pct: 0.8, minutes: 10, nearPct: 1.5 };
+  const at: number[] = [], px: number[] = [];
+  for (let t = t0 - 60_000; t <= t0 + 600_000 + 10_000; t += 5_000) { at.push(t); px.push(t <= t0 ? 45_581 : t === t0 + 600_000 ? 45_189 : 45_225); }
+  const s = { at, px };
+  const row = t0 + 600_000 + 7_000;  // the 10-second row after the look at 10:56:03
+  assert.equal(R.sampledMoveHit(s, row, 10_000, t0 - 3_600_000, 'PE', 44_600, m), true, 'the 10:56:03 look crossed the line: bought back at this row');
+  assert.equal(R.sampledMoveHit(s, row + 10_000, 10_000, t0 - 3_600_000, 'PE', 44_600, m), false, 'the looks since the last row did not');
+  assert.equal(R.sampledMoveHit(s, row, 10_000, t0 - 3_600_000, 'CE', 46_000, m), false, 'a call gains from a fall');
+  assert.equal(R.sampledMoveHit(s, row, 10_000, t0 - 3_600_000, 'PE', 44_000, m), false, 'a strike 2.6% away is not near');
+  assert.equal(R.sampledMoveHit(s, row, 10_000, t0 + 300_000, 'PE', 44_600, m), false, 'sold at 10:51: the move counts from its entry only');
+  assert.equal(R.sampledMoveHit(s, t0 + 3_600_000, 10_000, t0, 'PE', 44_600, m), null, 'no sample within 15 s: judged as before');
+  assert.equal(R.sampledMoveHit({ at: [], px: [] }, row, 10_000, t0, 'PE', 44_600, m), null);
+  assert.equal(R.sampleAt(s, t0 + 2_000, 15_000), 45_581);
+});

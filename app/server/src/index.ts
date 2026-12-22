@@ -20,6 +20,7 @@ import { dbDeps, startBurstWatch } from './trading/burst-buy.js';
 import { sellDbDeps, startBurstSellWatch } from './trading/burst-sell.js';
 import { captureOptionSnapshots, optionSnapshotsSchema } from './market/option-snapshots.js';
 import { QUOTES_10S_EVERY_MS, captureQuotes10s, quotes10sSchema } from './market/quotes-10s.js';
+import { perpSamplesSchema } from './market/perp-samples.js';
 import { captureBoard, chainFeaturesSchema } from './market/chain-features.js';
 import { wallWithinEm } from './http/routes/desk.routes.js';
 import { captureIndex, indexSchema } from './market/index-1m.js';
@@ -96,6 +97,7 @@ await errorLog().ready;
 await uiSettings().ready;
 await optionSnapshotsSchema();
 await quotes10sSchema();
+await perpSamplesSchema();
 await flowSchema();
 // These five were migrated on their first write until 30 Sep 2026, so a fresh
 // deploy reported healthy with their tables missing until a recorder ran.

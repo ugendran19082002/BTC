@@ -110,6 +110,21 @@ test('[critical] the watch samples the perp and closes the near sales once BTC h
   assert.deepEqual(c.said, [{ closed: 1 }]);
 });
 
+test('[critical] every fresh sample is handed to the recorder for the replay (22 Dec 2026) -- on or off, a stale one not; a recorder that throws never stops a look', async () => {
+  const got: [number, number][] = [];
+  let now = T0, perp: { price: number; at: number } | null = { price: 59_726, at: T0 };
+  const mk = (s: MoveExit, rec: (at: number, px: number) => void) => new MoveExitWatch({ setting: () => s, openTrades: async () => [], perpNow: () => perp, record: rec, close: async () => ({ closed: [], failed: [] }), now: () => now });
+  const off = mk({ ...ON, on: false }, (at, px) => got.push([at, px]));
+  await off.tick();
+  now = T0 + 5_000; perp = { price: 59_700, at: T0 + 4_000 };
+  await off.tick();
+  now = T0 + 60_000;
+  await off.tick();
+  assert.deepEqual(got, [[T0, 59_726], [T0 + 4_000, 59_700]], 'the move exit off still samples; the stale look (56 s old) not');
+  now = T0 + 65_000; perp = { price: 59_800, at: T0 + 65_000 };
+  assert.deepEqual(await mk(ON, () => { throw new Error('db down'); }).tick(), []);
+});
+
 test('[critical] a stale perp judges nothing; off, nothing is closed', async () => {
   const c = watch();
   for (let t = T0 - 12 * MIN; t <= T0 - 5 * MIN; t += MIN) { c.at(t, 59_726); await c.w.tick(); }

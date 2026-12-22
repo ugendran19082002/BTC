@@ -25,6 +25,7 @@ import { istDate, startOfDayIst } from '../strategy/schedule.js';
 import type { MtmSample } from './pnl-history.js';
 import { cachedAsks, cachedQuote, candles } from '../market/delta.js';
 import { lastPerp, onPerpPrint, perpOiUsdChangePct, perpRange } from '../market/flow.js';
+import { recordPerpSample } from '../market/perp-samples.js';
 import { perpAtMinutes, perpAverages } from '../market/perp-minute.js';
 import { MOVE_EXIT_KEY, MOVE_EXIT_TICK_MS, MoveExitWatch, keptMoveExit, moveExitProblems, parseMoveExit, type MoveExit, type MovePick } from './move-exit.js';
 import { DISTANCE_DELTA_KEY, distanceDeltaProblems, parseDistanceDelta, type DistanceDelta } from '../strategy/distance-delta.js';
@@ -548,6 +549,8 @@ export class TradingService {
     setting: () => this.moveExitSetting,
     openTrades: () => this.openTrades(),
     perpNow: () => lastPerp(),
+    // Every sample written for the replay (22 Dec 2026): it reads the move exit's own prices, not the minute's average.
+    record: (at, price) => { void recordPerpSample(at, price); },
     perpAtMinute: async (minute) => (await perpAtMinutes([minute])).get(minute) ?? null,
     // The slow exit by the minute (14 Dec 2026): the record's minute averages, read together; a minute just finished waits
     // for its average (21 Dec 2026), so every account judges the same figure.
