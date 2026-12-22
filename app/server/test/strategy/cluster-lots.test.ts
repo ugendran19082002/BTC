@@ -70,3 +70,24 @@ test('[critical] the extra lots only where the free margin holds them; free marg
   assert.match(clusterMarginWhy(19.5, 20)!, /free margin \$19.50 short of the extra lots' \$20.00, sold at its own lots/);
   assert.match(clusterMarginWhy(null, 20)!, /free margin not known/);
 });
+
+test('[critical] the afternoon window (owner, 22 Dec 2026: "afternoon ku high and medium venum"): kept, read, refused in words; raises within it only', () => {
+  const PM: ClusterLots = { ...ON, pm: { from: '14:00', until: '16:15' } };
+  assert.deepEqual(clusterLotsProblems(PM), []);
+  assert.deepEqual(parseClusterLots(JSON.stringify(PM)), PM);
+  assert.deepEqual(keptClusterLots({ ...PM, pm: { from: '14:00', until: '16:15', x: 1 } as never }), PM);
+  const { pm: _p, ...old } = ON;
+  assert.deepEqual(parseClusterLots(JSON.stringify(old)), ON, 'a setting kept before the window has none');
+  assert.deepEqual(parseClusterLots(JSON.stringify({ ...ON, pm: null })), ON, 'null is none, left out');
+  for (const pm of [{ from: '1400', until: '16:15' }, { from: '14:00' }, 'x']) assert.match(clusterLotsProblems({ ...ON, pm }).join(' '), /two times, HH:MM/, JSON.stringify(pm));
+  assert.match(clusterLotsProblems({ ...ON, pm: { from: '16:15', until: '14:00' } }).join(' '), /starts before it ends/);
+  assert.match(clusterLotsProblems({ ...ON, pm: { from: '12:00', until: '16:15' } }).join(' '), /at or after 13:00/);
+  assert.deepEqual(parseClusterLots(JSON.stringify({ ...ON, pm: { from: '16:15', until: '14:00' } })), CLUSTER_LOTS_DEFAULT);
+  assert.equal(clusterLotsFor(PM, 30, ist('13:30:00'), 1), null, '13:00-14:00 is out');
+  assert.equal(clusterLotsFor(PM, 30, ist('14:00:00'), 1)?.lots, 2);
+  assert.equal(clusterLotsFor(PM, 30, ist('16:14:59'), 1)?.lots, 2);
+  assert.equal(clusterLotsFor(PM, 30, ist('16:15:00'), 1), null);
+  assert.equal(clusterLotsFor(PM, 30, ist('12:59:00'), 1)?.lots, 2, 'the morning stays');
+  assert.equal(clusterHours(PM, 840), true);
+  assert.equal(clusterHours(ON, 840), false);
+});

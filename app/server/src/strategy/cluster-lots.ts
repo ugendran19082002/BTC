@@ -18,11 +18,18 @@ import { LOT_DAYS, lotDayAt, type LotDay } from './weekday-lots.js';
  *
  * `days` (owner, 21 Dec 2026: "clusterlotscard add days select"): the weekdays (IST) the rule works on; all seven unless
  * cut down. A setting kept without it reads as every day.
+ *
+ * `pm` (owner, 22 Dec 2026: "update but afternoon ku high and medium venum"): a second window later in the day, `from` to
+ * before `until` (IST), with the same count, minutes and lots. In the slow-off replay of 13 Oct-22 Dec, 13:00-14:00 was the
+ * only hour that lost and 14:00-16:15 added +887 (High) / +911 (Medium) for no extra loss to speak of. Absent or null: none.
  */
-export type ClusterLots = { on: boolean; count: number; minutes: number; lots: number; until: string; days: LotDay[] };
+export type ClusterPm = { from: string; until: string };
+export type ClusterLots = { on: boolean; count: number; minutes: number; lots: number; until: string; days: LotDay[]; pm?: ClusterPm | null };
 export const CLUSTER_LOTS_KEY = 'signal_cluster_lots';
 /** The tested rule (owner, 21 Dec 2026), off until switched on. */
 export const CLUSTER_LOTS_DEFAULT: ClusterLots = { on: false, count: 11, minutes: 2, lots: 2, until: '13:00', days: [...LOT_DAYS] };
+/** The afternoon window as tested (22 Dec 2026). */
+export const CLUSTER_PM_TESTED: ClusterPm = { from: '14:00', until: '16:15' };
 export const CLUSTER_LOTS_MAX = 10;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const whole = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi;
@@ -41,12 +48,20 @@ export function clusterLotsProblems(x: unknown): string[] {
     const d = v.days as unknown;
     if (!Array.isArray(d) || !d.length || d.some((x) => !(LOT_DAYS as readonly unknown[]).includes(x)) || new Set(d).size !== d.length) bad.push('Pick at least one day, each once (sun to sat).');
   }
+  if (v.pm !== undefined && v.pm !== null) {
+    const p = v.pm as Partial<ClusterPm>;
+    if (typeof p !== 'object' || typeof p.from !== 'string' || !HHMM.test(p.from) || typeof p.until !== 'string' || !HHMM.test(p.until)) bad.push('The afternoon window is two times, HH:MM.');
+    else if (minutesOfHhmm(p.from) >= minutesOfHhmm(p.until)) bad.push('The afternoon window starts before it ends.');
+    else if (typeof v.until === 'string' && HHMM.test(v.until) && minutesOfHhmm(p.from) < minutesOfHhmm(v.until)) bad.push(`The afternoon window starts at or after ${v.until}.`);
+  }
   return bad;
 }
 /** Only the setting's own fields, as kept; the days in week order, every day where none were given. */
 export const keptClusterLots = (v: ClusterLots): ClusterLots => ({
   on: v.on, count: v.count, minutes: v.minutes, lots: v.lots, until: v.until,
   days: v.days ? LOT_DAYS.filter((d) => v.days.includes(d)) : [...LOT_DAYS],
+  // Left out where there is none, so a setting kept before the window reads (and fingerprints a saved replay) as it did.
+  ...(v.pm ? { pm: { from: v.pm.from, until: v.pm.until } } : {}),
 });
 /** A kept setting, read: anything that will not read is off. */
 export function parseClusterLots(raw: string | null | undefined): ClusterLots {
@@ -58,9 +73,15 @@ export function parseClusterLots(raw: string | null | undefined): ClusterLots {
     return CLUSTER_LOTS_DEFAULT;
   }
 }
-export const minutesOfHhmm = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
-/** Within the rule's hours: from the day's start (IST midnight) to before `until`. */
-export const clusterHours = (s: ClusterLots, istMin: number) => istMin < minutesOfHhmm(s.until);
+export function minutesOfHhmm(hhmm: string): number { return Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)); }
+/** The rule's hours as IST minutes, for the replay and the Calculator: before `until`, or within `pm` (from, until). */
+export type ClusterMinutes = { until: number; pm: { from: number; until: number } | null };
+export const clusterMinutes = (s: Pick<ClusterLots, 'until' | 'pm'>): ClusterMinutes => ({
+  until: minutesOfHhmm(s.until), pm: s.pm ? { from: minutesOfHhmm(s.pm.from), until: minutesOfHhmm(s.pm.until) } : null,
+});
+export const inClusterMinutes = (m: ClusterMinutes, istMin: number) => istMin < m.until || (m.pm !== null && istMin >= m.pm.from && istMin < m.pm.until);
+/** Within the rule's hours: from the day's start (IST midnight) to before `until`, and the afternoon window where it has one. */
+export const clusterHours = (s: ClusterLots, istMin: number) => inClusterMinutes(clusterMinutes(s), istMin);
 /** One of the rule's days (IST weekday). */
 export const clusterDayOn = (s: ClusterLots, day: LotDay) => s.days.includes(day);
 

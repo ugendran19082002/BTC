@@ -4,7 +4,7 @@ import { leverageAtPrice, type LeverageByPrice } from '../strategy/leverage-pric
 import { replaySchema } from '../replay/store.js';
 import { USDINR } from '../domain/score.js';
 import { istDate, istMinutes } from '../strategy/schedule.js';
-import { minutesOfHhmm, type ClusterLots } from '../strategy/cluster-lots.js';
+import { clusterMinutes, inClusterMinutes, type ClusterLots, type ClusterMinutes } from '../strategy/cluster-lots.js';
 import { lotDayAt } from '../strategy/weekday-lots.js';
 
 /**
@@ -45,9 +45,9 @@ export type LotDay = {
 };
 export type Peak = { usd: number; at: number | null; open: number };
 export const LOTS_UP_TO = 5;
-/** The burst rule as the days are worked with: its own fields, `until` an IST minute. */
-type Rule = { count: number; minutes: number; lots: number; days: ClusterLots['days']; until: number };
-const ruleOf = (c: ClusterLots | null | undefined): Rule | null => (c ? { count: c.count, minutes: c.minutes, lots: c.lots, days: c.days, until: minutesOfHhmm(c.until) } : null);
+/** The burst rule as the days are worked with: its own fields, its hours as IST minutes (afternoon window too). */
+type Rule = { count: number; minutes: number; lots: number; days: ClusterLots['days']; hours: ClusterMinutes };
+const ruleOf = (c: ClusterLots | null | undefined): Rule | null => (c ? { count: c.count, minutes: c.minutes, lots: c.lots, days: c.days, hours: clusterMinutes(c) } : null);
 export type Span = { from: number; until: number; usd: number };
 
 /** The most held at one moment. A sale closed the moment another opens has given its margin back first. */
@@ -117,7 +117,7 @@ export function burstSales(trades: readonly ReplayRow[], r: Rule | null): boolea
     const at = Number(t.entry_at), list = (seen[t.side] ??= []);
     const n = list.filter((x) => x >= at - r.minutes * 60_000 && x <= at).length + 1;
     list.push(at);
-    return n >= r.count && istMinutes(at) < r.until && r.days.includes(lotDayAt(at));
+    return n >= r.count && inClusterMinutes(r.hours, istMinutes(at)) && r.days.includes(lotDayAt(at));
   });
 }
 

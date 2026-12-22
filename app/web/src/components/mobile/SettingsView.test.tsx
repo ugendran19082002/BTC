@@ -41,7 +41,7 @@ describe('the settings on the phone', () => {
     expect((await rule('Session loss limit')).getByText('20% of the "At most open" margin')).toBeInTheDocument();
     expect((await rule('BTC-move exit')).getByText('13:00–17:30')).toBeInTheDocument();
     expect((await rule('Weekday lots')).getAllByRole('definition').map((x) => x.textContent)).toEqual(['2 lots', "strategy's own", '1 lot', ...Array<string>(4).fill("strategy's own"), '2 lots']);
-    expect((await rule('Sell burst lots')).getAllByRole('definition').map((x) => x.textContent)).toEqual(['11+ sales on one side in 2 min', '13:00', '2 lots', 'Monday to Friday', 'outside its hours']);
+    expect((await rule('Sell burst lots')).getAllByRole('definition').map((x) => x.textContent)).toEqual(['11+ sales on one side in 2 min', '13:00', 'off', '2 lots', 'Monday to Friday', 'outside its hours']);
     expect((await rule('Distance skip')).getByText('no sale at 4.3% or more, or under 0.8%')).toBeInTheDocument();
     expect((await rule('Distance skip')).getByText('CE 4.50%, PE 1.20% · CE skipped')).toBeInTheDocument();
     expect((await rule('4-hour trend guard')).getByText('BTC −3.40% · PE skipped')).toBeInTheDocument();
