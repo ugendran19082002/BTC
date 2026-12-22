@@ -141,7 +141,8 @@ export function replayOf(v: AccountValue, account: number, day: string, now: num
  */
 export function envOf(v: AccountValue, q10: boolean): Record<string, string> {
   const env: Record<string, string> = { NOLA: '1', DIST_MINUTE: '1', STUDY_FLOW: '1' };
-  if (q10) env.Q10 = '1';
+  // MOVE10 (22 Dec 2026): the fast move exit on the 10-second book's BTC, as the desk, where the day has the book.
+  if (q10) { env.Q10 = '1'; env.MOVE10 = '1'; }
   const tg = parseTrendGuard(rawOf(v, TREND_GUARD_KEY));
   if (tg.on) env.NSKIP = JSON.stringify({ trend: tg.pct, trendMin: tg.minutes });
   const mv = parseMoveExit(rawOf(v, MOVE_EXIT_KEY));

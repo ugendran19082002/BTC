@@ -211,6 +211,10 @@ async function readFeeds(from: string, to: string): Promise<Feeds> {
     const oi = await rows<{ at: string; oi: number }>('SELECT at, oi_usd AS oi FROM perp_snapshots WHERE at > $1 AND at <= $2 AND oi_usd > 0 ORDER BY at', [since, until]);
     oiAtArr = oi.map((x) => Number(x.at)); oiValArr = oi.map((x) => Number(x.oi));
   }
+  if (process.env.MOVE10 === '1') {
+    const sp = await rows<{ at: string; px: number }>('SELECT at, max(spot) AS px FROM option_quotes_10s WHERE at > $1 AND at <= $2 AND spot > 0 GROUP BY at ORDER BY at', [atIst(from, '00:00') - 86_400_000, until]);
+    spot10At = sp.map((x) => Number(x.at)); spot10Px = sp.map((x) => Number(x.px));
+  }
   // STUDY copy (1 Dec 2026, "move exit with pressure confirm"): the perp's taker flow a minute at a time, as running sums.
   if (process.env.STUDY_FLOW === '1') {
     const fl = await rows<{ at: string; b: number; s: number; v: number | null }>('SELECT at, buy_volume AS b, sell_volume AS s, vwap AS v FROM trade_flow_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until]);
@@ -228,6 +232,21 @@ export function oiAtMs(ms: number): number | null {
   return k >= 0 && ms - oiAtArr[k]! <= 600_000 ? oiValArr[k]! : null;
 }
 let flowAt: number[] = [], flowCumB: number[] = [], flowCumS: number[] = [], flowVwap: (number | null)[] = [];
+/*
+ * BTC every 10 seconds (owner, 22 Dec 2026: "replay calculation correct irukanum, best practice"): the desk's fast move exit
+ * reads BTC as it last traded, sampled every few seconds; the replay read the last FINISHED minute's average, up to ~1.5
+ * minutes behind. On 22 Dec at 10:56:03 the desk bought back ~54 sales an account (BTC -0.82..-0.86% in 10 min) while
+ * the replay, on the 10:55 minute's average, bought back 17 -- the rest two minutes later, which moved the burst buy's
+ * count from 10:56 to 10:58 and changed its answer. With MOVE10 (the days with the 10-second book) the fast exit reads
+ * BTC from the 10-second book (`option_quotes_10s.spot`, the newest at or before the moment, at most 30 s old), as the
+ * desk does; the minute's average only where there is none. The slow exit keeps the minute's average, as live.
+ */
+let spot10At: number[] = [], spot10Px: number[] = [];
+export function spot10At_(ms: number): number | null {
+  let lo = 0, hi = spot10At.length - 1, k = -1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (spot10At[m]! <= ms) { k = m; lo = m + 1; } else hi = m - 1; }
+  return k >= 0 && ms - spot10At[k]! <= 30_000 ? spot10Px[k]! : null;
+}
 /** STUDY copy (1 Dec 2026, "15:05 false alarm"): the perp's traded vwap for the minute at or before `ms` (within a minute), null when unknown. */
 /** STUDY (9 Dec): the perp bar stamped exactly `minute` (a finished one when it is in the past), its vwap. */
 export function flowBarAt(minute: number): number | null {
@@ -1079,7 +1098,8 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
         const moveAt = (t: number): boolean => {
           const from = Math.max(t - m.minutes * 60_000, entryAt);
           if (xo.src === 'vwap') {
-            const a1 = flowVwapAt(t) ?? f.px(t), a0 = flowVwapAt(from) ?? f.px(from);
+            // The 10-second book's BTC first, where the day has it (MOVE10), as the desk reads it; else the minute's average.
+            const a1 = spot10At_(t) ?? flowVwapAt(t) ?? f.px(t), a0 = spot10At_(from) ?? flowVwapAt(from) ?? f.px(from);
             return a1 !== null && a0 !== null && against(side, ((a1 - a0) / a0) * 100, m.pct);
           }
           const a1 = f.px(t), a0 = f.px(from);
