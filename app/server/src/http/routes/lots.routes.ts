@@ -4,6 +4,7 @@ import { replayLotDays } from '../../report/lot-days.js';
 import { settingsNow } from '../../replay/plan.js';
 import { istDate } from '../../strategy/schedule.js';
 import { weekdayLotsAt } from '../../strategy/weekday-lots.js';
+import { CLUSTER_LOTS_DEFAULT } from '../../strategy/cluster-lots.js';
 import { spotNow } from '../../trading/burst-sell.js';
 import { fundsRequiredPerContract } from '../../trading/margin.js';
 import { deskOpen, tradingServices, type TradingService } from '../../trading/service.js';
@@ -31,9 +32,22 @@ async function accountNow(svc: TradingService, spot: number | null, now: number)
     open: { sales: held.length, lots },
     /** The lots a new sale takes today: the weekday lots' where they are on, else the strategies' own. */
     lotsNow: weekdayLotsAt(svc.weekdayLotsSetting, now)?.lots ?? own,
+    /** The account's sell burst lots (22 Dec 2026): on or off, and the rule its days are also worked with. */
+    burst: burstFor(svc),
     /** One lot's margin by the option's price, the cheapest first (`from` null: under every row). */
     perLot: [{ from: null as number | null, leverage: lev.on ? lev.below : 200 }, ...steps].map((s) => ({ ...s, usd: at(s.leverage, s.from ?? 0) })),
   };
+}
+
+/**
+ * The rule an account's days are worked with as well: its own where it is on; else the tested one (11 in 2 min, 2 lots,
+ * until 13:00, every day), so the screen can show what switching it on would hold. `madeWith`: what the replays were made
+ * with -- its own, on.
+ */
+function burstFor(svc: TradingService) {
+  const own = svc.clusterLotsSetting;
+  const rule = own.on ? own : { ...CLUSTER_LOTS_DEFAULT, on: true };
+  return { on: own.on, count: rule.count, minutes: rule.minutes, lots: rule.lots, until: rule.until, days: rule.days, test: rule, madeWith: own.on ? own : null };
 }
 
 export function registerLotsRoutes(app: FastifyInstance): void {
@@ -47,8 +61,16 @@ export function registerLotsRoutes(app: FastifyInstance): void {
     const desks = tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId));
     const ids = desks.map((d) => d.accountId!);
     const spot = await spotNow(now).catch(() => null);
-    const byAccount = await replayLotDays(list, ids, await settingsNow(ids), (id) => desks.find((d) => d.accountId === id)!.leveragePriceSetting, now);
-    const accounts = await Promise.all(desks.map(async (d) => ({ ...await accountNow(d, spot, now), days: byAccount.get(d.accountId!) ?? [] })));
+    const svcOf = (id: number) => desks.find((d) => d.accountId === id)!;
+    // Every sale's margin at BTC now (22 Dec 2026), and each day worked with the account's burst rule as well.
+    const byAccount = await replayLotDays(list, ids, await settingsNow(ids), (id) => svcOf(id).leveragePriceSetting, now, {
+      spot, burstOf: (id) => { const b = burstFor(svcOf(id)); return { test: b.test, madeWith: b.madeWith }; },
+    });
+    const accounts = await Promise.all(desks.map(async (d) => {
+      const { burst, ...a } = await accountNow(d, spot, now);
+      const { test: _t, madeWith: _m, ...words } = burst;
+      return { ...a, burst: words, days: byAccount.get(d.accountId!) ?? [] };
+    }));
     return { at: now, usdInr: USDINR, spot, from, to, days, accounts };
   });
 }

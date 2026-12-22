@@ -1,4 +1,4 @@
-import type { LotDayRow, LotsAccount } from '@/api/lots';
+import type { LotDayRow, LotPeak, LotsAccount } from '@/api/lots';
 
 /**
  * The Lots menu's sums (owner, 21 Dec 2026), from days kept at one lot a sale: everything is that figure times the lots.
@@ -78,3 +78,42 @@ export function fitOf(wallet: number, margin1: number, loss1: number, lots: numb
 }
 /** The most whole lots a wallet holds, `each` a lot; null with nothing to divide by. */
 export const mostLots = (wallet: number, each: number): number | null => (each > 0 ? Math.max(0, Math.floor(wallet / each + 1e-9)) : null);
+
+/**
+ * (22 Dec 2026, owner: "add cluster calculation"): the days at N lots, with or without the sell burst lots. A burst sale is
+ * at max(N, the rule's lots), so N lots is not N times one: each of 1-5 comes from the server as it is. An older server
+ * without them: N times one, as before.
+ */
+export type BurstMode = 'set' | 'on' | 'off';
+/** Whether an account's days are counted with the burst lots: as its setting is, all on, or all off. */
+export const burstCounted = (a: Pick<LotsAccount, 'burst'>, mode: BurstMode) => mode === 'on' || (mode === 'set' && a.burst?.on === true);
+export type DayAt = { day: string; net: number; peak: LotPeak };
+export function dayAt(d: LotDayRow, lots: number, burst: boolean): DayAt {
+  const src = burst && d.burst ? d.burst : d.peaks && d.nets ? { peaks: d.peaks, nets: d.nets } : null;
+  const i = lots - 1;
+  if (src && src.peaks[i] && src.nets[i] !== undefined) return { day: d.day, net: src.nets[i]!, peak: src.peaks[i]! };
+  return { day: d.day, net: d.net1Usd * lots, peak: { usd: d.peak1Usd * lots, at: d.peakAt, open: d.peakOpen } };
+}
+export type AccountAt = { lots: number; nets: DayNet[]; lost: DayNet[]; loss: number; peak: (LotPeak & { day: string }) | null; usual: number | null };
+/** An account at N lots: its days' money, the loss days asked for and their sum (above zero), its busiest day, an ordinary day's. */
+export function accountAt(days: readonly LotDayRow[], lots: number, burst: boolean, kind: LossKind, count: number): AccountAt {
+  const at = days.map((d) => dayAt(d, lots, burst));
+  const nets = at.map((x) => ({ day: x.day, net: x.net })).sort((a, b) => a.day.localeCompare(b.day));
+  const lost = lossDays(nets, kind, count);
+  const top = at.reduce<DayAt | null>((b, x) => (b === null || x.peak.usd > b.peak.usd ? x : b), null);
+  const p = at.map((x) => x.peak.usd).sort((a, b) => a - b);
+  const usual = p.length ? (p.length % 2 ? p[(p.length - 1) / 2]! : (p[p.length / 2 - 1]! + p[p.length / 2]!) / 2) : null;
+  return { lots, nets, lost, loss: -sumOf(lost), peak: top ? { ...top.peak, day: top.day } : null, usual };
+}
+/**
+ * The most whole lots a wallet holds: the largest of 1-5 whose busiest moment (and, unless `marginOnly`, the loss days)
+ * it covers; past 5, at 5's figures a lot. Null with nothing to go by.
+ */
+export function mostAt(wallet: number | null, days: readonly LotDayRow[], burst: boolean, kind: LossKind, count: number, marginOnly = false): number | null {
+  if (wallet === null || !days.length) return null;
+  const need = (n: number) => { const x = accountAt(days, n, burst, kind, count); return x.peak ? x.peak.usd + (marginOnly ? 0 : x.loss) : null; };
+  let best = 0;
+  for (let n = 1; n <= 5; n++) { const x = need(n); if (x === null) return null; if (wallet >= x) best = n; else break; }
+  if (best === 5) { const x = need(5)!; return x > 0 ? Math.max(5, Math.floor(wallet / (x / 5) + 1e-9)) : 5; }
+  return best;
+}

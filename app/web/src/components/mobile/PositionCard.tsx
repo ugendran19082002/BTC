@@ -1,10 +1,11 @@
 import { entryWaitWords } from '@/lib/entry-wait';
 import { DeltaTag } from '@/components/trade/DeltaTag';
 import { LeverageTag } from '@/components/trade/LeverageTag';
+import { LotsTag } from '@/components/trade/LotsTag';
 import { AlertOctagon, ChevronDown, ChevronRight, Clock } from 'lucide-react';
 import type { Trade, TradeStatus } from '@/types/trade';
 import { Card } from '@/components/ui/card';
-import { clock, contractLabel, countdown, duration, inr, price, signedInr, size, usd, usdToInr } from '@/lib/format';
+import { clock, contractLabel, countdown, duration, inr, price, signedInr, usd, usdToInr } from '@/lib/format';
 import { positionRisk } from '@/lib/position-risk';
 import { cn } from '@/lib/utils';
 import { ContractName, Rupees, SidePill } from '@/components/mobile/parts';
@@ -48,9 +49,10 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
     <span className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
       <ContractName symbol={trade.symbol} />
       <SidePill long={r.long} />
-      <span className="whitespace-nowrap text-[12.5px] text-muted-foreground">× {size(trade.position)}</span>
       <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />
       <LeverageTag leverage={trade.plan?.leverage} long={r.long} />
+      {/* The lots beside the leverage (owner, 22 Dec 2026), in place of the bare "× 1". */}
+      <LotsTag lots={Math.abs(trade.position)} />
       <span className="ml-auto flex shrink-0 items-center gap-1">
         <Rupees usd={pnl} signed size="sm" />
         {onOpen && <ChevronRight aria-hidden="true" className="h-4 w-4 text-muted-foreground" />}
@@ -160,9 +162,9 @@ function WaitingCard({ trade, now, showAccount, onOpen }: { trade: Trade; now: n
       <span className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
         <ContractName symbol={trade.symbol} />
         <SidePill long={long} />
-        <span className="whitespace-nowrap text-[12.5px] text-muted-foreground">× {size(trade.requestedSize)}</span>
         <DeltaTag delta={trade.plan?.signal?.delta} approx={trade.plan?.signal?.deltaApprox} />
         <LeverageTag leverage={trade.plan?.leverage} long={long} />
+        <LotsTag lots={trade.requestedSize} />
         <span className="ml-auto flex shrink-0 items-center gap-1.5 rounded bg-[var(--warn-bg)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--warn)]">
           <span aria-hidden="true" className="m-breathe h-2 w-2 rounded-full bg-[var(--warn)]" /> WAITING
         </span>

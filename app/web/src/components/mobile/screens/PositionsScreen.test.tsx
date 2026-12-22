@@ -181,6 +181,16 @@ describe('PositionsScreen', () => {
     expect(SORTS.filter((s) => s.group === 'Delta when sold').map((s) => s.label)).toEqual(['High delta first', 'Low delta first']);
   });
 
+  it('[critical] by lots (22 Dec 2026): high lot first or low lot first, equal lots riskiest first; problems on top and waiting orders last either way', () => {
+    const withLots = (id: string, position: number, room: number, extra: Partial<{ problem: boolean; waiting: boolean }> = {}) => ({
+      t: trade(id, 0, { position, requestedSize: Math.abs(position) || 2 }), problem: false, room, pnl: 0, waiting: false, ...extra });
+    const items = [withLots('a', -1, 5), withLots('b', -2, 9), withLots('c', -1, 1), withLots('d', -2, 3), withLots('e', 0, 0, { waiting: true }), withLots('f', -1, 7, { problem: true })];
+    const order = (s: Sort) => sortItems(items, s).map((x) => x.t.tradeId);
+    expect(order('lots-desc')).toEqual(['f', 'd', 'b', 'c', 'a', 'e']);
+    expect(order('lots-asc')).toEqual(['f', 'c', 'a', 'd', 'b', 'e']);
+    expect(SORTS.filter((s) => s.group === 'Lots').map((s) => s.label)).toEqual(['High lot first', 'Low lot first']);
+  });
+
   it('[critical] the four nearest sorts on the screen, from the perp mark and each option\'s own price', () => {
     // Shorts priced at an offer of 41, the perp at 82,000. Room: the perp's in points, the option's as a share of 41.
     const sell = (id: string, strike: number, plan: { stopPrice: number; takeProfitPrice: number; underlying?: object }) =>

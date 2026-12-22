@@ -32,7 +32,7 @@ import type { Trade } from '@/types/trade';
  */
 
 export type Show = 'all' | 'win' | 'loss' | 'waiting' | 'noprice' | 'alert';
-export type Sort = 'risk' | 'pnl-desc' | 'pnl-asc' | 'new' | 'old' | 'perp-sl' | 'perp-tgt' | 'opt-sl' | 'opt-tgt' | 'delta-desc' | 'delta-asc';
+export type Sort = 'risk' | 'pnl-desc' | 'pnl-asc' | 'new' | 'old' | 'perp-sl' | 'perp-tgt' | 'opt-sl' | 'opt-tgt' | 'delta-desc' | 'delta-asc' | 'lots-desc' | 'lots-asc';
 
 export const SORTS: { key: Sort; label: string; hint: string; group: string }[] = [
   { key: 'risk', label: 'Riskiest first', hint: 'Problems, then the least room to the stop', group: 'Risk & P&L' },
@@ -49,7 +49,13 @@ export const SORTS: { key: Sort; label: string; hint: string; group: string }[] 
   // By the delta it was sold at (owner, 1 Dec 2026: "high delta, low delta, mobile friendly") -- the Δ tag's own figure.
   { key: 'delta-desc', label: 'High delta first', hint: 'Sold nearest the money on top (Δ0.14 before Δ0.09)', group: 'Delta when sold' },
   { key: 'delta-asc', label: 'Low delta first', hint: 'Sold furthest out on top (Δ0.09 before Δ0.14)', group: 'Delta when sold' },
+  // By the lots it holds (owner, 22 Dec 2026: "position mobile screen sort -- high lot, low lot"): a sell burst sale at 2 lots before the 1s.
+  { key: 'lots-desc', label: 'High lot first', hint: 'Most lots on top (a 2-lot burst sale before 1)', group: 'Lots' },
+  { key: 'lots-asc', label: 'Low lot first', hint: 'Fewest lots on top', group: 'Lots' },
 ];
+
+/** The lots it holds: what is open; an order still waiting, what it asks for. */
+export const lotsOf = (t: Trade): number => Math.abs(t.position) || t.requestedSize || 0;
 
 /** The delta a position was sold at -- its Δ tag; null where none was kept or read. */
 const deltaOf = (t: Trade): number | null => {
@@ -134,6 +140,9 @@ export function sortItems<T extends Item>(items: readonly T[], sort: Sort): T[] 
     // A position with no delta to read goes last either way, as one with no price does.
     'delta-desc': (a, b) => (deltaOf(b.t) ?? -Infinity) - (deltaOf(a.t) ?? -Infinity),
     'delta-asc': (a, b) => (deltaOf(a.t) ?? Infinity) - (deltaOf(b.t) ?? Infinity),
+    // Equal lots: the riskiest first, so a sort by size never buries the one closest to its stop.
+    'lots-desc': (a, b) => lotsOf(b.t) - lotsOf(a.t) || a.room - b.room,
+    'lots-asc': (a, b) => lotsOf(a.t) - lotsOf(b.t) || a.room - b.room,
   };
   return [...items].sort((a, b) => Number(a.waiting) - Number(b.waiting) || Number(b.problem) - Number(a.problem) || by[sort](a, b) || 0);
 }

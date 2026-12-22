@@ -315,4 +315,28 @@ describe('HistoryScreen', () => {
     fireEvent.click(inSheet.getByRole('button', { name: /^All Δ/ }));
     await waitFor(() => expect(rows()).toHaveLength(4));
   });
+
+  it('[critical] the lots each was sold at (22 Dec 2026): in the Filters sheet only where the range holds more than one size; a tap shows that size, said over the list', async () => {
+    const sized = (o: OrderRecord, n: number) => ({ ...o, requestedSize: n, entrySize: n, exitSize: n });
+    getClosed.mockResolvedValue({ from: '', to: '', truncated: false, trades: [sized(TRADES[0]!, 1), sized(TRADES[1]!, 2), sized(TRADES[2]!, 1), sized(TRADES[3]!, 1)] });
+    show();
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    openFilters();
+    const lots = within(within(filters()).getByRole('group', { name: 'Lots' }));
+    expect(lots.getAllByRole('button').map((b) => b.textContent)).toEqual(['All', '1 lot 3', '2 lots 1']);
+    fireEvent.click(lots.getByRole('button', { name: /^2 lots/ }));
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(screen.getByRole('button', { name: /Show 1 trade/ })).toBeInTheDocument();
+    fireEvent.click(lots.getByRole('button', { name: /^1 lot/ }));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    fireEvent.click(lots.getByRole('button', { name: /^All/ }));
+    await waitFor(() => expect(rows()).toHaveLength(4));
+  });
+
+  it('no Lots choice where every trade was the same size', async () => {
+    show();
+    await waitFor(() => expect(rows()).toHaveLength(4));
+    openFilters();
+    expect(within(filters()).queryByRole('group', { name: 'Lots' })).toBeNull();
+  });
 });

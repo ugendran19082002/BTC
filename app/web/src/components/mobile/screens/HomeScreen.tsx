@@ -23,6 +23,7 @@ import { MiniRail } from '@/components/mobile/MiniRail';
 import { GuardStrip } from '@/components/mobile/GuardStrip';
 import { DeltaTag } from '@/components/trade/DeltaTag';
 import { LeverageTag } from '@/components/trade/LeverageTag';
+import { LotsTag } from '@/components/trade/LotsTag';
 
 /** When a position was sold: its first entry fill; null before one. */
 const soldAt = (t: Trade): number | null => {
@@ -211,6 +212,8 @@ export function HomeScreen() {
                         <DeltaTag delta={t.plan?.signal?.delta} approx={t.plan?.signal?.deltaApprox} />
                         {/* The leverage only where the line has room: a narrow phone keeps the contract whole (it is on the Positions card). */}
                         <LeverageTag leverage={t.plan?.leverage} long={r.long} />
+                        {/* Its lots (22 Dec 2026): a 2-lot burst sale stands out among the ones. */}
+                        <LotsTag lots={Math.abs(t.position) || t.requestedSize} />
                         {soldAt(t) !== null && <span className="shrink-0 rounded bg-muted px-1 py-px text-[11px] tabular-nums text-muted-foreground" aria-label={`sold at ${clock(soldAt(t))}`}>in {clock(soldAt(t))}</span>}
                         {/* The account, on the first line now the second is the rail; it gives way first on a narrow phone. */}
                         {t.account && p.shown === 'all' && <span className="rounded bg-muted px-1.5 py-px text-[11.5px] font-medium text-foreground">{t.account.name}</span>}

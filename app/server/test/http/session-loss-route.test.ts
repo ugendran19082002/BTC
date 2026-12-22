@@ -208,7 +208,9 @@ test('[critical] the Lots menu: each running account with its wallet, its lots, 
   assert.equal(r.status, 200);
   assert.equal(r.body.days, 30);
   const a = (r.body.accounts as Record<string, any>[]).find((x) => x.id === main())!;
-  assert.deepEqual(Object.keys(a).sort(), ['days', 'id', 'lotsNow', 'open', 'perLot', 'wallet']);
+  assert.deepEqual(Object.keys(a).sort(), ['burst', 'days', 'id', 'lotsNow', 'open', 'perLot', 'wallet']);
+  // The sell burst lots (22 Dec 2026): off by default, said with the tested rule the days are also worked with.
+  assert.deepEqual(a.burst, { on: false, count: 11, minutes: 2, lots: 2, until: '13:00', days: ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'] });
   assert.deepEqual(a.perLot.map((x: { from: number | null; leverage: number }) => [x.from, x.leverage]), [[null, 200]], 'leverage by price off: one step');
   assert.equal((await api('GET', '/api/lots?days=60')).body.days, 60);
   assert.equal((await api('GET', '/api/lots?days=45')).status, 400);

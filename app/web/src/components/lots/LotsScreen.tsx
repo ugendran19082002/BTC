@@ -3,7 +3,7 @@ import { usePersisted } from '@/hooks/usePersisted';
 import { getLots, type LotsAccount, type LotsView } from '@/api/lots';
 import { usePoll } from '@/hooks/usePoll';
 import { clock, inr, signedInr } from '@/lib/format';
-import { busiestDay, fitOf, lossDays, mostLots, netsOf, netsTogether, statsOf, sumOf, usualPeak, type DayNet, type Fit, type LossKind } from '@/lib/lots';
+import { accountAt, burstCounted, fitOf, lossDays, mostAt, mostLots, statsOf, sumOf, type AccountAt, type BurstMode, type DayNet, type Fit, type LossKind } from '@/lib/lots';
 import { cn } from '@/lib/utils';
 import { NumberField } from '@/components/ui/number-field';
 import { Section, Segments, TradeCard, nameIn, useNarrow, type Names } from '@/components/trade/burst-parts';
@@ -76,12 +76,16 @@ const VERDICT: Record<Fit['verdict'], { word: string; tone: string }> = {
   fits: { word: 'Fits', tone: up }, tight: { word: 'Tight', tone: warn }, no: { word: 'Does not fit', tone: down },
 };
 
-/** One account made ready: its busiest day, its days' money, its loss days. */
-type Ready = { a: LotsAccount; name: string; wallet: number | null; peak: ReturnType<typeof busiestDay>; usual: number | null; nets: DayNet[]; lost: DayNet[]; loss1: number };
+/**
+ * One account made ready: its wallet, whether its days count the sell burst lots, and its days at the lots chosen (`now`),
+ * at 1 lot (`one`) and at any of 1-5 (`at`) -- each from the server as it is, the burst lots not being N times one.
+ */
+type Ready = { a: LotsAccount; name: string; wallet: number | null; burst: boolean; now: AccountAt; one: AccountAt; at: (n: number) => AccountAt };
+const BURST_MODES: readonly (readonly [BurstMode, string])[] = [['set', 'As set'], ['on', 'On for all'], ['off', 'Off for all']];
 
 /** The choices above the sums, kept in this browser (owner, 21 Dec 2026): the same after a refresh or another menu. */
-type CalcPicks = { days: number; lots: number; count: number; kind: LossKind; who: number | 'all' };
-const PICKS_FIRST: CalcPicks = { days: 30, lots: 2, count: 10, kind: 'worst', who: 'all' };
+type CalcPicks = { days: number; lots: number; count: number; kind: LossKind; who: number | 'all'; burst: BurstMode };
+const PICKS_FIRST: CalcPicks = { days: 30, lots: 2, count: 10, kind: 'worst', who: 'all', burst: 'set' };
 /** What was kept, each choice only if it is still one offered; else its first. */
 function keptPicks(x: unknown): CalcPicks {
   const v = (x && typeof x === 'object' ? x : {}) as Partial<CalcPicks>, d = PICKS_FIRST;
@@ -89,12 +93,13 @@ function keptPicks(x: unknown): CalcPicks {
   return {
     days: one<number>(v.days, TIMES, d.days), lots: one<number>(v.lots, LOTS, d.lots), count: countOk(v.count) ? v.count : d.count,
     kind: one<LossKind>(v.kind, ['worst', 'latest'], d.kind), who: typeof v.who === 'number' ? v.who : 'all',
+    burst: one<BurstMode>(v.burst, BURST_MODES.map(([m]) => m), d.burst),
   };
 }
 
 export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
   const [kept, setKept] = usePersisted<CalcPicks>('calculator', PICKS_FIRST);
-  const { days, lots, count, kind, who } = keptPicks(kept);
+  const { days, lots, count, kind, who, burst } = keptPicks(kept);
   const pick = (x: Partial<CalcPicks>) => setKept((was) => ({ ...keptPicks(was), ...x }));
   return (
     <section aria-label="Calculator" className="grid min-w-0 gap-3">
@@ -122,10 +127,11 @@ export function LotsScreen({ accounts = [] }: { accounts?: Names }) {
         </Pick>
         <Pick label="Which loss days"><Segments<LossKind> label="Which loss days" value={kind} options={[['worst', 'Biggest'], ['latest', 'Latest']]} onChange={(kind) => pick({ kind })} /></Pick>
         <Pick label="Over the last"><Segments label="Over the last" value={days} options={TIMES.map((n) => [n, `${n} days`] as const)} onChange={(days) => pick({ days })} /></Pick>
+        <Pick label="Sell burst lots"><Segments<BurstMode> label="Sell burst lots" value={burst} options={BURST_MODES} onChange={(burst) => pick({ burst })} /></Pick>
       </div>
       {/* Other days are another answer: the one on screen goes (the key), never read as the new one's. */}
       <Read key={days} days={days}>
-        {(v) => <Sums v={v} accounts={accounts} lots={lots} count={count} kind={kind} who={who} onWho={(who) => pick({ who })} />}
+        {(v) => <Sums v={v} accounts={accounts} lots={lots} count={count} kind={kind} who={who} burst={burst} onWho={(who) => pick({ who })} />}
       </Read>
     </section>
   );
@@ -140,27 +146,38 @@ function Read({ days, children }: { days: number; children: (v: LotsView) => Rea
 }
 const Pick = ({ label, children }: { label: string; children: ReactNode }) => <div className="grid min-w-0 content-start gap-1"><span className={cn('text-[11.5px]', dim)}>{label}</span>{children}</div>;
 
-function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; accounts: Names; lots: number; count: number; kind: LossKind; who: number | 'all'; onWho: (w: number | 'all') => void }) {
+function Sums({ v, accounts, lots, count, kind, who, burst, onWho }: { v: LotsView; accounts: Names; lots: number; count: number; kind: LossKind; who: number | 'all'; burst: BurstMode; onWho: (w: number | 'all') => void }) {
   const nameOf = nameIn(accounts);
   const rs = (usd: number) => inr(usd * v.usdInr), signed = (usd: number) => signedInr(usd * v.usdInr);
   const ready: Ready[] = v.accounts.map((a) => {
-    const nets = netsOf(a.days), lost = lossDays(nets, kind, count);
-    return { a, name: nameOf(a.id), wallet: a.wallet?.totalUsd ?? null, peak: busiestDay(a.days), usual: usualPeak(a.days), nets, lost, loss1: -sumOf(lost) };
+    const b = burstCounted(a, burst), memo = new Map<number, AccountAt>();
+    const at = (n: number) => { if (!memo.has(n)) memo.set(n, accountAt(a.days, n, b, kind, count)); return memo.get(n)!; };
+    return { a, name: nameOf(a.id), wallet: a.wallet?.totalUsd ?? null, burst: b, now: at(lots), one: at(1), at };
   });
-  const fit = (r: Ready, n: number): Fit | null => (r.wallet === null || !r.peak ? null : fitOf(r.wallet, r.peak.peak1Usd, r.loss1, n));
-  const counted = Math.max(0, ...ready.map((r) => r.nets.length));
+  const fit = (r: Ready, n: number): Fit | null => { const x = r.at(n); return r.wallet === null || !x.peak ? null : { ...fitOf(r.wallet, x.peak.usd, x.loss, 1), lots: n }; };
+  const most = (r: Ready, marginOnly = false) => mostAt(r.wallet, r.a.days, r.burst, kind, count, marginOnly);
+  const counted = Math.max(0, ...ready.map((r) => r.now.nets.length));
+  const bursting = ready.filter((r) => r.burst);
   const older = v.accounts.reduce((n, a) => n + a.days.filter((d) => d.old).length, 0);
   const unread = <span className={dim}>not read yet</span>;
   const lossWords = `${kind === 'worst' ? 'biggest' : 'latest'} loss day${count === 1 ? '' : 's'}`;
   const total = (f: (r: Ready) => number | null) => ready.reduce<number | null>((t, r) => { const x = f(r); return t === null || x === null ? null : t + x; }, 0);
   const chosen = who === 'all' || !ready.some((r) => r.a.id === who) ? null : ready.find((r) => r.a.id === who)!;
-  const chosenDays = chosen ? chosen.lost : lossDays(netsTogether(v.accounts), kind, count);
+  const together = (pickOf: (r: Ready) => DayNet[]) => { const by = new Map<string, number>(); for (const r of ready) for (const d of pickOf(r)) by.set(d.day, (by.get(d.day) ?? 0) + d.net); return [...by].map(([day, net]) => ({ day, net })).sort((a, b) => a.day.localeCompare(b.day)); };
+  const chosenDays = chosen ? chosen.now.lost : lossDays(together((r) => r.now.nets), kind, count);
+  const oneLot = new Map((chosen ? chosen.one.nets : together((r) => r.one.nets)).map((d) => [d.day, d.net]));
   const chosenWallet = chosen ? chosen.wallet : total((r) => r.wallet);
 
   return (
     <>
       <Answer rows={ready.map((r) => ({ name: r.name, f: fit(r, lots) }))} lots={lots} count={count} words={lossWords} rs={rs} />
-      <Cards ready={ready} fit={fit} lots={lots} count={count} words={lossWords} rs={rs} />
+      {bursting.length > 0 && (
+        <p aria-label="Sell burst lots counted" className={cn('m-0 text-[12.5px]', dim)}>
+          Sell burst lots counted for {bursting.map((r) => r.name).join(', ')}: a sale that is the {bursting[0]!.a.burst!.count}th or later on its side in {bursting[0]!.a.burst!.minutes} min, before {bursting[0]!.a.burst!.until}, at {lotWord(bursting[0]!.a.burst!.lots)}.
+          {burst === 'on' && ready.some((r) => r.burst && !r.a.burst?.on) && ' Accounts with it off are worked out as if it were on.'}
+        </p>
+      )}
+      <Cards ready={ready} fit={fit} most={most} lots={lots} count={count} words={lossWords} rs={rs} />
       <h3 className="m-0 mt-1 text-[13.5px] font-semibold">The details</h3>
 
       <Section title="Now" hint="From Delta, as it stands. In use is held by the open sales; free is what new sales can take.">
@@ -187,16 +204,16 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
           rows={ready.map((r) => { const f = fit(r, lots); return { key: r.a.id, head: r.name, right: f && <Result f={f} rs={rs} />, row: { r, f } }; })}
           cols={[
             { title: 'Wallet', cell: ({ r }) => (r.wallet === null ? unread : rs(r.wallet)) },
-            { title: 'Most margin at once', hint: 'The most margin the open sales held at one moment in these days', cell: ({ r, f }) => (r.peak ? <Two a={rs(r.peak.peak1Usd * lots)} b={`${dayWord(r.peak.day)}${r.peak.peakAt ? ` ${clock(r.peak.peakAt)}` : ''}`} tone={f && f.spare < 0 ? down : undefined} /> : '—') },
+            { title: 'Most margin at once', hint: 'The most margin the open sales held at one moment in these days', cell: ({ r, f }) => (r.now.peak ? <Two a={rs(r.now.peak.usd)} b={`${dayWord(r.now.peak.day)}${r.now.peak.at ? ` ${clock(r.now.peak.at)}` : ''}`} tone={f && f.spare < 0 ? down : undefined} /> : '—') },
             { title: 'Free at that moment', cell: ({ r, f }) => (f && r.wallet ? <Two a={f.spare < 0 ? `short ${rs(-f.spare)}` : rs(f.spare)} b={f.spare < 0 ? undefined : `${pct(f.spare, r.wallet)} buffer`} tone={f.spare < 0 ? down : undefined} /> : '—') },
-            { title: `${count} loss day${count === 1 ? '' : 's'}`, cell: ({ r }) => (r.lost.length ? <Two a={signed(-r.loss1 * lots)} b={r.lost.length < count ? `only ${r.lost.length} in these days` : undefined} tone={down} /> : 'none') },
+            { title: `${count} loss day${count === 1 ? '' : 's'}`, cell: ({ r }) => (r.now.lost.length ? <Two a={signed(-r.now.loss)} b={r.now.lost.length < count ? `only ${r.now.lost.length} in these days` : undefined} tone={down} /> : 'none') },
             { title: 'Wallet after the loss days', cell: ({ f }) => (f ? <span className={f.after < 0 ? down : undefined}>{f.after < 0 ? 'nothing left' : rs(f.after)}</span> : '—') },
             { title: 'Total needed', hint: 'Most margin at once + the loss days', cell: ({ f }) => (f ? rs(f.need) : '—') },
             { title: 'Result', wide: true, cell: ({ f }) => (f ? <Result f={f} rs={rs} /> : '—') },
           ]}
           foot={ready.length > 1 ? (() => {
-            const t = { w: total((r) => r.wallet), l: total((r) => r.loss1), n: total((r) => fit(r, lots)?.need ?? null), a: total((r) => fit(r, lots)?.add ?? null) };
-            return { head: `All ${ready.length}`, cells: [t.w === null ? '—' : rs(t.w), null, null, t.l === null ? '—' : signed(-t.l * lots), null, t.n === null ? '—' : rs(t.n), t.a === null ? '—' : t.a > 0 ? `Add ${rs(t.a)}` : 'Nothing to add'] };
+            const t = { w: total((r) => r.wallet), l: total((r) => r.now.loss), n: total((r) => fit(r, lots)?.need ?? null), a: total((r) => fit(r, lots)?.add ?? null) };
+            return { head: `All ${ready.length}`, cells: [t.w === null ? '—' : rs(t.w), null, null, t.l === null ? '—' : signed(-t.l), null, t.n === null ? '—' : rs(t.n), t.a === null ? '—' : t.a > 0 ? `Add ${rs(t.a)}` : 'Nothing to add'] };
           })() : undefined}
         />
       </Section>
@@ -206,22 +223,22 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
           label="1 to 5 lots" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: r }))}
           cols={[
             ...LOTS.map((n) => ({ title: lotWord(n), cell: (r: Ready) => { const f = fit(r, n); return f ? <Two a={VERDICT[f.verdict].word} b={f.add > 0 ? `add ${rs(f.add)}` : `spare ${rs(f.after - f.margin)}`} tone={VERDICT[f.verdict].tone} /> : '—'; } })),
-            { title: 'Most that fit', cell: (r: Ready) => (r.wallet === null || !r.peak ? '—' : <Two a={mostLots(r.wallet, r.peak.peak1Usd + r.loss1) ?? '—'} b={`${mostLots(r.wallet, r.peak.peak1Usd) ?? '—'} by margin alone`} />) },
+            { title: 'Most that fit', cell: (r: Ready) => (r.wallet === null || !r.now.peak ? '—' : <Two a={most(r) ?? '—'} b={`${most(r, true) ?? '—'} by margin alone`} />) },
           ]}
         />
       </Section>
 
-      <Section title={`Profit days and loss days at ${lotWord(lots)}`} hint="Replayed days, after charges. Burst trades are left out: their lots are their own.">
+      <Section title={`Profit days and loss days at ${lotWord(lots)}`} hint="Replayed days, after charges, with the sell burst lots where they are counted. The burst buy and sell are left out: their lots are their own.">
         <Rows
-          label="Profit and loss days" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: statsOf(r.nets) }))}
+          label="Profit and loss days" first="Account" rows={ready.map((r) => ({ key: r.a.id, head: r.name, row: statsOf(r.now.nets) }))}
           cols={[
             { title: 'Days', cell: (s) => <Two a={s.days} b={`${s.profitDays} profit, ${s.lossDays} loss`} /> },
-            { title: 'Average profit day', cell: (s) => (s.avgProfit === null ? '—' : <span className={cn('whitespace-nowrap', up)}>{signed(s.avgProfit * lots)}</span>) },
-            { title: 'Average loss day', cell: (s) => (s.avgLoss === null ? '—' : <span className={cn('whitespace-nowrap', down)}>{signed(s.avgLoss * lots)}</span>) },
-            { title: 'Best day', cell: (s) => (s.best && s.best.net > 0 ? <Two a={signed(s.best.net * lots)} b={dayWord(s.best.day)} tone={up} /> : '—') },
-            { title: 'Worst day', cell: (s) => (s.worst && s.worst.net < 0 ? <Two a={signed(s.worst.net * lots)} b={dayWord(s.worst.day)} tone={down} /> : '—') },
-            { title: 'Biggest fall', hint: 'The most the total dropped from its highest', cell: (s) => (s.fall > 0 ? <Two a={signed(-s.fall * lots)} b={`${s.longestRun} loss day${s.longestRun === 1 ? '' : 's'} in a row at most`} tone={down} /> : '—') },
-            { title: 'Total', cell: (s) => <span className={s.net < 0 ? down : up}>{signed(s.net * lots)}</span> },
+            { title: 'Average profit day', cell: (s) => (s.avgProfit === null ? '—' : <span className={cn('whitespace-nowrap', up)}>{signed(s.avgProfit)}</span>) },
+            { title: 'Average loss day', cell: (s) => (s.avgLoss === null ? '—' : <span className={cn('whitespace-nowrap', down)}>{signed(s.avgLoss)}</span>) },
+            { title: 'Best day', cell: (s) => (s.best && s.best.net > 0 ? <Two a={signed(s.best.net)} b={dayWord(s.best.day)} tone={up} /> : '—') },
+            { title: 'Worst day', cell: (s) => (s.worst && s.worst.net < 0 ? <Two a={signed(s.worst.net)} b={dayWord(s.worst.day)} tone={down} /> : '—') },
+            { title: 'Biggest fall', hint: 'The most the total dropped from its highest', cell: (s) => (s.fall > 0 ? <Two a={signed(-s.fall)} b={`${s.longestRun} loss day${s.longestRun === 1 ? '' : 's'} in a row at most`} tone={down} /> : '—') },
+            { title: 'Total', cell: (s) => <span className={s.net < 0 ? down : up}>{signed(s.net)}</span> },
           ]}
         />
       </Section>
@@ -233,10 +250,10 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
             label="Loss days" first="Day"
             rows={chosenDays.map((d, i) => ({ key: d.day, head: `${i + 1}. ${dayWord(d.day)}`, row: { d, sum: sumOf(chosenDays.slice(0, i + 1)) } }))}
             cols={[
-              { title: 'At 1 lot', cell: ({ d }) => signed(d.net) },
-              { title: `At ${lotWord(lots)}`, cell: ({ d }) => <span className={cn('whitespace-nowrap', down)}>{signed(d.net * lots)}</span> },
-              { title: 'Added up', cell: ({ sum }) => <b className={cn('font-semibold', down)}>{signed(sum * lots)}</b> },
-              { title: 'Wallet left', cell: ({ sum }) => (chosenWallet === null ? '—' : chosenWallet + sum * lots < 0 ? <span className={down}>nothing left</span> : rs(chosenWallet + sum * lots)) },
+              { title: 'At 1 lot', cell: ({ d }) => { const one = oneLot.get(d.day); return one === undefined ? '—' : signed(one); } },
+              { title: `At ${lotWord(lots)}`, cell: ({ d }) => <span className={cn('whitespace-nowrap', down)}>{signed(d.net)}</span> },
+              { title: 'Added up', cell: ({ sum }) => <b className={cn('font-semibold', down)}>{signed(sum)}</b> },
+              { title: 'Wallet left', cell: ({ sum }) => (chosenWallet === null ? '—' : chosenWallet + sum < 0 ? <span className={down}>nothing left</span> : rs(chosenWallet + sum)) },
             ]}
           />
         )}
@@ -246,8 +263,10 @@ function Sums({ v, accounts, lots, count, kind, who, onWho }: { v: LotsView; acc
 
       <Section title="How this is worked out">
         <ul className={cn('m-0 grid gap-1 pl-4 text-[12.5px] leading-snug', dim)}>
-          <li>Every day is kept at 1 lot a sale and multiplied by the lots you choose. {counted} replayed day{counted === 1 ? '' : 's'} counted; today is not, until it is over and replayed tonight.</li>
+          <li>Every day is worked out at 1 to 5 lots a sale. {counted} replayed day{counted === 1 ? '' : 's'} counted; today is not, until it is over and replayed tonight.</li>
+          <li>Every sale&apos;s margin is worked out at BTC as it is now{v.spot ? ` ($${Math.round(v.spot).toLocaleString('en-US')})` : ''}, not at that day&apos;s price: a lot holds less margin when BTC is lower.</li>
           <li>More lots on the same sales: twice the lots, twice the margin, twice the profit and twice the loss. The caps count trades, so they do not hold the lots down.</li>
+          <li>Sell burst lots: a sale in a burst goes at the rule&apos;s lots (or the lots chosen, if more), so at 1 lot a burst day holds more than one lot&apos;s margin, and at the rule&apos;s lots or more it adds nothing.</li>
           <li>Real fills at more lots can be a little worse, and a sale the wallet cannot cover is refused, so a real day would not double exactly.</li>
           <li>{older > 0 ? `${older} of the account days are replayed with older settings than now: run them again on the Replay menu for today's.` : 'Every day is replayed with the settings as they are now.'} A replay&apos;s margin is worked out with the leverage by price as it is now.</li>
           <li>To change the lots: Settings, Limits, Weekday lots.</li>
@@ -267,12 +286,12 @@ const dot = (cls: string) => <span aria-hidden="true" className={cn('mr-1 inline
  * Each account in plain words (owner, 21 Dec 2026: "the calculator screen, make it easy to understand"): its verdict, the
  * most lots that are safe, a bar of the wallet, and the sum written out -- the wallet, less the margin, less the loss days.
  */
-function Cards({ ready, fit, lots, count, words, rs }: { ready: Ready[]; fit: (r: Ready, n: number) => Fit | null; lots: number; count: number; words: string; rs: (usd: number) => string }) {
+function Cards({ ready, fit, most, lots, count, words, rs }: { ready: Ready[]; fit: (r: Ready, n: number) => Fit | null; most: (r: Ready) => number | null; lots: number; count: number; words: string; rs: (usd: number) => string }) {
   return (
     <ul aria-label="Each account" className="m-0 grid list-none gap-2 p-0 [grid-template-columns:repeat(auto-fill,minmax(230px,1fr))]">
       {ready.map((r) => {
         const f = fit(r, lots);
-        const safe = r.wallet === null || !r.peak ? null : mostLots(r.wallet, r.peak.peak1Usd + r.loss1);
+        const safe = most(r);
         const tone = f ? VERDICT[f.verdict].tone : dim;
         const line = (k: ReactNode, v: ReactNode, cls?: string) => <div className={cn('flex items-baseline justify-between gap-2', cls)}><dt className={dim}>{k}</dt><dd className="m-0 text-right font-semibold">{v}</dd></div>;
         // The bar is the wallet, or what is needed where that is more; the wallet's end is marked.
@@ -284,6 +303,7 @@ function Cards({ ready, fit, lots, count, words, rs }: { ready: Ready[]; fit: (r
               <b className={cn('text-[13px] font-semibold', tone)}>{f ? VERDICT[f.verdict].word : 'Not known yet'}</b>
             </div>
             <p className="m-0 text-[13px]">Safe up to <b className="text-[15px] font-bold">{safe === null ? '—' : lotWord(safe)}</b> a sale</p>
+            {r.burst && <p className={cn('m-0 text-[11.5px]', dim)}>With sell burst lots{r.a.burst?.on ? '' : ' (if switched on)'}</p>}
             {f && r.wallet !== null && (
               <>
                 <div aria-hidden="true" className="relative flex h-2.5 overflow-hidden rounded-full bg-[var(--line-soft)]">

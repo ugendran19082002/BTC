@@ -1,7 +1,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { closePool, query } from '../../src/db/pool.js';
-import { busiest, replayDay, replayLotDays, resetLotDaysForTest } from '../../src/report/lot-days.js';
+import { burstSales, busiest, replayDay, replayLotDays, resetLotDaysForTest } from '../../src/report/lot-days.js';
 import { replaySchema, saveReplayDay } from '../../src/replay/store.js';
 import { fundsRequiredPerContract } from '../../src/trading/margin.js';
 import { initTradingService, tradingService } from '../../src/trading/service.js';
@@ -30,6 +30,43 @@ test('[critical] a replayed day: divided by its lots; a contract keeps its first
   near(d.peak1Usd, m(50, 100) + m(20, 100));
   assert.equal(d.peakAt, ist(day, '10:00'));
   assert.equal(replayDay(day, lev, []), null);
+});
+
+test('[critical] 22 Dec 2026: every sale\'s margin at BTC now, not the strike; kept at 1 to 5 lots', () => {
+  const lev = { on: false, rows: [], below: 200 };
+  const day = '2026-12-10';
+  const tr = [{ side: 'PE', strike: 60_000, lots: 1, entry_at: ist(day, '09:00'), exit_at: ist(day, '10:00'), entry: 30, net_inr: 85 }];
+  const at60 = replayDay(day, lev, tr)!, at45 = replayDay(day, lev, tr, { spot: 45_000 })!;
+  near(at60.peak1Usd, fundsRequiredPerContract({ spot: 60_000, premium: 30, leverage: 200 }));
+  near(at45.peak1Usd, fundsRequiredPerContract({ spot: 45_000, premium: 30, leverage: 200 }));
+  assert.ok(at45.peak1Usd < at60.peak1Usd * 0.8, 'BTC a quarter lower: a quarter less margin');
+  assert.equal(at45.peaks.length, 5);
+  near(at45.peaks[2]!.usd, at45.peak1Usd * 3); near(at45.nets[4]!, 5);
+  assert.equal(at45.burst, null, 'no rule asked');
+});
+
+test('[critical] 22 Dec 2026: the sell burst lots -- the 3rd PE in 2 min before 13:00 and after at 2 lots; at 2 lots and more nothing more; another side, after 13:00 or a day not picked, not raised', () => {
+  const lev = { on: false, rows: [], below: 200 };
+  const day = '2026-12-21'; // a Monday
+  const rule = { on: true, count: 3, minutes: 2, lots: 2, until: '13:00', days: ['mon'] as ('mon')[] };
+  const t = (side: string, hhmm: string, net_inr = 85) => ({ side, strike: 45_000, lots: 1, entry_at: ist(day, hhmm), exit_at: ist(day, '15:00'), entry: 20, net_inr });
+  const tr = [t('PE', '10:00'), t('PE', '10:01'), t('CE', '10:01'), t('PE', '10:01'), t('PE', '10:01'), t('PE', '13:00'), t('PE', '13:00'), t('PE', '13:01')];
+  const raised = burstSales(tr, { ...rule, until: 780 });
+  assert.deepEqual(raised, [false, false, false, true, true, false, false, false], 'the 3rd and 4th PE before 13:00; the CE and from 13:00 not');
+  assert.deepEqual(burstSales(tr, { ...rule, until: 780, days: ['tue'] }), tr.map(() => false), 'Monday not picked');
+  const d = replayDay(day, lev, tr, { spot: 45_000, burst: rule })!;
+  const lot = fundsRequiredPerContract({ spot: 45_000, premium: 20, leverage: 200 });
+  assert.equal(d.burst!.sales, 2);
+  near(d.peaks[0]!.usd, lot * 8); near(d.burst!.peaks[0]!.usd, lot * 10, 'two sales at 2 lots');
+  near(d.burst!.nets[0]!, 10, 'net: 8 sales + 2 more lots, 1 dollar each');
+  near(d.burst!.peaks[1]!.usd, d.peaks[1]!.usd, 'at 2 lots a burst adds nothing');
+  near(d.burst!.peaks[2]!.usd, d.peaks[2]!.usd);
+  // A replay made with the rule on keeps the raised sales at 2 lots: they are read back as one lot of the day.
+  const made = tr.map((x, i) => (raised[i] ? { ...x, lots: 2, net_inr: 170 } : x));
+  const back = replayDay(day, lev, made, { spot: 45_000, burst: rule, madeWith: rule })!;
+  assert.equal(back.lots, 1);
+  near(back.peaks[0]!.usd, d.peaks[0]!.usd); near(back.nets[0]!, d.nets[0]!);
+  near(back.burst!.peaks[0]!.usd, d.burst!.peaks[0]!.usd);
 });
 
 test('[critical] replay days: the settings\' as they are now first, else the newest; one made while its day ran never', async () => {

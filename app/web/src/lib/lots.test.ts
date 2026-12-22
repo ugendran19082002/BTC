@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LotDayRow } from '@/api/lots';
-import { busiestDay, fitOf, lossDays, mostLots, netsOf, netsTogether, statsOf, sumOf, usualPeak } from '@/lib/lots';
+import { accountAt, burstCounted, busiestDay, dayAt, fitOf, lossDays, mostAt, mostLots, netsOf, netsTogether, statsOf, sumOf, usualPeak } from '@/lib/lots';
 
 /** The Lots menu's sums (owner, 21 Dec 2026): each checked by hand. */
 const row = (day: string, net: number, peak = 50): LotDayRow => ({ day, trades: 10, lots: 1, net1Usd: net, peak1Usd: peak, peakAt: 1, peakOpen: 10 });
@@ -44,5 +44,25 @@ describe('the lots sums', () => {
   it('accounts together: the same day added up, then judged as one', () => {
     const two = [{ days: DAYS }, { days: [row('2026-12-15', 3), row('2026-12-16', -10)] }];
     expect(netsTogether(two).slice(0, 3)).toEqual([{ day: '2026-12-14', net: 4 }, { day: '2026-12-15', net: 1 }, { day: '2026-12-16', net: -26 }]);
+  });
+
+  it('[critical] 22 Dec 2026: N lots from the server as it is (a burst is not N times one); an older server, N times one; the most that fit', () => {
+    const ladder = (one: number) => [1, 2, 3, 4, 5].map((n) => ({ usd: one * n, at: null, open: 1 }));
+    const d = { ...row('2026-12-16', -10), peak1Usd: 40, peaks: ladder(40), nets: [-10, -20, -30, -40, -50], burst: { sales: 2, peaks: [{ usd: 60, at: null, open: 1 }, ...ladder(40).slice(1)], nets: [-14, -20, -30, -40, -50] } };
+    expect(dayAt(d, 1, true)).toMatchObject({ net: -14, peak: { usd: 60 } });
+    expect(dayAt(d, 1, false)).toMatchObject({ net: -10, peak: { usd: 40 } });
+    expect(dayAt(d, 3, true)).toMatchObject({ net: -30, peak: { usd: 120 } });
+    expect(dayAt(row('2026-12-16', -10), 3, true).net).toBe(-30);
+    const a = accountAt([d], 1, true, 'worst', 3);
+    expect([a.loss, a.peak?.usd, a.peak?.day]).toEqual([14, 60, '2026-12-16']);
+    // Wallet 100: 1 lot needs 60 + 14 = 74, 2 lots 80 + 20 = 100: two fit; with the margin alone also two (3 = 120).
+    expect(mostAt(100, [d], true, 'worst', 3)).toBe(2);
+    expect(mostAt(73, [d], true, 'worst', 3)).toBe(0);
+    expect(mostAt(73, [d], false, 'worst', 3)).toBe(1);
+    expect(mostAt(1000, [d], false, 'worst', 3)).toBe(20);
+    expect(mostAt(null, [d], true, 'worst', 3)).toBeNull();
+    expect(burstCounted({ burst: { on: false } as never }, 'set')).toBe(false);
+    expect(burstCounted({ burst: { on: false } as never }, 'on')).toBe(true);
+    expect(burstCounted({ burst: { on: true } as never }, 'off')).toBe(false);
   });
 });

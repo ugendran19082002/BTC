@@ -130,6 +130,34 @@ describe('the Lots menu', () => {
     expect(lit()).toEqual(['3']);
   });
 
+  it('[critical] the sell burst lots (22 Dec 2026): as set, on for all, off for all; at 1 lot a burst day holds more, at 2 nothing more', async () => {
+    // High has it on: its 19 Dec at 1 lot holds 130 with the bursts at 2 (100 without); at 2 lots 200 either way.
+    const ladder = (one: number) => [1, 2, 3, 4, 5].map((n) => ({ usd: one * n, at: null, open: 5 }));
+    const withBurst = (d: ReturnType<typeof day>, b1: number, net1: number) => ({
+      ...d, peaks: ladder(d.peak1Usd), nets: [1, 2, 3, 4, 5].map((n) => d.net1Usd * n),
+      burst: { sales: 3, peaks: [{ usd: b1, at: null, open: 5 }, ...ladder(d.peak1Usd).slice(1)], nets: [net1, ...[2, 3, 4, 5].map((n) => d.net1Usd * n)] },
+    });
+    const v = view();
+    v.accounts[0] = { ...v.accounts[0]!, burst: { on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: [] }, days: v.accounts[0]!.days.map((d) => withBurst(d, d.day === '2026-12-19' ? 130 : d.peak1Usd, d.net1Usd)) } as never;
+    v.accounts[1] = { ...v.accounts[1]!, burst: { on: false, count: 11, minutes: 2, lots: 2, until: '13:00', days: [] }, days: v.accounts[1]!.days.map((d) => withBurst(d, d.day === '2026-12-18' ? 140 : d.peak1Usd, d.net1Usd)) } as never;
+    getLots.mockResolvedValue(v);
+    render(<LotsScreen accounts={NAMES} />);
+    fireEvent.click(within(await screen.findByRole('radiogroup', { name: 'Lots a sale' })).getByRole('radio', { name: '1' }));
+    const margin = (name: string) => rowOf('At the lots chosen', name);
+    expect(margin('High')).toHaveTextContent('₹13,000');
+    expect(margin('Medium')).toHaveTextContent('₹9,000');
+    expect(screen.getByLabelText('Sell burst lots counted')).toHaveTextContent('Sell burst lots counted for High');
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Sell burst lots' })).getByRole('radio', { name: 'On for all' }));
+    expect(margin('Medium')).toHaveTextContent('₹14,000');
+    expect(screen.getByLabelText('Sell burst lots counted')).toHaveTextContent('as if it were on');
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Sell burst lots' })).getByRole('radio', { name: 'Off for all' }));
+    expect(margin('High')).toHaveTextContent('₹10,000');
+    expect(screen.queryByLabelText('Sell burst lots counted')).toBeNull();
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Sell burst lots' })).getByRole('radio', { name: 'As set' }));
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Lots a sale' })).getByRole('radio', { name: '2' }));
+    expect(margin('High')).toHaveTextContent('₹20,000');
+  });
+
   it('[critical] each account in plain words: safe lots, the sum written out, short or left over', async () => {
     render(<LotsScreen accounts={NAMES} />);
     const cards = await screen.findByRole('list', { name: 'Each account' });
