@@ -214,6 +214,12 @@ async function readFeeds(from: string, to: string): Promise<Feeds> {
   }
   // The move exit's own perp samples where the day has them (22 Dec 2026); none before the deploy that writes them.
   const ps = await perpSamplesBetween(atIst(from, '00:00') - 86_400_000, until);
+  // The 10-second book's BTC (the perp's last trade at each 10-second bucket) on the days it has (Q10, from 30 Nov 2026;
+  // owner, 22 Dec 2026: "10 s ilana 1m eduthuko"): the fast exit's next best after the desk's own samples.
+  if (process.env.Q10) {
+    const sp = await rows<{ at: string; px: number }>('SELECT at, max(spot) AS px FROM option_quotes_10s WHERE at > $1 AND at <= $2 AND spot > 0 GROUP BY at ORDER BY at', [atIst(from, '00:00') - 86_400_000, until]);
+    spot10 = { at: sp.map((x) => Number(x.at)), px: sp.map((x) => Number(x.px)) };
+  } else spot10 = { at: [], px: [] };
   perpS = { at: ps.map((x) => x.at), px: ps.map((x) => x.px) };
   // STUDY copy (1 Dec 2026, "move exit with pressure confirm"): the perp's taker flow a minute at a time, as running sums.
   if (process.env.STUDY_FLOW === '1') {
@@ -242,6 +248,13 @@ let flowAt: number[] = [], flowCumB: number[] = [], flowCumS: number[] = [], flo
  */
 export type PerpSamples = { at: number[]; px: number[] };
 let perpS: PerpSamples = { at: [], px: [] };
+/**
+ * The 10-second book's BTC (`option_quotes_10s.spot`, the perp's last trade at each 10-second bucket; 22 Dec 2026): read
+ * where a day has no samples of the desk's own -- the newest at or before the moment, at most 20 s old; the finished
+ * minute's average only where there is neither.
+ */
+let spot10: PerpSamples = { at: [], px: [] };
+const SPOT10_STALE_MS = 20_000;
 /** The newest sample at or before `ms`, at most `staleMs` old; null where there is none. */
 export function sampleAt(s: PerpSamples, ms: number, staleMs: number): number | null {
   let lo = 0, hi = s.at.length - 1, k = -1;
@@ -1130,7 +1143,8 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
         const moveAt = (t: number): boolean => {
           const from = Math.max(t - m.minutes * 60_000, entryAt);
           if (xo.src === 'vwap') {
-            const a1 = flowVwapAt(t) ?? f.px(t), a0 = flowVwapAt(from) ?? f.px(from);
+            // The 10-second book's BTC where the day has it (22 Dec 2026), else the finished minute's average.
+            const a1 = sampleAt(spot10, t, SPOT10_STALE_MS) ?? flowVwapAt(t) ?? f.px(t), a0 = sampleAt(spot10, from, SPOT10_STALE_MS) ?? flowVwapAt(from) ?? f.px(from);
             return a1 !== null && a0 !== null && against(side, ((a1 - a0) / a0) * 100, m.pct);
           }
           const a1 = f.px(t), a0 = f.px(from);
