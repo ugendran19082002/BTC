@@ -99,7 +99,11 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
     if (!blank(l.holdMin) && !whole(l.holdMin, 1, 1_440)) return { setting: null, why: `${row}held 1 to 1,440 whole minutes, or blank (to the end).` };
     const trailOn = !blank(l.move) || !blank(l.by);
     if (trailOn) {
-      if (l.unit === 'peak') {
+      if (l.unit === 'entry') {
+        // Stop to entry (22 Dec 2026): from `move`% over the price bought, the stop to that price + `by`% (blank: 0).
+        const by = blank(l.by) ? 0 : n(l.by);
+        if (!within(l.move, 1, 1_000) || !Number.isFinite(by) || by < 0 || by >= n(l.move)) return { setting: null, why: `${row}stop to entry starts 1% to 1,000% over the price bought and locks 0% or more over it, less than the start (blank: 0), or both blank.` };
+      } else if (l.unit === 'peak') {
         // % from peak (16 Dec 2026): starts `move`% over the price bought, then `by`% under the best bid.
         if (!within(l.move, 1, 1_000) || !within(l.by, 1, 95)) return { setting: null, why: `${row}% from peak starts 1% to 1,000% over the price bought and stays 1% to 95% under the best bid, or both blank.` };
       } else {
@@ -110,7 +114,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
     }
     legs.push({
       lots: n(l.lots), targetPct: blank(l.targetPct) ? null : n(l.targetPct), stopPct: blank(l.stopPct) ? null : n(l.stopPct),
-      holdMin: blank(l.holdMin) ? null : n(l.holdMin), trail: trailOn ? { move: n(l.move), by: n(l.by), unit: l.unit } : null,
+      holdMin: blank(l.holdMin) ? null : n(l.holdMin), trail: trailOn ? { move: n(l.move), by: l.unit === 'entry' && blank(l.by) ? 0 : n(l.by), unit: l.unit } : null,
       ...(l.accounts?.length ? { accounts: [...l.accounts].sort((x, y) => x - y) } : {}),
     });
   }
@@ -132,6 +136,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
 const unitWord = (u: TrailUnit, v: number) => (u === 'pt' ? `${v} pt` : `${v}%`);
 /** A row's trail in words: a step trail, or % from peak. */
 const trailWords = (t: BurstTrail) =>
+  t.unit === 'entry' ? ` stop to entry${t.by ? ` +${t.by}%` : ''} from +${t.move}%` :
   t.unit === 'peak' ? ` trailing ${t.by}% under the best from +${t.move}%` : ` trailing ${unitWord(t.unit, t.by)} per ${unitWord(t.unit, t.move)}`;
 /** One row's exit in words; with the accounts' names, its accounts when it has its own. */
 export const legWords = (l: BurstLeg, accounts: Names = []) => {
@@ -174,6 +179,7 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
       <option value="pt">pt</option>
       <option value="pct">%</option>
       <option value="peak">% from peak</option>
+      <option value="entry">Stop to entry</option>
     </select>
   );
   const fields = (i: number) => {
@@ -444,7 +450,7 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
               </div>
             </Section>
           </div>
-          <Section title="Exit rows" hint="Each row is sold on its own. Blank: none. Trail: for every “move” the price goes up from the buy, the stop goes up by “trail SL by”. Accounts: the ones chosen buy that row.">
+          <Section title="Exit rows" hint="Each row is sold on its own. Blank: none. Trail: for every “move” the price goes up from the buy, the stop goes up by “trail SL by”. Stop to entry: from “move” % up, the stop goes to the price bought + “trail SL by” % (blank: 0). Accounts: the ones chosen buy that row.">
             <Rows legs={draft.legs} accounts={accounts} onChange={(legs) => set({ legs })} />
           </Section>
           <div className="grid gap-2.5 lg:grid-cols-3">

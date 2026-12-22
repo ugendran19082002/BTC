@@ -28,7 +28,7 @@ test('[critical] the setting: off until set, paper or live, every number checked
   assert.match(B.burstBuyProblems({ ...rule, legs: [] }).join(' '), /1 to 6 exit rows/);
   assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...leg, lots: 300 }, { ...leg, lots: 300 }] }).join(' '), /at most 500 \(now 600\)/);
   assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...leg, stopPct: null, trail: { move: 10, by: 5, unit: 'pt' } }] }).join(' '), /a trail moves the stop: give the stop too/);
-  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...leg, trail: { move: 10, by: 5, unit: 'x' } }] }).join(' '), /points, % or % from peak/);
+  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...leg, trail: { move: 10, by: 5, unit: 'x' } }] }).join(' '), /points, %, % from peak or stop to entry/);
   assert.equal(B.parseBurstBuy(JSON.stringify({ ...rule, delta: 2 })).on, false);
   assert.deepEqual(B.parseBurstBuy(JSON.stringify(rule)), rule);
   // As kept on 15 Dec before the rows (High's): one row, nothing lost.
@@ -137,6 +137,25 @@ test('[critical] % from peak (16 Dec 2026): the row\'s own stop until the best b
   assert.deepEqual(B.burstBuyProblems({ ...rule, legs: [peak] }), []);
   assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...peak, trail: { move: 100, by: 100, unit: 'peak' } }] }).join(' '), /1% to 95% under the best bid/);
   assert.deepEqual(B.keptBurstBuy({ ...rule, legs: [peak] }).legs[0].trail, { move: 100, by: 40, unit: 'peak' }, 'kept as chosen');
+});
+
+test('[critical] stop to entry (22 Dec 2026: "price 60% reach entry level move SL"): the row\'s own stop until the best bid is up `move`%, then the price bought + `by`%, held there', () => {
+  const be = { lots: 20, targetPct: null, stopPct: 40, holdMin: null, trail: { move: 60, by: 0, unit: 'entry' as const } };
+  // 22 Dec's buy: 709.5.
+  assert.ok(Math.abs(B.burstStopAt(be, 709.5, 709.5)! - 425.7) < 1e-9, 'at the buy: the 40% stop');
+  assert.ok(Math.abs(B.burstStopAt(be, 709.5, 913)! - 425.7) < 1e-9, 'up 28.7%: not +60% yet, still the 40% stop');
+  assert.equal(B.burstStopAt(be, 709.5, 709.5 * 1.6), 709.5, 'up 60%: the stop at the price bought');
+  assert.equal(B.burstStopAt(be, 709.5, 709.5 * 4), 709.5, 'far higher: it stays at the price bought (no trail)');
+  assert.ok(Math.abs(B.burstStopAt({ ...be, trail: { move: 60, by: 30, unit: 'entry' as const } }, 100, 170)! - 130) < 1e-9, 'a lock: the price bought + 30%');
+  const t = IST('2026-12-22', '10:57'), end = B.sessionEndOf('221226');
+  assert.equal(B.burstExitAt(be, 100, t, end, t + 60_000, 120, 170), null, 'came back but above the price bought: held');
+  assert.equal(B.burstExitAt(be, 100, t, end, t + 60_000, 99, 170), 'trail', 'back to the price bought: sold as a moved stop');
+  assert.equal(B.burstExitAt(be, 100, t, end, t + 60_000, 59, 150), 'stop', 'never +60%: the 40% stop itself');
+  assert.deepEqual(B.burstBuyProblems({ ...rule, legs: [be] }), []);
+  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...be, trail: { move: 60, by: 60, unit: 'entry' } }] }).join(' '), /less than the start/);
+  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...be, trail: { move: 0, by: 0, unit: 'entry' } }] }).join(' '), /stop to entry starts 1%/);
+  assert.match(B.burstBuyProblems({ ...rule, legs: [{ ...be, stopPct: null }] }).join(' '), /give the stop too/);
+  assert.deepEqual(B.keptBurstBuy({ ...rule, legs: [be], lateTrail: { at: '15:00', pct: 30 } }).legs[0].trail, { move: 60, by: 0, unit: 'entry' }, 'kept as chosen');
 });
 
 test('[critical] the late trail (16 Dec 2026: "EXPIRY varikum hold pana danger"): from its time, a row still held is sold `pct`% under its best bid since then; it works beside the target, the step trail and % from peak; off by default', () => {

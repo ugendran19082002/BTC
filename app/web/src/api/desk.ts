@@ -391,7 +391,7 @@ export const recomputeSessionLimit = (account?: number | null) =>
  * account following it (its own menu since 15 Dec), and every account's buys listed.
  */
 /** `peak` (% from peak, 16 Dec 2026): from `move`% over the price bought, the stop `by`% under the best bid. */
-export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' | 'peak' };
+export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' | 'peak' | 'entry' };
 /** `accounts`: the accounts the row buys on (15 Dec 2026, "row la account choose"); missing or null: every account. */
 export type BurstLeg = { lots: number; targetPct: number | null; stopPct: number | null; holdMin: number | null; trail: BurstTrail | null; accounts?: number[] | null };
 export type BurstBuySetting = {

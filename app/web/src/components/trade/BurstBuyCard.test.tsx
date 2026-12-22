@@ -341,12 +341,29 @@ describe('Burst buy', () => {
     render(<BurstBuyCard />);
     await turnOn();
     const pick = screen.getByLabelText('Row 1 trail in');
-    expect([...(pick as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['pt', '%', '% from peak']);
+    expect([...(pick as HTMLSelectElement).options].map((o) => o.textContent)).toEqual(['pt', '%', '% from peak', 'Stop to entry']);
     fireEvent.change(pick, { target: { value: 'peak' } });
     fireEvent.change(screen.getByLabelText('Row 1 trail move'), { target: { value: '100' } });
     fireEvent.change(screen.getByLabelText('Row 1 trail by'), { target: { value: '40' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith(expect.objectContaining({ legs: [expect.objectContaining({ trail: { move: 100, by: 40, unit: 'peak' } })] })));
+  });
+
+  it('[critical] stop to entry (owner, 22 Dec 2026): a fourth trail choice; from +move% the stop goes to the price bought + by% (blank 0), saved as "entry" and said in words', async () => {
+    const d = { on: true, mode: 'live' as const, hits: '100', windowMin: '2', rearmMin: '30', flowMax: '', blowMax: '', moveMax: '', volMax: '', delta: '0.8', lastEntry: '14:00', legs: [{ lots: '20', targetPct: '', stopPct: '40', holdMin: '', move: '60', by: '', unit: 'entry' as const, accounts: null }] };
+    expect(fromDraft(d).setting!.legs[0]!.trail).toEqual({ move: 60, by: 0, unit: 'entry' });
+    expect(fromDraft({ ...d, legs: [{ ...d.legs[0]!, by: '30' }] }).setting!.legs[0]!.trail).toEqual({ move: 60, by: 30, unit: 'entry' });
+    expect(fromDraft({ ...d, legs: [{ ...d.legs[0]!, by: '60' }] }).why).toMatch(/less than the start/);
+    expect(fromDraft({ ...d, legs: [{ ...d.legs[0]!, stopPct: '' }] }).why).toMatch(/give the stop too/);
+    expect(legWords({ lots: 20, targetPct: null, stopPct: 40, holdMin: null, trail: { move: 60, by: 0, unit: 'entry' } })).toBe('20 lots: no target, −40% stop to entry from +60%, to the end');
+    expect(legWords({ lots: 20, targetPct: null, stopPct: 40, holdMin: null, trail: { move: 60, by: 30, unit: 'entry' } })).toBe('20 lots: no target, −40% stop to entry +30% from +60%, to the end');
+    render(<BurstBuyCard />);
+    await turnOn();
+    fireEvent.change(screen.getByLabelText('Row 1 trail in'), { target: { value: 'entry' } });
+    fireEvent.change(screen.getByLabelText('Row 1 trail move'), { target: { value: '60' } });
+    fireEvent.change(screen.getByLabelText('Row 1 trail by'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith(expect.objectContaining({ legs: [expect.objectContaining({ trail: { move: 60, by: 0, unit: 'entry' } })] })));
   });
 
   it('[critical] a narrow screen (17 Dec 2026): the exit rows and the buys are cards, with the same boxes and figures; no wide table', async () => {
