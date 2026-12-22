@@ -47,7 +47,7 @@ async function accountNow(svc: TradingService, spot: number | null, now: number)
 function burstFor(svc: TradingService) {
   const own = svc.clusterLotsSetting;
   const rule = own.on ? own : { ...CLUSTER_LOTS_DEFAULT, on: true };
-  return { on: own.on, count: rule.count, minutes: rule.minutes, lots: rule.lots, until: rule.until, days: rule.days, test: rule, madeWith: own.on ? own : null };
+  return { on: own.on, count: rule.count, minutes: rule.minutes, lots: rule.lots, until: rule.until, days: rule.days, pm: rule.pm ?? null, test: rule, madeWith: own.on ? own : null };
 }
 
 export function registerLotsRoutes(app: FastifyInstance): void {

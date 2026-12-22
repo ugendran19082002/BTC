@@ -72,10 +72,11 @@ test('[critical] the extra lots only where the free margin holds them; free marg
 });
 
 test('[critical] the afternoon window (owner, 22 Dec 2026: "afternoon ku high and medium venum"): kept, read, refused in words; raises within it only', () => {
-  const PM: ClusterLots = { ...ON, pm: { from: '14:00', until: '16:15' } };
+  const PM: ClusterLots = { ...ON, pm: { from: '14:00', until: '16:15', count: 11, minutes: 2, lots: 2 } };
   assert.deepEqual(clusterLotsProblems(PM), []);
   assert.deepEqual(parseClusterLots(JSON.stringify(PM)), PM);
-  assert.deepEqual(keptClusterLots({ ...PM, pm: { from: '14:00', until: '16:15', x: 1 } as never }), PM);
+  assert.deepEqual(keptClusterLots({ ...PM, pm: { ...PM.pm!, x: 1 } as never }), PM);
+  assert.deepEqual(parseClusterLots(JSON.stringify({ ...ON, pm: { from: '14:00', until: '16:15' } })), PM, 'a window kept without its own figures takes the morning\'s');
   const { pm: _p, ...old } = ON;
   assert.deepEqual(parseClusterLots(JSON.stringify(old)), ON, 'a setting kept before the window has none');
   assert.deepEqual(parseClusterLots(JSON.stringify({ ...ON, pm: null })), ON, 'null is none, left out');
@@ -90,4 +91,21 @@ test('[critical] the afternoon window (owner, 22 Dec 2026: "afternoon ku high an
   assert.equal(clusterLotsFor(PM, 30, ist('12:59:00'), 1)?.lots, 2, 'the morning stays');
   assert.equal(clusterHours(PM, 840), true);
   assert.equal(clusterHours(ON, 840), false);
+});
+
+test('[critical] morning and afternoon apart (owner, 22 Dec 2026: "morning vera afternoon vera"): each window counts in its own minutes to its own count, at its own lots', () => {
+  const MED: ClusterLots = { ...ON, count: 25, minutes: 15, pm: { from: '14:00', until: '16:15', count: 11, minutes: 2, lots: 3 } };
+  assert.deepEqual(clusterLotsProblems(MED), []);
+  assert.equal(clusterLotsFor(MED, 10, ist('10:00:00'), 1), null, 'the morning wants 25');
+  const seen: number[] = [];
+  const am = clusterLotsFor(MED, (m) => (seen.push(m), 24), ist('10:00:00'), 1)!;
+  assert.deepEqual([am.lots, seen], [2, [15]]);
+  assert.equal(am.why, 'sell burst: 25 sales on this side in 15 min (25+) → 2 lots');
+  const pm = clusterLotsFor(MED, (m) => (seen.push(m), 10), ist('14:30:00'), 1)!;
+  assert.deepEqual([pm.lots, seen], [3, [15, 2]]);
+  assert.equal(pm.why, 'sell burst: 11 sales on this side in 2 min (11+) → 3 lots');
+  assert.equal(clusterLotsFor(MED, 9, ist('14:30:00'), 1), null, 'the 10th in the afternoon');
+  for (const [k, v, re] of [['count', 1, /afternoon count/], ['minutes', 31, /afternoon minutes/], ['lots', 11, /afternoon lots/]] as const) {
+    assert.match(clusterLotsProblems({ ...MED, pm: { ...MED.pm!, [k]: v } }).join(' '), re, k);
+  }
 });

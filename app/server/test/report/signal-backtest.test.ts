@@ -939,10 +939,15 @@ test('[critical] the replay engine\'s sell burst lots (21 Dec 2026): the count-t
   const plan = E.planOfParams({ ...P, lots: 1, targetPct: 0, stopPct: 0 } as never, { from, to });
   // Four BUYs (put sales): minutes 10, 11 and 11, then 20 -- the third in two minutes is the burst; at 20, one in its window.
   const books = [{ signals: [sig(10), sig(11, { method: 'pullback' }), sig(11, { method: 'retest' }), sig(20, { method: 'sweep' })], plan }];
-  const run = (clusterLots: { count: number; minutes: number; lots: number; until: number } | null) =>
+  type W = { count: number; minutes: number; lots: number };
+  const run = (clusterLots: (W & { until: number; pm?: (W & { from: number; until: number }) | null }) | null) =>
     E.simulateTogether({ from, to, bars, board, books: books as never, extras: { clusterLots } })[0]!.trades.map((t) => t.lots);
   const allDay = 24 * 60;
   assert.deepEqual(run(null), [1, 1, 1, 1]);
   assert.deepEqual(run({ count: 3, minutes: 2, lots: 2, until: allDay }), [1, 1, 2, 1]);
   assert.deepEqual(run({ count: 3, minutes: 2, lots: 2, until: 0 }), [1, 1, 1, 1], 'outside its hours');
+  // 22 Dec 2026, "morning vera afternoon vera": the afternoon window counts in its own minutes to its own count, at its own lots.
+  assert.deepEqual(run({ count: 99, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: allDay, count: 3, minutes: 2, lots: 3 } }), [1, 1, 3, 1]);
+  assert.deepEqual(run({ count: 99, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: allDay, count: 4, minutes: 10, lots: 3 } }), [1, 1, 1, 3]);
+  assert.deepEqual(run({ count: 3, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: 0, count: 3, minutes: 2, lots: 3 } }), [1, 1, 1, 1], 'outside both');
 });

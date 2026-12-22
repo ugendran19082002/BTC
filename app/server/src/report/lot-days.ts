@@ -4,7 +4,7 @@ import { leverageAtPrice, type LeverageByPrice } from '../strategy/leverage-pric
 import { replaySchema } from '../replay/store.js';
 import { USDINR } from '../domain/score.js';
 import { istDate, istMinutes } from '../strategy/schedule.js';
-import { clusterMinutes, inClusterMinutes, type ClusterLots, type ClusterMinutes } from '../strategy/cluster-lots.js';
+import { clusterMinutes, clusterWindowAt, type ClusterLots, type ClusterMinutes } from '../strategy/cluster-lots.js';
 import { lotDayAt } from '../strategy/weekday-lots.js';
 
 /**
@@ -46,8 +46,8 @@ export type LotDay = {
 export type Peak = { usd: number; at: number | null; open: number };
 export const LOTS_UP_TO = 5;
 /** The burst rule as the days are worked with: its own fields, its hours as IST minutes (afternoon window too). */
-type Rule = { count: number; minutes: number; lots: number; days: ClusterLots['days']; hours: ClusterMinutes };
-const ruleOf = (c: ClusterLots | null | undefined): Rule | null => (c ? { count: c.count, minutes: c.minutes, lots: c.lots, days: c.days, hours: clusterMinutes(c) } : null);
+type Rule = { days: ClusterLots['days']; hours: ClusterMinutes };
+const ruleOf = (c: ClusterLots | null | undefined): Rule | null => (c ? { days: c.days, hours: clusterMinutes(c) } : null);
 export type Span = { from: number; until: number; usd: number };
 
 /** The most held at one moment. A sale closed the moment another opens has given its margin back first. */
@@ -111,13 +111,18 @@ export async function replayLotDays(
 export type ReplayRow = { side: string; strike: number; lots: number; entry_at: string | number; exit_at: string | number; entry: number; net_inr: number };
 /** The sales a burst rule raises: each one that is the `count`th or later of its side's entries in the rule's minutes, before its time, on its days. */
 export function burstSales(trades: readonly ReplayRow[], r: Rule | null): boolean[] {
-  if (!r) return trades.map(() => false);
+  return burstLots(trades, r).map((n) => n > 0);
+}
+/** The lots each sale the rule raises goes at, by the window its moment is in (morning or afternoon); 0: not raised. */
+export function burstLots(trades: readonly ReplayRow[], r: Rule | null): number[] {
+  if (!r) return trades.map(() => 0);
   const seen: Record<string, number[]> = {};
   return trades.map((t) => {
     const at = Number(t.entry_at), list = (seen[t.side] ??= []);
-    const n = list.filter((x) => x >= at - r.minutes * 60_000 && x <= at).length + 1;
+    const w = clusterWindowAt(r.hours, istMinutes(at));
+    const n = w ? list.filter((x) => x >= at - w.minutes * 60_000 && x <= at).length + 1 : 0;
     list.push(at);
-    return n >= r.count && inClusterMinutes(r.hours, istMinutes(at)) && r.days.includes(lotDayAt(at));
+    return w && n >= w.count && r.days.includes(lotDayAt(at)) ? w.lots : 0;
   });
 }
 
@@ -135,7 +140,7 @@ function usualLots(trades: readonly ReplayRow[]): number {
  */
 export function replayDay(day: string, lev: LeverageByPrice, trades: readonly ReplayRow[], o: { spot?: number | null; burst?: ClusterLots | null; madeWith?: ClusterLots | null } = {}): LotDay | null {
   if (!trades.length) return null;
-  const one = usualLots(trades), raisedThen = burstSales(trades, ruleOf(o.madeWith)), rule = ruleOf(o.burst), raised = burstSales(trades, rule);
+  const one = usualLots(trades), raisedThen = burstSales(trades, ruleOf(o.madeWith)), rule = ruleOf(o.burst), raisedLots = burstLots(trades, rule), raised = raisedLots.map((n) => n > 0);
   // What each contract has open: a sale on a contract already sold goes at that one's leverage.
   const onIt = new Map<string, { until: number; leverage: number }[]>();
   const each = trades.map((t, i) => {
@@ -146,13 +151,13 @@ export function replayDay(day: string, lev: LeverageByPrice, trades: readonly Re
     // In lots of the day's "one lot": a sale the replay's own burst raised is one.
     const base = raisedThen[i] && t.lots > one ? 1 : t.lots / one;
     return {
-      from, until, base, burst: raised[i]!,
+      from, until, base, burst: raisedLots[i]!,
       marginLot: fundsRequiredPerContract({ spot: o.spot && o.spot > 0 ? o.spot : t.strike, premium: t.entry, leverage }),
       netLot: t.net_inr / USDINR / t.lots,
     };
   });
   const at = (n: number, withBurst: boolean) => {
-    const lots = (e: (typeof each)[number]) => (withBurst && e.burst && rule ? Math.max(e.base * n, rule.lots) : e.base * n);
+    const lots = (e: (typeof each)[number]) => (withBurst && e.burst > 0 ? Math.max(e.base * n, e.burst) : e.base * n);
     return {
       peak: busiest(each.map((e) => ({ from: e.from, until: e.until, usd: e.marginLot * lots(e) }))),
       net: each.reduce((t, e) => t + e.netLot * lots(e), 0),

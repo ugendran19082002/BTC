@@ -20,16 +20,18 @@ import { LOT_DAYS, lotDayAt, type LotDay } from './weekday-lots.js';
  * cut down. A setting kept without it reads as every day.
  *
  * `pm` (owner, 22 Dec 2026: "update but afternoon ku high and medium venum"): a second window later in the day, `from` to
- * before `until` (IST), with the same count, minutes and lots. In the slow-off replay of 13 Oct-22 Dec, 13:00-14:00 was the
- * only hour that lost and 14:00-16:15 added +887 (High) / +911 (Medium) for no extra loss to speak of. Absent or null: none.
+ * before `until` (IST). In the slow-off replay of 13 Oct-22 Dec, 13:00-14:00 was the only hour that lost and 14:00-16:15
+ * at the same count added +887 (High) / +911 (Medium) for no extra loss to speak of. Absent or null: none.
+ * Its own count, minutes and lots (owner, 22 Dec 2026: "morning vera afternoon vera"): Medium's morning went to 25 in 15
+ * minutes while its afternoon stays at the tested 11 in 2. A window kept without them reads as the morning's.
  */
-export type ClusterPm = { from: string; until: string };
+export type ClusterPm = { from: string; until: string; count: number; minutes: number; lots: number };
 export type ClusterLots = { on: boolean; count: number; minutes: number; lots: number; until: string; days: LotDay[]; pm?: ClusterPm | null };
 export const CLUSTER_LOTS_KEY = 'signal_cluster_lots';
 /** The tested rule (owner, 21 Dec 2026), off until switched on. */
 export const CLUSTER_LOTS_DEFAULT: ClusterLots = { on: false, count: 11, minutes: 2, lots: 2, until: '13:00', days: [...LOT_DAYS] };
 /** The afternoon window as tested (22 Dec 2026). */
-export const CLUSTER_PM_TESTED: ClusterPm = { from: '14:00', until: '16:15' };
+export const CLUSTER_PM_TESTED = { from: '14:00', until: '16:15' } as const;
 export const CLUSTER_LOTS_MAX = 10;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 const whole = (n: unknown, lo: number, hi: number): n is number => typeof n === 'number' && Number.isInteger(n) && n >= lo && n <= hi;
@@ -53,6 +55,11 @@ export function clusterLotsProblems(x: unknown): string[] {
     if (typeof p !== 'object' || typeof p.from !== 'string' || !HHMM.test(p.from) || typeof p.until !== 'string' || !HHMM.test(p.until)) bad.push('The afternoon window is two times, HH:MM.');
     else if (minutesOfHhmm(p.from) >= minutesOfHhmm(p.until)) bad.push('The afternoon window starts before it ends.');
     else if (typeof v.until === 'string' && HHMM.test(v.until) && minutesOfHhmm(p.from) < minutesOfHhmm(v.until)) bad.push(`The afternoon window starts at or after ${v.until}.`);
+    if (typeof p === 'object') {
+      if (p.count !== undefined && !whole(p.count, 2, 200)) bad.push('The afternoon count of sales is a whole number, 2 to 200.');
+      if (p.minutes !== undefined && !whole(p.minutes, 1, 30)) bad.push('The afternoon minutes are a whole number, 1 to 30.');
+      if (p.lots !== undefined && !whole(p.lots, 2, CLUSTER_LOTS_MAX)) bad.push(`The afternoon lots are a whole number, 2 to ${CLUSTER_LOTS_MAX}.`);
+    }
   }
   return bad;
 }
@@ -61,7 +68,7 @@ export const keptClusterLots = (v: ClusterLots): ClusterLots => ({
   on: v.on, count: v.count, minutes: v.minutes, lots: v.lots, until: v.until,
   days: v.days ? LOT_DAYS.filter((d) => v.days.includes(d)) : [...LOT_DAYS],
   // Left out where there is none, so a setting kept before the window reads (and fingerprints a saved replay) as it did.
-  ...(v.pm ? { pm: { from: v.pm.from, until: v.pm.until } } : {}),
+  ...(v.pm ? { pm: { from: v.pm.from, until: v.pm.until, count: v.pm.count ?? v.count, minutes: v.pm.minutes ?? v.minutes, lots: v.pm.lots ?? v.lots } } : {}),
 });
 /** A kept setting, read: anything that will not read is off. */
 export function parseClusterLots(raw: string | null | undefined): ClusterLots {
@@ -74,12 +81,27 @@ export function parseClusterLots(raw: string | null | undefined): ClusterLots {
   }
 }
 export function minutesOfHhmm(hhmm: string): number { return Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5)); }
-/** The rule's hours as IST minutes, for the replay and the Calculator: before `until`, or within `pm` (from, until). */
-export type ClusterMinutes = { until: number; pm: { from: number; until: number } | null };
-export const clusterMinutes = (s: Pick<ClusterLots, 'until' | 'pm'>): ClusterMinutes => ({
-  until: minutesOfHhmm(s.until), pm: s.pm ? { from: minutesOfHhmm(s.pm.from), until: minutesOfHhmm(s.pm.until) } : null,
-});
-export const inClusterMinutes = (m: ClusterMinutes, istMin: number) => istMin < m.until || (m.pm !== null && istMin >= m.pm.from && istMin < m.pm.until);
+/** One window's burst: `count` or more sales on a side in `minutes`, at `lots` lots. */
+export type ClusterWindow = { count: number; minutes: number; lots: number };
+/**
+ * The rule's windows as IST minutes, for the replay and the Calculator: the morning before `until`, the afternoon within
+ * `pm` (from, until), each with its own count, minutes and lots.
+ */
+export type ClusterMinutes = ClusterWindow & { until: number; pm: (ClusterWindow & { from: number; until: number }) | null };
+export const clusterMinutes = (s: ClusterLots): ClusterMinutes => {
+  const k = keptClusterLots(s);
+  return {
+    count: k.count, minutes: k.minutes, lots: k.lots, until: minutesOfHhmm(k.until),
+    pm: k.pm ? { count: k.pm.count, minutes: k.pm.minutes, lots: k.pm.lots, from: minutesOfHhmm(k.pm.from), until: minutesOfHhmm(k.pm.until) } : null,
+  };
+};
+/** The window an IST minute is in, or null outside both. */
+export function clusterWindowAt(m: ClusterMinutes, istMin: number): ClusterWindow | null {
+  if (istMin < m.until) return { count: m.count, minutes: m.minutes, lots: m.lots };
+  if (m.pm && istMin >= m.pm.from && istMin < m.pm.until) return { count: m.pm.count, minutes: m.pm.minutes, lots: m.pm.lots };
+  return null;
+}
+export const inClusterMinutes = (m: ClusterMinutes, istMin: number) => clusterWindowAt(m, istMin) !== null;
 /** Within the rule's hours: from the day's start (IST midnight) to before `until`, and the afternoon window where it has one. */
 export const clusterHours = (s: ClusterLots, istMin: number) => inClusterMinutes(clusterMinutes(s), istMin);
 /** One of the rule's days (IST weekday). */
@@ -108,13 +130,16 @@ export class ClusterLog {
 
 /**
  * The lots a sale takes by the rule, before the margin is asked: null where it is off, not one of its days, outside its hours, short of the
- * count, or the sale's own lots are already as many. `before` is the side's sales in the window, this one not counted.
+ * count, or the sale's own lots are already as many. `before` is the side's sales in the window's minutes, this one not
+ * counted: a count (the window's minutes are the caller's) or asked for the minutes of the window the moment is in.
  */
-export function clusterLotsFor(s: ClusterLots, before: number, at: number, own: number): { lots: number; why: string } | null {
-  if (!s.on || !clusterDayOn(s, lotDayAt(at)) || !clusterHours(s, istMinutes(at))) return null;
-  const n = before + 1;
-  if (n < s.count || own >= s.lots) return null;
-  return { lots: s.lots, why: `sell burst: ${n} sales on this side in ${s.minutes} min (${s.count}+) → ${s.lots} lots` };
+export function clusterLotsFor(s: ClusterLots, before: number | ((minutes: number) => number), at: number, own: number): { lots: number; why: string } | null {
+  if (!s.on || !clusterDayOn(s, lotDayAt(at))) return null;
+  const w = clusterWindowAt(clusterMinutes(s), istMinutes(at));
+  if (!w) return null;
+  const n = (typeof before === 'function' ? before(w.minutes) : before) + 1;
+  if (n < w.count || own >= w.lots) return null;
+  return { lots: w.lots, why: `sell burst: ${n} sales on this side in ${w.minutes} min (${w.count}+) → ${w.lots} lots` };
 }
 
 /** Why the extra lots are not sold: the free margin short of what they hold. Null: they fit. Unknown free margin: not sold. */

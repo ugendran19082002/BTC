@@ -1099,7 +1099,7 @@ export class StrategyRunner {
      * rule's lots, where the free margin holds the extra ones; else at its own, and the line says why.
      */
     const burstRule = action === 'sell' ? parseClusterLots(accountSetting(svc.settings, CLUSTER_LOTS_KEY, svc.accountId)) : null;
-    const burst = burstRule ? clusterLotsFor(burstRule, this.clusterLog.count(svc.accountId, leg, now, burstRule.minutes), now, chosen.lots) : null;
+    const burst = burstRule ? clusterLotsFor(burstRule, (minutes) => this.clusterLog.count(svc.accountId, leg, now, minutes), now, chosen.lots) : null;
     let burstWords = '';
     if (burst) {
       // Free margin: Delta's wallet (`available`); an exchange without one (paper), its balance, which is what is free.

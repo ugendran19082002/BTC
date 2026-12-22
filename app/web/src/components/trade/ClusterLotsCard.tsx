@@ -17,7 +17,10 @@ const COUNTS = [5, 8, 11, 15, 20] as const;
 const MINUTES = [1, 2, 3, 5] as const;
 const LOTS = [2, 3] as const;
 const UNTIL = ['11:00', '12:00', '13:00', '14:00'] as const;
-/** The afternoon window (owner, 22 Dec 2026: "afternoon ku high and medium venum"): tested 14:00 to 16:15. */
+/**
+ * The afternoon window (owner, 22 Dec 2026: "afternoon ku high and medium venum"): tested 14:00 to 16:15 at the morning's
+ * count. Its own count, minutes and lots ("morning vera afternoon vera"): switched on, it starts at the morning's.
+ */
 const PM_FROM = ['13:00', '14:00', '15:00'] as const;
 const PM_UNTIL = ['15:00', '16:00', '16:15'] as const;
 const PM_TESTED = { from: '14:00', until: '16:15' } as const;
@@ -40,7 +43,7 @@ export function daysWord(days: readonly LotDay[]): string {
   const names = LOT_DAY_ROWS.filter(([d]) => days.includes(d)).map(([, n]) => n);
   return names.length === 1 ? `${names[0]} only` : names.map((n) => n.slice(0, 3)).join(', ');
 }
-const same = (a: ClusterLotsSetting, b: ClusterLotsSetting) => a.on === b.on && a.count === b.count && a.minutes === b.minutes && a.lots === b.lots && a.until === b.until && sameDays(a.days, b.days) && (a.pm?.from ?? null) === (b.pm?.from ?? null) && (a.pm?.until ?? null) === (b.pm?.until ?? null);
+const same = (a: ClusterLotsSetting, b: ClusterLotsSetting) => a.on === b.on && a.count === b.count && a.minutes === b.minutes && a.lots === b.lots && a.until === b.until && sameDays(a.days, b.days) && JSON.stringify(a.pm ?? null) === JSON.stringify(b.pm ?? null);
 const TESTED = { count: 11, minutes: 2, lots: 2, until: '13:00' };
 const isTested = (s: ClusterLotsSetting) => s.count === TESTED.count && s.minutes === TESTED.minutes && s.lots === TESTED.lots && s.until === TESTED.until && sameDays(s.days, WEEK);
 
@@ -80,7 +83,7 @@ export function ClusterLotsCard({ several = false }: { several?: boolean }) {
       <Switch
         label="Sell burst lots" checked={draft.on} onCheckedChange={(v) => set({ on: v })}
         description={draft.on
-          ? `A sale that comes as the ${draft.count}th or later on the same side (CE or PE) within ${draft.minutes} min, before ${draft.until}${draft.pm ? ` or from ${draft.pm.from} to ${draft.pm.until}` : ''}, on ${daysWord(draft.days)}, is sold at ${lotsWord(draft.lots)} -- only where the free margin holds the extra lots; else at its own. Strike, exits and caps stay the same.`
+          ? `A sale that comes as the ${draft.count}th or later on the same side (CE or PE) within ${draft.minutes} min, before ${draft.until}, on ${daysWord(draft.days)}, is sold at ${lotsWord(draft.lots)}${draft.pm ? `; from ${draft.pm.from} to ${draft.pm.until}, the ${draft.pm.count}th or later within ${draft.pm.minutes} min at ${lotsWord(draft.pm.lots)}` : ''} -- only where the free margin holds the extra lots; else at its own. Strike, exits and caps stay the same.`
           : 'Off: every sale at its own lots, burst or not.'}
       />
       {draft.on && (
@@ -90,13 +93,16 @@ export function ClusterLotsCard({ several = false }: { several?: boolean }) {
           <Chips<number> label="Lots in a burst" value={draft.lots} choices={LOTS} word={(c) => String(c)} onPick={(lots) => set({ lots })} custom={BURST_CUSTOM.lots} />
           <Chips<string> label="Until" value={draft.until} choices={withOwn(UNTIL, draft.until)} word={(c) => c} onPick={(until) => set({ until })} />
           <Switch
-            label="Afternoon window" checked={!!draft.pm} onCheckedChange={(v) => set({ pm: v ? { ...PM_TESTED } : null })}
-            description={draft.pm ? `Also from ${draft.pm.from} to ${draft.pm.until}, with the same count, minutes and lots.` : `Off: no burst lots after ${draft.until}.`}
+            label="Afternoon window" checked={!!draft.pm} onCheckedChange={(v) => set({ pm: v ? { ...PM_TESTED, count: draft.count, minutes: draft.minutes, lots: draft.lots } : null })}
+            description={draft.pm ? `Also from ${draft.pm.from} to ${draft.pm.until}: ${draft.pm.count}+ sales within ${draft.pm.minutes} min at ${lotsWord(draft.pm.lots)}, apart from the morning's.` : `Off: no burst lots after ${draft.until}.`}
           />
           {draft.pm && (
             <>
               <Chips<string> label="From" value={draft.pm.from} choices={withOwn(PM_FROM, draft.pm.from)} word={(c) => c} onPick={(from) => set({ pm: { ...draft.pm!, from } })} />
               <Chips<string> label="To" value={draft.pm.until} choices={withOwn(PM_UNTIL, draft.pm.until)} word={(c) => c} onPick={(until) => set({ pm: { ...draft.pm!, until } })} />
+              <Chips<number> label="Afternoon sales" value={draft.pm.count} choices={COUNTS} word={(c) => `${c}+`} onPick={(count) => set({ pm: { ...draft.pm!, count } })} custom={BURST_CUSTOM.count} />
+              <Chips<number> label="Afternoon within" value={draft.pm.minutes} choices={MINUTES} word={(c) => `${c} min`} onPick={(minutes) => set({ pm: { ...draft.pm!, minutes } })} custom={BURST_CUSTOM.minutes} />
+              <Chips<number> label="Afternoon lots" value={draft.pm.lots} choices={LOTS} word={(c) => String(c)} onPick={(lots) => set({ pm: { ...draft.pm!, lots } })} custom={BURST_CUSTOM.lots} />
             </>
           )}
           <div className="flex flex-wrap items-center gap-2">

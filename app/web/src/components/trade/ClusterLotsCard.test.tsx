@@ -54,14 +54,15 @@ describe('Sell burst lots', () => {
     fireEvent.click(pm);
     expect(row('From').getByRole('button', { name: '14:00' })).toHaveAttribute('aria-pressed', 'true');
     expect(row('To').getByRole('button', { name: '16:15' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/before 13:00 or from 14:00 to 16:15, on every day/)).toBeInTheDocument();
+    expect(screen.getByText(/before 13:00, on every day, is sold at 2 lots; from 14:00 to 16:15, the 11th or later within 2 min at 2 lots/)).toBeInTheDocument();
+    fireEvent.click(row('Afternoon sales').getByRole('button', { name: '20+' }));
     fireEvent.click(row('To').getByRole('button', { name: '16:00' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: WEEK, pm: { from: '14:00', until: '16:00' } }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: WEEK, pm: { from: '14:00', until: '16:00', count: 20, minutes: 2, lots: 2 } }));
   });
 
   it('a kept afternoon window shows on; switched off it is saved as none', async () => {
-    getClusterLots.mockResolvedValue({ setting: { ...OFF, on: true, pm: { from: '14:00', until: '16:15' } }, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
+    getClusterLots.mockResolvedValue({ setting: { ...OFF, on: true, pm: { from: '14:00', until: '16:15', count: 11, minutes: 2, lots: 2 } }, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
     render(<ClusterLotsCard />);
     const pm = await screen.findByRole('switch', { name: /^Afternoon window/ });
     expect(pm).toHaveAttribute('aria-checked', 'true');
