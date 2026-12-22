@@ -45,6 +45,32 @@ describe('Sell burst lots', () => {
     await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '14:00', days: WEEK }));
   });
 
+  it('[critical] the afternoon window (owner, 22 Dec 2026: "afternoon ku high and medium venum"): off unless kept; on at the tested 14:00 to 16:15; times a tap each; saved with the rule', async () => {
+    getClusterLots.mockResolvedValue({ setting: { ...OFF, on: true }, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
+    render(<ClusterLotsCard />);
+    const pm = await screen.findByRole('switch', { name: /^Afternoon window/ });
+    expect(pm).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByRole('group', { name: 'From' })).toBeNull();
+    fireEvent.click(pm);
+    expect(row('From').getByRole('button', { name: '14:00' })).toHaveAttribute('aria-pressed', 'true');
+    expect(row('To').getByRole('button', { name: '16:15' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/before 13:00 or from 14:00 to 16:15, on every day/)).toBeInTheDocument();
+    fireEvent.click(row('To').getByRole('button', { name: '16:00' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: WEEK, pm: { from: '14:00', until: '16:00' } }));
+  });
+
+  it('a kept afternoon window shows on; switched off it is saved as none', async () => {
+    getClusterLots.mockResolvedValue({ setting: { ...OFF, on: true, pm: { from: '14:00', until: '16:15' } }, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
+    render(<ClusterLotsCard />);
+    const pm = await screen.findByRole('switch', { name: /^Afternoon window/ });
+    expect(pm).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    fireEvent.click(pm);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: WEEK, pm: null }));
+  });
+
   it('[critical] days (owner, 21 Dec 2026: "days select"): all seven on by default; a tap takes one off, the last cannot go; quick picks; saved in week order', async () => {
     render(<ClusterLotsCard />);
     fireEvent.click(await screen.findByRole('switch', { name: /^Sell burst lots/ }));
