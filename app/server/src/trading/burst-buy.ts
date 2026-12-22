@@ -45,6 +45,12 @@ export const BURST_FILL_MS = 30_000;
 export const BURST_CHASE_TRIES = 2;
 export const BURST_CHASE_MS = 120_000;
 export const BURST_CHASE_MAX = 0.10;
+/** Buy at once (`BurstBuy.fast`, 22 Dec 2026): the limit over the offer, and the most over the first offer it is chased to. */
+export const BURST_FAST_SLIP = 0.05;
+export const BURST_FAST_CHASE_MAX = 0.15;
+/** A rule's limit over the offer and its chase line over the first offer. */
+export const burstPricing = (s: Pick<BurstBuy, 'fast'> | null | undefined) =>
+  s?.fast === true ? { slip: BURST_FAST_SLIP, chaseMax: BURST_FAST_CHASE_MAX } : { slip: BURST_SLIP, chaseMax: BURST_CHASE_MAX };
 /** No buy sent again in the session's last minutes. */
 export const BURST_CHASE_END_MS = 5 * 60_000;
 /** A live row whose close has not finished in this long is asked to close again. */
@@ -167,7 +173,7 @@ export type BurstRow = {
 /** What the watcher needs of an account's desk for a live row. */
 export type BurstDesk = {
   /** Buy one row: the trade's id, or why it was refused. */
-  place: (x: { symbol: string; side: 'CE' | 'PE'; strike: number; expiryTs: number; lots: number; limitPrice: number; name: string; capPrice?: number }) => Promise<{ ok: true; tradeId: string } | { ok: false; why: string }>;
+  place: (x: { symbol: string; side: 'CE' | 'PE'; strike: number; expiryTs: number; lots: number; limitPrice: number; name: string; capPrice?: number; slip?: number }) => Promise<{ ok: true; tradeId: string } | { ok: false; why: string }>;
   /** Sell the row's whole trade at the market (the desk's close). */
   close: (tradeId: string, why: string) => Promise<unknown>;
   /** The trade as the desk has it now; null when unknown. */
@@ -276,6 +282,8 @@ export class BurstWatch {
     if (!on) return;
     const r = this.counter.note(at, side, on);
     if (!r.trigger) return;
+    // Buy at once (`BurstBuy.fast`): now, on the book's newest look.
+    if (on.fast === true) { void this.buy(side, at, r.hits, this.d.now()).catch(() => undefined); return; }
     // The minute's first 10-second look is on the record by then.
     const t = setTimeout(() => {
       this.pending.delete(t);
@@ -323,8 +331,9 @@ export class BurstWatch {
         const lots = sizedLots(l.lots, pct);
         if (lots <= 0) { await insert({ ...row, status: 'skipped', lots: 0, leg, skipWhy: `lots by time: ${pct}% of ${l.lots} lots at this time is none` }); continue; }
         if (!desk) { await insert({ ...row, status: 'open', lots, leg }); continue; }
+        const px = burstPricing(s);
         const r = await desk.place({
-          symbol: k.symbol, side, strike, expiryTs: expiryOf(contract), lots, limitPrice: k.ask! * (1 + BURST_SLIP), capPrice: k.ask! * (1 + BURST_CHASE_MAX),
+          symbol: k.symbol, side, strike, expiryTs: expiryOf(contract), lots, limitPrice: k.ask! * (1 + px.slip), capPrice: k.ask! * (1 + px.chaseMax), slip: px.slip,
           name: `Burst buy ${side} row ${i + 1}/${s.legs.length}`,
         }).catch((e: Error): { ok: false; why: string } => ({ ok: false, why: e.message }));
         if (r.ok) await insert({ ...row, status: 'open', lots, leg, tradeId: r.tradeId });
@@ -422,7 +431,8 @@ export class BurstWatch {
       const chase = await this.chase(o, desk);
       if (chase === 'over' || chase === 'capped') {
         const tries = Number(o.chases ?? 0);
-        const capped = chase === 'capped' ? ` — the offer stayed over ${+(o.entry * (1 + BURST_CHASE_MAX)).toFixed(2)} (first offer + ${BURST_CHASE_MAX * 100}%) for ${BURST_CHASE_MS / 60_000} min: not chased past it` : '';
+        const line = burstPricing(o.setting).chaseMax;
+        const capped = chase === 'capped' ? ` — the offer stayed over ${+(o.entry * (1 + line)).toFixed(2)} (first offer + ${Math.round(line * 100)}%) for ${BURST_CHASE_MS / 60_000} min: not chased past it` : '';
         await query("UPDATE burst_buys SET status = 'skipped', skip_why = $2 WHERE id = $1",
           [o.id, `not filled on Delta${t.note ? `: ${t.note}` : ''}${tries ? ` (sent again ${tries}×)` : ''}${capped}`]);
       }
@@ -473,14 +483,15 @@ export class BurstWatch {
     if (now >= Number(o.end_at) - BURST_CHASE_END_MS) return 'over';
     const late = now - Number(o.entry_at) > BURST_CHASE_MS;
     const q = (await this.d.book(now).catch(() => [] as BookRow[])).find((b) => b.symbol === o.symbol);
-    const cap = o.entry * (1 + BURST_CHASE_MAX);
+    const px = burstPricing(o.setting);
+    const cap = o.entry * (1 + px.chaseMax);
     if (!q || q.ask === null || q.ask === undefined) return late ? 'over' : 'wait';
     if (q.ask > cap) return late ? 'capped' : 'wait';
     if (late) return 'over';
     const contract = o.symbol.split('-')[3]!;
     const r = await desk.place({
       symbol: o.symbol, side: o.side, strike: Number(o.strike), expiryTs: expiryOf(contract), lots: o.lots,
-      limitPrice: Math.min(q.ask * (1 + BURST_SLIP), cap), capPrice: cap,
+      limitPrice: Math.min(q.ask * (1 + px.slip), cap), capPrice: cap, slip: px.slip,
       name: `Burst buy ${o.side} row ${o.leg ?? 1}/${o.legs ?? 1} (again ${tries + 1})`,
     }).catch((e: Error): { ok: false; why: string } => ({ ok: false, why: e.message }));
     if (!r.ok) return 'over';

@@ -414,6 +414,11 @@ export type BurstBuySetting = {
   /** The first burst a side only (16 Dec 2026): a side's second trigger of this rule in a session is not bought. Missing or false: off. */
   firstOnly?: boolean;
   /**
+   * Buy at once (22 Dec 2026): sent the moment the burst is counted, at the offer + 5%, chased to the first offer + 15%.
+   * Missing or false: off (the next minute, + 2%, chased to + 10%).
+   */
+  fast?: boolean;
+  /**
    * Lots by time of day (16 Dec 2026): the rows' lots at the band's % for a buy before its `until` (IST); the last band
    * (`until` null) to the session's end. Missing or null: the rows' lots always.
    */

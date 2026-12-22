@@ -31,6 +31,8 @@ type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 
   /** The late trail: on, from (HH:MM), % under the best since then. Optional: a draft from before it reads as off. */
   late?: { on: boolean; at: string; pct: string };
   firstOnly?: boolean;
+  /** Buy at once (22 Dec 2026). Optional: a draft from before it reads as off. */
+  fast?: boolean;
   /** Lots by time of day: on, and its bands (the last one's `until` blank: to the session's end). */
   size?: SizeDraft;
   /** The first buy, HH:MM; blank: from the session's start. Optional: a draft from before it reads as blank. */
@@ -47,7 +49,7 @@ const toDraft = (s: BurstBuySetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null), volMax: str(s.volMax ?? null),
   move15Max: str(s.move15Max ?? null), ivMax: str(s.ivMax ?? null),
   delta: String(s.delta), lastEntry: s.lastEntry, legs: s.legs.map(toLeg),
-  late: { on: !!s.lateTrail, at: s.lateTrail?.at ?? LATE_AT, pct: String(s.lateTrail?.pct ?? LATE_PCT) }, firstOnly: s.firstOnly === true,
+  late: { on: !!s.lateTrail, at: s.lateTrail?.at ?? LATE_AT, pct: String(s.lateTrail?.pct ?? LATE_PCT) }, firstOnly: s.firstOnly === true, fast: s.fast === true,
   size: sizeDraftOf(s.sizeByTime, SIZE_BANDS),
   firstEntry: s.firstEntry ?? '',
 });
@@ -119,7 +121,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
       on: d.on, mode: d.mode, hits: n(d.hits), windowMin: n(d.windowMin), rearmMin: n(d.rearmMin), flowMax: blank(d.flowMax) ? null : n(d.flowMax),
       blowMax: blank(d.blowMax) ? null : n(d.blowMax), moveMax: blank(d.moveMax) ? null : n(d.moveMax), volMax: blank(d.volMax) ? null : n(d.volMax),
       move15Max: blank(move15) ? null : n(move15), ivMax: blank(iv) ? null : n(iv),
-      ...(d.late?.on ? { lateTrail: { at: d.late.at, pct: n(d.late.pct) } } : {}), ...(d.firstOnly ? { firstOnly: true } : {}),
+      ...(d.late?.on ? { lateTrail: { at: d.late.at, pct: n(d.late.pct) } } : {}), ...(d.firstOnly ? { firstOnly: true } : {}), ...(d.fast ? { fast: true } : {}),
       ...(size?.bands ? { sizeByTime: size.bands } : {}),
       delta: n(d.delta), legs, lastEntry: d.lastEntry, ...(first ? { firstEntry: first } : {}),
     },
@@ -145,7 +147,7 @@ export const burstBuyWords = (s: BurstBuySetting) => {
   const total = s.legs.reduce((t, l) => t + l.lots, 0);
   const own = s.legs.some((l) => l.accounts?.length);
   return `When ${s.hits} of the desk's sales on one side (all accounts together) are stopped out or BTC-move exited within ${s.windowMin} min${s.flowMax === null ? '' : ` and the flow is calm (under ${s.flowMax})`}${s.blowMax == null ? '' : ` and the side is not blown up (its 07:00 delta-0.14 strike up ${s.blowMax}% or less)`}${s.moveMax == null ? '' : ` and BTC has not already moved over ${s.moveMax}% toward the side in the last 4 hours`}${s.volMax == null ? '' : ` and the last 15 minutes' volume is not over ${s.volMax}× its 4-hour normal`}${s.move15Max == null ? '' : ` and BTC has not already moved over ${s.move15Max}% toward the side in the last 15 minutes`}${s.ivMax == null ? '' : ` and the at-the-money IV is not over ${s.ivMax}%`}, ` +
-    `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, at the offer${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
+    `buy that side on ${own ? 'each row\'s accounts' : 'every account'}: ${total} lots ${own ? 'in the rows' : 'each'} at delta ${s.delta}, ${s.fast ? 'at once, at the offer + 5% (chased to + 15%)' : 'at the next minute, at the offer + 2% (chased to + 10%)'}${s.mode === 'live' ? ' — a real order on Delta' : ''}. ` +
     `Each row sold on its own at the first of its target, stop, time or the session's end. Same side again after ${s.rearmMin} min; ${s.firstEntry ? `no buy before ${s.firstEntry} or ` : 'no buy '}from ${s.lastEntry}.` +
     `${s.lateTrail ? ` From ${s.lateTrail.at}, a row still held is sold ${s.lateTrail.pct}% under its best bid since then.` : ''}` +
     `${s.firstOnly ? ' Only the first burst a side in a session is bought.' : ''}` +
@@ -412,7 +414,7 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
         <Segments label="Burst buy mode" value={draft.mode} options={[['paper', 'Paper'], ['live', 'Live', true]]} onChange={(m) => set({ mode: m })} />
         <p className={cn('m-0 min-w-[220px] flex-1 rounded-md px-2.5 py-1.5 text-[11.5px] leading-snug', live ? 'bg-[var(--down-bg)] text-[var(--down)]' : 'bg-[var(--line-soft)] text-muted-foreground')}>
           {live
-            ? 'Live: each row is a real buy order on Delta at the offer (+2%, 30 s to fill), sold at the market at its exit. Real money.'
+            ? 'Live: each row is a real buy order on Delta at the offer (+2%, or +5% with Buy at once; 30 s to fill), sold at the market at its exit. Real money.'
             : 'Paper: each buy is priced on the 10-second book and followed to its exit. No order is sent to Delta.'}
         </p>
       </div>
@@ -467,6 +469,14 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
                   <Field who={who} label="Under the best" name="Late trail %" step={5} unit="%" value={draft.late.pct} onChange={(v) => set({ late: { ...draft.late!, pct: v } })} />
                 </div>
               )}
+            </Section>
+            <Section title="Buying">
+              <Switch
+                label="Buy at once" checked={draft.fast === true} onCheckedChange={(v) => set({ fast: v })} className="py-0"
+                description={draft.fast
+                  ? 'On: sent the moment the burst is counted, at the offer + 5%, chased to + 15% -- the price has no time to run.'
+                  : 'Off: sent at the next minute, at the offer + 2%, chased to + 10%. (22 Dec 10:56: 48 s late, paid + 10%. 10-second book, 27 bursts: at once 27 of 27 bought, worst + 7.4%; next minute 26 of 27, worst + 13.4%.)'}
+              />
             </Section>
             <Section title="Repeats">
               <Switch

@@ -122,6 +122,15 @@ export type BurstBuy = {
    */
   firstOnly?: boolean;
   /**
+   * Buy at once (owner, 22 Dec 2026: "jump aaka thaduka ... buy edukama poria kudathu -- build pannu"): the buy is sent the
+   * moment the burst is counted (the 10-second book's newest look), not at the next minute, at the offer + 5% and chased to
+   * the first offer + 15% (`BURST_FAST_SLIP`, `BURST_FAST_CHASE_MAX`). On 22 Dec 10:56:27 the next-minute order went out at
+   * 10:57:15 and filled at the first offer + 10% (the put ran with BTC −116 pts in 30 s). The 10-second book, 27 bursts 30 Nov
+   * – 22 Dec: next minute + 2% / 10%: 26 bought, 1 missed, worst +13.4% over the burst's offer; at once + 5% / 15%: 27 of 27,
+   * worst +7.4%, on average ₹5 more a buy an account. Missing or false: off (the next minute, + 2% / 10%, as before).
+   */
+  fast?: boolean;
+  /**
    * Lots by time of day (owner, 16 Dec 2026: "150 before 11:00, 100 to 14:00, 50 after ... update ui backend db"): each
    * row's lots × the band's % at the buy -- the first band whose `until` (IST, on the session's last day) is still ahead;
    * the last band (`until` null) to the session's end. Rounded to whole lots; a row at 0 is not bought. The replay, 13 Oct
@@ -246,6 +255,7 @@ export function burstBuyProblems(raw: unknown): string[] {
     if (!num(lt.pct, 5, 95)) bad.push('The late trail is 5% to 95% under the best bid.');
   }
   if (v.firstOnly !== undefined && typeof v.firstOnly !== 'boolean') bad.push('First burst a side only is on or off.');
+  if (v.fast !== undefined && typeof v.fast !== 'boolean') bad.push('Buy at once is on or off.');
   bad.push(...sizeBandProblems(v.sizeByTime));
   if (!num(v.delta, 0.1, 0.95)) bad.push('The delta is 0.10 to 0.95.');
   if (!Array.isArray(v.legs) || v.legs.length < 1 || v.legs.length > BURST_LEGS_MAX) bad.push(`1 to ${BURST_LEGS_MAX} exit rows.`);
@@ -267,6 +277,7 @@ export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
   return {
     on: v.on, mode: v.mode === 'live' ? 'live' : 'paper', hits: v.hits, windowMin: v.windowMin, rearmMin: v.rearmMin, flowMax: v.flowMax, blowMax: v.blowMax ?? null, moveMax: v.moveMax ?? null, volMax: v.volMax ?? null, move15Max: v.move15Max ?? null, ivMax: v.ivMax ?? null,
     ...(v.lateTrail ? { lateTrail: { at: v.lateTrail.at, pct: v.lateTrail.pct } } : {}), ...(v.firstOnly === true ? { firstOnly: true } : {}),
+    ...(v.fast === true ? { fast: true } : {}),
     ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}), delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,

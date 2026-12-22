@@ -87,7 +87,7 @@ describe('Burst buy', () => {
     render(<BurstBuyCard />);
     await turnOn();
     fireEvent.click(screen.getByRole('radio', { name: 'Live' }));
-    expect(screen.getByText(/real buy order on Delta at the offer \(\+2%, 30 s to fill\).*Real money/)).toBeInTheDocument();
+    expect(screen.getByText(/real buy order on Delta at the offer \(\+2%, or \+5% with Buy at once; 30 s to fill\).*Real money/)).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /^Burst buy \(LIVE\)/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save — live orders' }));
     await waitFor(() => expect(saveBurstBuy).toHaveBeenCalledWith({ ...OFF, on: true, mode: 'live' }));
@@ -273,6 +273,24 @@ describe('Burst buy', () => {
     expect(fromDraft({ ...d, late: { on: true, at: '16:30', pct: '99' } }).why).toBe('The late trail is 5% to 95% under the best bid.');
     expect(fromDraft({ ...d, late: { on: false, at: '16:30', pct: '99' } }).setting).not.toHaveProperty('lateTrail');
     expect(burstBuyWords({ ...off, lateTrail: { at: '16:30', pct: 30 }, firstOnly: true })).toMatch(/From 16:30, a row still held is sold 30% under its best bid since then\. Only the first burst a side in a session is bought\.$/);
+  });
+
+  it('[critical] buy at once (owner, 22 Dec 2026: "jump aaka thaduka"): off by default; on, saved and said in words', async () => {
+    getBurstBuy.mockImplementation(async () => view({ ...OFF, on: true }));
+    render(<BurstBuyCard />);
+    const fast = await screen.findByRole('switch', { name: /Buy at once/ });
+    expect(fast).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/Off: sent at the next minute, at the offer \+ 2%, chased to \+ 10%/)).toBeInTheDocument();
+    fireEvent.click(fast);
+    expect(screen.getByText(/On: sent the moment the burst is counted, at the offer \+ 5%, chased to \+ 15%/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
+    expect(saveBurstBuy.mock.calls[0]![0]).toMatchObject({ fast: true });
+    const d = { on: true, mode: 'paper' as const, hits: '100', windowMin: '5', rearmMin: '30', flowMax: '7', blowMax: '', moveMax: '', volMax: '', delta: '0.7', lastEntry: '17:20', legs: [{ lots: '5', targetPct: '50', stopPct: '40', holdMin: '', move: '', by: '', unit: 'pt' as const, accounts: null }] };
+    const off = fromDraft(d).setting!;
+    expect(off).not.toHaveProperty('fast');
+    expect(burstBuyWords(off)).toMatch(/at the next minute, at the offer \+ 2% \(chased to \+ 10%\)/);
+    expect(burstBuyWords({ ...off, fast: true })).toMatch(/at once, at the offer \+ 5% \(chased to \+ 15%\)/);
   });
 
   it('[critical] lots by time of day (16 Dec 2026): off by default; on, the replay\'s 150 / 100 / 50 bands filled, each saying its lots; saved; bad bands refused', async () => {

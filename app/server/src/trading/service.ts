@@ -704,7 +704,7 @@ export class TradingService {
         const r = await this.place({
           symbol: x.symbol, optionSide: x.side, strike: x.strike, expiryTs: x.expiryTs, lots: x.lots, action: 'buy', origin: 'burst', strategyName: x.name,
           limitPrice: x.limitPrice, timeoutMs: BURST_FILL_MS, marketFallback: false, takeProfitPrice: null, stopPrice: null,
-          ...(x.capPrice !== undefined ? { followCap: x.capPrice, followSlip: BURST_SLIP } : {}),
+          ...(x.capPrice !== undefined ? { followCap: x.capPrice, followSlip: x.slip ?? BURST_SLIP } : {}),
         });
         if (r.ok) return { ok: true, tradeId: r.state.tradeId };
         const failures = r.precheck.ok ? [] : r.precheck.failures;

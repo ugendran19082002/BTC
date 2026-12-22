@@ -809,3 +809,48 @@ test('[critical] live, closed on the desk by anything else (a square off): read 
   w.stop();
   await query('DELETE FROM burst_buys');
 });
+
+test('[critical] buy at once (owner, 22 Dec 2026: "jump aaka thaduka ... buy edukama poria kudathu"): on, the buy goes out the moment the burst is counted, at the offer + 5%, chased to the first offer + 15%; off, at the next minute at + 2% / 10% as before; kept only when on, checked', async () => {
+  assert.equal(B.keptBurstBuy({ ...rule, fast: true }).fast, true);
+  assert.equal('fast' in B.keptBurstBuy({ ...rule, fast: false }), false, 'off: not kept');
+  assert.match(B.burstBuyProblems({ ...rule, fast: 'yes' }).join(' '), /Buy at once is on or off/);
+  assert.deepEqual(W.burstPricing({ fast: true }), { slip: 0.05, chaseMax: 0.15 });
+  assert.deepEqual(W.burstPricing({}), { slip: 0.02, chaseMax: 0.10 });
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const t0 = IST('2026-12-15', '10:00');
+  let now = t0;
+  const placed: { limitPrice: number; capPrice?: number; slip?: number; at: number }[] = [];
+  const desk: import('../../src/trading/burst-buy.js').BurstDesk = {
+    place: async (x) => { placed.push({ limitPrice: x.limitPrice, capPrice: x.capPrice, slip: x.slip, at: now }); return { ok: true, tradeId: `F${placed.length}` }; },
+    close: async () => undefined, trade: async () => null,
+  };
+  let fast = true;
+  const w = W.startBurstWatch({
+    now: () => now, accounts: () => [{ id: 1, rule: { ...rule, mode: 'live' as const, fast } }], desk: () => desk, inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => [],
+  });
+  for (let i = 0; i < 125; i++) { now = t0 + i * 1_000; w.noteClose(now, 'CE', 'stop_loss', null); }
+  for (let k = 0; k < 50 && !placed.length; k++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(placed.length, 1, 'sent at once, no wait for the minute');
+  const p = placed[0]!;
+  assert.deepEqual([+p.limitPrice.toFixed(2), +p.capPrice!.toFixed(2), p.slip, p.at], [105, 115, 0.05, t0 + 124_000]);
+  const [r] = await rows<{ entry_at: string; status: string }>('SELECT entry_at, status FROM burst_buys');
+  assert.deepEqual([Number(r!.entry_at), r!.status], [t0 + 124_000, 'open'], 'bought at the burst, not at the next minute');
+  w.stop();
+  await query('DELETE FROM burst_buys');
+  // Off: nothing sent at the burst (the next minute's timer, as before); by hand at its minute, + 2% / 10%.
+  fast = false; placed.length = 0;
+  const w2 = W.startBurstWatch({
+    now: () => now, accounts: () => [{ id: 1, rule: { ...rule, mode: 'live' as const, fast } }], desk: () => desk, inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => [],
+  });
+  const t1 = t0 + 3_600_000;
+  for (let i = 0; i < 125; i++) { now = t1 + i * 1_000; w2.noteClose(now, 'CE', 'stop_loss', null); }
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(placed.length, 0, 'off: waits for the next minute');
+  w2.stop();
+  await w2.buy('CE', t1 + 124_000, 125, t1 + 180_000);
+  assert.deepEqual([+placed[0]!.limitPrice.toFixed(2), +placed[0]!.capPrice!.toFixed(2), placed[0]!.slip], [102, 110, 0.02]);
+  await query('DELETE FROM burst_buys');
+});
