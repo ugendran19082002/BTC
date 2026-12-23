@@ -535,7 +535,7 @@ export function setReplayBlock(f: ((key: string, at: number, side: 'CE' | 'PE') 
 export function keepReplayTrades(into: { key: string; day: string; t: BtTrade; slow: boolean }[] | null): void { keptTrades = into; slowMarks.clear(); }
 // STUDY copy (8 Dec 2026, owner: "① 1.0% + ② full replay"): NSKIP = {from, to, near, trend} -- skip a sale in [from, to) IST whose
 // own strike is within `near`% of BTC; and (any time) skip a sale while BTC has moved >= `trend`% toward that side over 240 min.
-const studyNs: { from?: string; to?: string | null; near?: number; trend?: number; trendMin?: number; away?: number; awaySide?: 'CE' | 'PE' } | null = process.env.NSKIP ? JSON.parse(process.env.NSKIP) : null;
+const studyNs: { from?: string; to?: string | null; near?: number; trend?: number; trendMin?: number; trendFrom?: string; away?: number; awaySide?: 'CE' | 'PE' } | null = process.env.NSKIP ? JSON.parse(process.env.NSKIP) : null;
 export const studyNsHits = { near: 0, trend: 0 };
 // STUDY copy (9 Dec 2026, owner: "below distance, above distance skip, entry hour based from 7"): DBAND = [{from, to, min?, max?}] --
 // in [from, to) IST skip a sale whose own strike is nearer than `min`% or at/over `max`% from BTC. First matching row applies.
@@ -1021,7 +1021,7 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
       }],
       // STUDY copy (2 Dec 2026, "C: spike-speed"): also skip a sale while BTC has run toward it fast (`setStudySpeed`).
       // Each part leaves its word for the reason count (`noteSkip`); the worker's own block (flow / wipe-out skip) leaves its own.
-      guard: ((g0) => (at: number, side: 'CE' | 'PE') => g0(at, side) || (xBlock ? xBlock.has(Math.floor(at / 60000) + '|' + side) && noteSkip('other') : false) || (replayBlock ? replayBlock(key, at, side) : false) || (studySpeed ? studySpeed(at, side, f) && noteSkip('other') : false) || (studyNs?.trend !== undefined && ((mv) => mv !== null && (side === 'PE' ? -mv : mv) >= studyNs!.trend! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, studyNs!.trendMin ?? 240)))
+      guard: ((g0) => (at: number, side: 'CE' | 'PE') => g0(at, side) || (xBlock ? xBlock.has(Math.floor(at / 60000) + '|' + side) && noteSkip('other') : false) || (replayBlock ? replayBlock(key, at, side) : false) || (studySpeed ? studySpeed(at, side, f) && noteSkip('other') : false) || (studyNs?.trend !== undefined && (!studyNs.trendFrom || new Date(at + 19_800_000).toISOString().slice(11, 16) >= studyNs.trendFrom) && ((mv) => mv !== null && (side === 'PE' ? -mv : mv) >= studyNs!.trend! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, studyNs!.trendMin ?? 240)))
         // STUDY (14 Dec 2026 research): away = skip a sale after BTC ran AWAY from its side by that much in 240 min (a call after a dump, a put after a pump); awaySide: that side only.
         || (studyNs?.away !== undefined && (!studyNs.awaySide || studyNs.awaySide === side) && ((mv) => mv !== null && (side === 'CE' ? -mv : mv) >= studyNs!.away! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, 240))))(guardOf(a.guard, f)),
       pickGuard: (a.guard.bid.on || studyMaxSpread !== null || (a as any).dskip?.on) ? (_at: number, _side: 'CE' | 'PE', row: BoardRow) => {

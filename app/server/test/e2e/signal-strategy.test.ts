@@ -882,6 +882,15 @@ test('[critical] the 4-hour trend guard and the wipe-out skip (12 Dec 2026, off 
     assert.deepEqual(signalReasons('skipped', held.detail), ['trend-guard']);
     await r.onSignal(signal());
     assert.doesNotMatch((await last()).detail, /trend guard/);
+    // From 11:00 (23 Dec 2026): at 10:00 the call sells (the reading's hours are by the real clock, so only its kind is checked).
+    assert.equal((await api('POST', '/api/desk/trend-guard', { ...TREND_GUARD_DEFAULT, on: true, from: '11:00' })).status, 200);
+    assert.equal((await api('GET', '/api/desk/trend-guard')).body.setting.from, '11:00');
+    assert.equal(typeof (await api('GET', '/api/desk/trend-guard')).body.reading.inHours, 'boolean');
+    await r.onSignal(short());
+    assert.doesNotMatch((await last()).detail, /trend guard/);
+    assert.equal((await api('POST', '/api/desk/trend-guard', { ...TREND_GUARD_DEFAULT, on: true, from: '10:00' })).status, 200);
+    await r.onSignal(short());
+    assert.match((await last()).detail, /the trend guard sells no call/);
     // Trend guard off, wipe-out skip on: no puts open (0 of 19) and IV up 4 pts in 30 min -- the put is skipped.
     await api('POST', '/api/desk/trend-guard', TREND_GUARD_DEFAULT);
     assert.equal((await api('POST', '/api/desk/wipe-skip', { ...WIPE_SKIP_DEFAULT, on: true })).status, 200);

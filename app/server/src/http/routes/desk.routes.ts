@@ -25,7 +25,7 @@ import { clusterDayOn, clusterHours } from '../../strategy/cluster-lots.js';
 import { burstRows, burstTotals, burstWatch } from '../../trading/burst-buy.js';
 import { burstSellRows, burstSellTotals, burstSellWatch, spotNow } from '../../trading/burst-sell.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
-import { trendGuardWhy } from '../../strategy/trend-guard.js';
+import { trendGuardHours, trendGuardWhy } from '../../strategy/trend-guard.js';
 import { wipeSkipHours, wipeSkipWhy } from '../../strategy/wipe-skip.js';
 import { perpAtMinutes } from '../../market/perp-minute.js';
 import { atmIvAt } from '../../market/atm-iv.js';
@@ -731,7 +731,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const minute = Math.floor((at - setting.minutes * 60_000) / 60_000) * 60_000;
     const before = (await perpAtMinutes([minute]).catch(() => new Map<number, number>())).get(minute) ?? null;
     const on = { ...setting, on: true };
-    return { setting, reading: { at, perp, before, movePct: perp !== null && before ? ((perp - before) / before) * 100 : null,
+    return { setting, reading: { at, perp, before, movePct: perp !== null && before ? ((perp - before) / before) * 100 : null, inHours: trendGuardHours(setting, istMinutes(at)),
       skipCe: trendGuardWhy(on, 'CE', perp, before) !== null, skipPe: trendGuardWhy(on, 'PE', perp, before) !== null } };
   });
   app.post('/api/desk/trend-guard', async (req, reply) => {

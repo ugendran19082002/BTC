@@ -1,6 +1,6 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TREND_GUARD_DEFAULT, keptTrendGuard, parseTrendGuard, trendGuardProblems, trendGuardWhy, type TrendGuard } from '../../src/strategy/trend-guard.js';
+import { TREND_GUARD_DEFAULT, keptTrendGuard, parseTrendGuard, trendGuardHours, trendGuardProblems, trendGuardWhy, type TrendGuard } from '../../src/strategy/trend-guard.js';
 import { WIPE_SKIP_DEFAULT, keptWipeSkip, parseWipeSkip, wipeSkipHours, wipeSkipProblems, wipeSkipWhy, type WipeReading, type WipeSkip } from '../../src/strategy/wipe-skip.js';
 import { SIGNAL_REASONS, signalReasons } from '../../src/strategy/signal-reasons.js';
 import { closePool } from '../../src/db/pool.js';
@@ -28,6 +28,21 @@ test('[critical] trend guard: off by default (3% over 4 h); refused in words; th
   assert.equal(trendGuardWhy(ON, null, 51_500, 50_000), null, 'not a sale');
   assert.ok(SIGNAL_REASONS.includes('trend-guard'));
   assert.deepEqual(signalReasons('skipped', trendGuardWhy(ON, 'CE', 51_500, 50_000)!), ['trend-guard']);
+});
+
+test('[critical] trend guard From (owner, 23 Dec 2026: "3% from 11:00"): kept, read, refused in words; holds back only from its time', () => {
+  const ON: TrendGuard = { on: true, pct: 3, minutes: 240 };
+  const F: TrendGuard = { ...ON, from: '11:00' };
+  assert.deepEqual(trendGuardProblems(F), []);
+  assert.deepEqual(parseTrendGuard(JSON.stringify(F)), F);
+  assert.deepEqual(parseTrendGuard(JSON.stringify(ON)), ON, 'kept before From: all day, read as it was');
+  assert.deepEqual(keptTrendGuard({ ...ON, from: '00:00' }), ON, 'midnight is all day, left out');
+  for (const t of ['1100', '25:00', 11, '']) assert.match(trendGuardProblems({ ...ON, from: t }).join(' '), /From is a time/, String(t));
+  assert.deepEqual(parseTrendGuard(JSON.stringify({ ...ON, from: 'x' })), TREND_GUARD_DEFAULT);
+  assert.equal(trendGuardHours(ON, m('07:00')), true);
+  assert.equal(trendGuardHours(F, m('10:59')), false);
+  assert.equal(trendGuardHours(F, m('11:00')), true);
+  assert.equal(trendGuardHours(F, m('16:15')), true);
 });
 
 test('[critical] wipe-out skip: off by default; only with the side nearly empty AND quiet volume or IV still jumping', () => {

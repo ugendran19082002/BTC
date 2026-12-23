@@ -32,6 +32,22 @@ describe('4-hour trend guard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(api.saveTrendGuard).toHaveBeenCalledWith({ on: true, pct: 2.5, minutes: 240 }));
   });
+
+  it('[critical] From (owner, 23 Dec 2026: "3% from 11:00"): all day unless kept; a time picked is saved; before it the reading says so', async () => {
+    api.getTrendGuard.mockResolvedValue({ setting: { ...TG, on: true }, reading: { at: 1, perp: 51_600, before: 50_000, movePct: 3.2, skipCe: true, skipPe: false, inHours: true } });
+    const { unmount } = render(<TrendGuardCard />);
+    const from = within(await screen.findByRole('group', { name: 'From' }));
+    expect(from.getByRole('button', { name: 'All day' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(from.getByRole('button', { name: '11:00' }));
+    expect(screen.getByText(/From 11:00: no call .* Before 11:00 every sale goes through/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(api.saveTrendGuard).toHaveBeenCalledWith({ on: true, pct: 3, minutes: 240, from: '11:00' }));
+    unmount();
+    api.getTrendGuard.mockResolvedValue({ setting: { ...TG, on: true, from: '11:00' }, reading: { at: 1, perp: 51_600, before: 50_000, movePct: 3.2, skipCe: true, skipPe: false, inHours: false } });
+    render(<TrendGuardCard />);
+    expect(await screen.findByLabelText('Trend guard now')).toHaveTextContent(/no call · before 11:00: not held back yet/);
+    expect(within(screen.getByRole('group', { name: 'From' })).getByRole('button', { name: '11:00' })).toHaveAttribute('aria-pressed', 'true');
+  });
 });
 
 describe('Wipe-out re-entry skip', () => {

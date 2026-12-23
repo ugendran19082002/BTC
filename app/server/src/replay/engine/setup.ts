@@ -143,7 +143,7 @@ export function envOf(v: AccountValue, q10: boolean): Record<string, string> {
   const env: Record<string, string> = { NOLA: '1', DIST_MINUTE: '1', STUDY_FLOW: '1' };
   if (q10) env.Q10 = '1';
   const tg = parseTrendGuard(rawOf(v, TREND_GUARD_KEY));
-  if (tg.on) env.NSKIP = JSON.stringify({ trend: tg.pct, trendMin: tg.minutes });
+  if (tg.on) env.NSKIP = JSON.stringify({ trend: tg.pct, trendMin: tg.minutes, ...(tg.from ? { trendFrom: tg.from } : {}) });
   const mv = parseMoveExit(rawOf(v, MOVE_EXIT_KEY));
   if (mv.oiSkip?.on) env.MVSKIP = JSON.stringify({ oiOver: mv.oiSkip.pct, oiMin: mv.oiSkip.minutes });
   if (mv.slow?.on) env.SLOWX = JSON.stringify({ pct: mv.slow.pct, minutes: mv.slow.minutes, nearPct: mv.slow.nearPct, from: mv.slow.from ?? '00:00', to: mv.slow.to ?? null, vwap: mv.slow.minute === true });

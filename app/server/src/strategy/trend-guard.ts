@@ -10,8 +10,13 @@
  *
  * Read from the desk's own perp minutes (as the momentum guard reads them); a moment it cannot read holds nothing back.
  * Kept per account (`TREND_GUARD_KEY`); off until switched on. Sales only; open trades are not touched.
+ *
+ * `from` (owner, 23 Dec 2026: "afternoon matum 4h guard ... morning nala premium kedikthu", then "3% from 11:00"): the
+ * guard holds back sales only from this IST time on; before it, it lets them through. Replayed 13 Oct-23 Dec on the live
+ * settings: from 11:00 +₹273 for the same loss (better 4 days, worse 1), keeping 3 Dec and most of 7 Dec; from 13:00
+ * loses 3 Dec. Absent: all day.
  */
-export type TrendGuard = { on: boolean; pct: number; minutes: number };
+export type TrendGuard = { on: boolean; pct: number; minutes: number; from?: string };
 export const TREND_GUARD_KEY = 'signal_trend_guard';
 export const TREND_GUARD_DEFAULT: TrendGuard = { on: false, pct: 3, minutes: 240 };
 
@@ -25,9 +30,14 @@ export function trendGuardProblems(x: unknown): string[] {
   if (typeof v.on !== 'boolean') bad.push('The switch is on or off.');
   if (!num(v.pct, 0.5, 20)) bad.push('The move is 0.5% to 20%.');
   if (!num(v.minutes, 60, 720) || !Number.isInteger(v.minutes)) bad.push('The window is 60 to 720 whole minutes.');
+  if (v.from !== undefined && v.from !== null && (typeof v.from !== 'string' || !HHMM.test(v.from))) bad.push('From is a time, HH:MM.');
   return bad;
 }
-export const keptTrendGuard = (v: TrendGuard): TrendGuard => ({ on: v.on, pct: v.pct, minutes: v.minutes });
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** Only the setting's own fields; `from` left out where it is all day, so a setting kept before it reads as it did. */
+export const keptTrendGuard = (v: TrendGuard): TrendGuard => ({ on: v.on, pct: v.pct, minutes: v.minutes, ...(v.from && v.from !== '00:00' ? { from: v.from } : {}) });
+/** Within the guard's hours: from `from` (IST) to the day's end; all day where it has none. `istMin`: minutes from IST midnight. */
+export const trendGuardHours = (s: TrendGuard, istMin: number) => !s.from || istMin >= Number(s.from.slice(0, 2)) * 60 + Number(s.from.slice(3, 5));
 /** A kept setting, read: anything that will not read is off, with the study's numbers. */
 export function parseTrendGuard(raw: string | null | undefined): TrendGuard {
   if (!raw) return TREND_GUARD_DEFAULT;

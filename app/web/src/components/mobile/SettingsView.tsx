@@ -53,7 +53,7 @@ export const flowLines = (s: FlowSkipSetting): Line[] => [
   ['Funding line', s.funding.on ? `±${n2(s.funding.line)}` : 'Off'],
   ['Volume surge', s.volume.on ? `${s.volume.ratio}× or more` : 'Off'],
 ];
-export const trendLines = (s: TrendGuardSetting): Line[] => [['BTC move', `${s.pct}% or more in ${s.minutes / 60} h`]];
+export const trendLines = (s: TrendGuardSetting): Line[] => [['BTC move', `${s.pct}% or more in ${s.minutes / 60} h`], ['From', s.from ?? 'all day']];
 export const wipeLines = (s: WipeSkipSetting): Line[] => [
   ['Hours', `${s.from}–${s.to}`],
   ['Side nearly empty', `${s.maxOpen} or fewer open`],

@@ -349,8 +349,9 @@ export type FlowSkipReading = { at: number; funding: number | null; volRatio: nu
 export const getFlowSkip = () => json<{ setting: FlowSkipSetting; reading?: FlowSkipReading }>(withAccount('/api/desk/flow-skip'));
 export const saveFlowSkip = (setting: FlowSkipSetting) => post<{ ok: true; setting: FlowSkipSetting }>(withAccount('/api/desk/flow-skip'), setting);
 /** The 4-hour trend guard (12 Dec 2026, server strategy/trend-guard.ts; off by default): no call after the perp rose `pct`% over `minutes`, no put after it fell as much. */
-export type TrendGuardSetting = { on: boolean; pct: number; minutes: number };
-export type TrendGuardReading = { at: number; perp: number | null; before: number | null; movePct: number | null; skipCe: boolean; skipPe: boolean };
+/** `from` (23 Dec 2026): the guard holds back sales only from this IST time on; absent, all day. */
+export type TrendGuardSetting = { on: boolean; pct: number; minutes: number; from?: string };
+export type TrendGuardReading = { at: number; perp: number | null; before: number | null; movePct: number | null; skipCe: boolean; skipPe: boolean; inHours?: boolean };
 export const getTrendGuard = () => json<{ setting: TrendGuardSetting; reading?: TrendGuardReading }>(withAccount('/api/desk/trend-guard'));
 export const saveTrendGuard = (setting: TrendGuardSetting) => post<{ ok: true; setting: TrendGuardSetting }>(withAccount('/api/desk/trend-guard'), setting);
 /** The leverage by option price (17 Dec 2026, server strategy/leverage-price.ts; off by default): a price at or over a row's `from` sells at its leverage; cheaper, at `below`. */

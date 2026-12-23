@@ -6,7 +6,7 @@ import { WEEKEND_DELTA_KEY, parseWeekendDelta, weekendDeltaAt } from './weekend-
 import { WEEKDAY_LOTS_KEY, parseWeekdayLots, weekdayLotsAt } from './weekday-lots.js';
 import { CLUSTER_LOTS_KEY, ClusterLog, clusterLotsFor, clusterMarginWhy, parseClusterLots } from './cluster-lots.js';
 import { FLOW_SKIP_KEY, flowReading, flowSkipHours, flowSkipWhy, parseFlowSkip } from './flow-skip.js';
-import { TREND_GUARD_KEY, parseTrendGuard, trendGuardWhy } from './trend-guard.js';
+import { TREND_GUARD_KEY, parseTrendGuard, trendGuardHours, trendGuardWhy } from './trend-guard.js';
 import { saleLeverageWords } from './leverage-price.js';
 import { WIPE_SKIP_KEY, parseWipeSkip, wipeSkipHours, wipeSkipWhy } from './wipe-skip.js';
 import { scoreLegs } from '../domain/score.js';
@@ -785,9 +785,10 @@ export class StrategyRunner {
     /*
      * The 4-hour trend guard (owner, 12 Dec 2026; strategy/trend-guard.ts): no call after the perp has risen its per cent
      * over its window (4 h), no put after it has fallen as much. Off until set; a moment it cannot read holds nothing back.
+     * Only from its `from` time (23 Dec 2026); before it, the morning's sales go through.
      */
     const trend = parseTrendGuard(accountSetting(tradingService().settings, TREND_GUARD_KEY, tradingService().accountId));
-    if (trend.on && sells !== null && perpNow !== null) {
+    if (trend.on && trendGuardHours(trend, istMinutes(now)) && sells !== null && perpNow !== null) {
       const why = trendGuardWhy(trend, sells, perpNow, await this.perpHourAgo(now, trend.minutes));
       if (why) { await finish('skipped', why); return; }
     }
