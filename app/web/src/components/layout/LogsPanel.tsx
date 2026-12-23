@@ -3,7 +3,7 @@ import { ErrorLogPanel } from '@/components/layout/ErrorLogPanel';
 import { TelegramLogCard } from '@/components/desk/TelegramLogCard';
 import { DeskMetricsCard } from '@/components/desk/DeskMetricsCard';
 import { AccountsPanel } from '@/components/accounts/AccountsPanel';
-import { AccountTransferPanel } from '@/components/accounts/AccountTransferPanel';
+import { AccountTransferPanel, TransferKeyCard } from '@/components/accounts/AccountTransferPanel';
 import { MethodUpdatesLog } from '@/components/strategy/MethodUpdatesLog';
 import { usePersisted } from '@/hooks/usePersisted';
 import { segGroup, segItem } from '@/components/ui/segment';
@@ -41,7 +41,9 @@ export function LogsPanel() {
           </button>
         ))}
       </div>
-      {tab === 'errors' ? <ErrorLogPanel /> : tab === 'telegram' ? <TelegramLogCard /> : tab === 'methods' ? <MethodUpdatesLog /> : tab === 'speed' ? <DeskMetricsCard /> : tab === 'transfer' ? <AccountTransferPanel /> : <AccountsPanel />}
+      {tab === 'errors' ? <ErrorLogPanel /> : tab === 'telegram' ? <TelegramLogCard /> : tab === 'methods' ? <MethodUpdatesLog /> : tab === 'speed' ? <DeskMetricsCard /> : tab === 'transfer' ? <AccountTransferPanel /> : (
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3"><AccountsPanel /><TransferKeyCard /></div>
+      )}
     </div>
   );
 }

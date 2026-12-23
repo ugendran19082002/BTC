@@ -35,14 +35,14 @@ const STATUS: Record<TransferRow['status'], { tone: 'ok' | 'warn' | 'danger' | '
   sending: { tone: 'neutral', label: 'Sending' },
 };
 
-export function AccountTransferPanel() {
+/** The view, its refresh and one request at a time: shared by the transfer screen and the key card under Accounts. */
+function useTransfer() {
   const { data, error } = usePoll(getTransfer, 30_000);
   const [view, setView] = useState<TransferAnswer | null>(null);
   useEffect(() => { if (data) setView(data); }, [data]);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ where: 'key' | 'move'; ok: boolean; text: string } | null>(null);
-
-  const run = async (where: 'key' | 'move', what: string, call: () => Promise<TransferAnswer>, done?: (a: TransferAnswer) => { ok: boolean; text: string } | null) => {
+  const run: Run = async (where, what, call, done) => {
     setBusy(what);
     setSaid(null);
     try {
@@ -57,16 +57,26 @@ export function AccountTransferPanel() {
       return false;
     } finally { setBusy(null); }
   };
+  return { view, error, busy, said, run };
+}
 
+/** Logs -> Account transfer: the accounts, Move money and the log. The main key is kept under Logs -> Accounts (owner: "deva ila account transfer la"). */
+export function AccountTransferPanel() {
+  const { view, error, busy, said, run } = useTransfer();
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       {error && !view && <p role="alert" className="m-0 text-[12px] text-[var(--down)]">Could not read the transfer screen: {error.message}</p>}
-      {view && !view.key.set && <MainKeyCard view={view} busy={busy} said={said?.where === 'key' ? said : null} run={run} />}
       {view && <MoveCard view={view} busy={busy} said={said?.where === 'move' ? said : null} run={run} />}
-      {view && view.key.set && <MainKeyCard view={view} busy={busy} said={said?.where === 'key' ? said : null} run={run} />}
       {view && <LogCard log={view.log} />}
     </div>
   );
+}
+
+/** Logs -> Accounts: the main account's key, which only signs transfers between the accounts. */
+export function TransferKeyCard() {
+  const { view, error, busy, said, run } = useTransfer();
+  if (!view) return error ? <p role="alert" className="m-0 text-[12px] text-[var(--down)]">Could not read the transfer key: {error.message}</p> : null;
+  return <MainKeyCard view={view} busy={busy} said={said?.where === 'key' ? said : null} run={run} />;
 }
 
 type Run = (where: 'key' | 'move', what: string, call: () => Promise<TransferAnswer>, done?: (a: TransferAnswer) => { ok: boolean; text: string } | null) => Promise<boolean>;
@@ -86,10 +96,10 @@ function MainKeyCard({ view, busy, said, run }: { view: TransferAnswer; busy: st
   const close = () => { setEditing(false); setRemoving(false); setApiKey(''); setApiSecret(''); setCode(''); };
 
   return (
-    <CollapsibleCard id="logs-transfer-key" title="Main account key" ariaLabel="main account key"
+    <CollapsibleCard id="logs-transfer-key" title="Main account key (for Account transfer)" ariaLabel="main account key"
       right={<span className="text-[11px] text-muted-foreground">{k.set ? `key ending ${k.hint}` : 'not saved'}</span>}>
       <p className="m-0 mb-2 text-[12px] text-muted-foreground">
-        Money moves between your accounts below, but Delta accepts a transfer only when it is signed with the{' '}
+        Used only by Logs → Account transfer: Delta moves money between these accounts only when it is signed with the{' '}
         <b className="text-foreground">main (parent) account's</b> API key — the main account's own money is never touched. On Delta, sign in
         to the main account → API keys → create a key with <b className="text-foreground">Trading</b> permission and whitelist this server's IP.
         It is tested, encrypted on the server and never shown again.
@@ -177,7 +187,7 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
   const n = Number(amount);
   const typed = /^\d+(\.\d{1,2})?$/.test(amount.trim()) && n > 0;
   const problem = useMemo(() => {
-    if (!view.key.set) return 'Save the main account\'s key first (above).';
+    if (!view.key.set) return 'To move money, add the main account\'s key once under Logs → Accounts.';
     if (accounts.length < 2) return 'Money moves between two accounts: add another under Accounts.';
     if (!from || !to) return 'Choose From and To.';
     if (from.party === to.party) return 'From and To are the same account.';

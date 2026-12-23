@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AccountTransferPanel } from '@/components/accounts/AccountTransferPanel';
+import { AccountTransferPanel, TransferKeyCard } from '@/components/accounts/AccountTransferPanel';
 import type { TransferAnswer, TransferParty } from '@/api/transfer';
 
 const api = { getTransfer: vi.fn(), saveMainKey: vi.fn(), testMainKey: vi.fn(), removeMainKey: vi.fn(), sendTransfer: vi.fn() };
@@ -107,15 +107,29 @@ describe('account transfer', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move $5.00' })).toBeDisabled());
   });
 
-  it('with no main key: the key card comes first and says how to get one; nothing can be moved', async () => {
+  it('[critical] no key card on the transfer screen: with no main key, one line points to Accounts and nothing can move', async () => {
     api.getTransfer.mockResolvedValue(answer({ key: { set: false, readable: false, hint: null, savedAt: null, lastTest: null } }));
     render(<AccountTransferPanel />);
-    expect(await screen.findByRole('button', { name: /Add main key/ })).toBeEnabled();
-    const key = screen.getByLabelText('main account key'), move = screen.getByLabelText('move money');
-    expect(key.compareDocumentPosition(move) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByText(/main account's own money is never touched/)).toBeInTheDocument();
-    expect(screen.getByText('Save the main account\'s key first (above).')).toBeInTheDocument();
+    await screen.findByLabelText('move money');
+    expect(screen.queryByLabelText('main account key')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Add main key/ })).toBeNull();
+    expect(screen.getByText('To move money, add the main account\'s key once under Logs → Accounts.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
+  });
+
+  it('the key card (under Accounts) says what it is for, and saving takes the key, the secret and a code', async () => {
+    api.getTransfer.mockResolvedValue(answer({ key: { set: false, readable: false, hint: null, savedAt: null, lastTest: null } }));
+    api.saveMainKey.mockResolvedValue(answer({ test: { ok: true, detail: 'Connected. Main wallet $500.00; 4 sub-accounts.' } }));
+    render(<TransferKeyCard />);
+    expect(await screen.findByText(/Used only by Logs → Account transfer/)).toBeInTheDocument();
+    expect(screen.getByText(/main account's own money is never touched/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Add main key/ }));
+    type('Main account API key', 'MAINkeyMAINkey7777');
+    type('API secret', 'secretsecretsecret');
+    type('authenticator code to save the main key', '123456');
+    fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Connected. Main wallet $500.00; 4 sub-accounts.');
+    expect(api.saveMainKey).toHaveBeenCalledWith('MAINkeyMAINkey7777', 'secretsecretsecret', '123456');
   });
 
   it('the transfer log shows each one with its status', async () => {
