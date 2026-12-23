@@ -46,7 +46,8 @@ describe('the day picker', () => {
     const onChange = vi.fn();
     render(<DayPicker value="2026-10-01" available={LINES} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: /which day: Yesterday/ }));
-    const day = (n: number) => screen.getAllByRole('gridcell').find((c) => c.textContent === String(n) && !c.className.includes('outside'))!;
+    // react-day-picker 9: the grid cell is the table cell, and the day's button is inside it.
+    const day = (n: number) => screen.getAllByRole('gridcell').find((c) => c.textContent === String(n) && !c.className.includes('outside'))!.querySelector('button')!;
     expect(day(29)).toBeDisabled();   // no line on the 29th
     expect(day(3)).toBeDisabled();    // tomorrow
     fireEvent.click(day(30));

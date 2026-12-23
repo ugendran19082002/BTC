@@ -161,7 +161,7 @@ describe('signed in', () => {
     expect(screen.queryByRole('switch')).toBeNull();
     tab('P&L');
     // The P&L screen is loaded when first opened: given the time a loaded machine takes over it.
-    await waitFor(() => expect(screen.getByText('Daily loss limit').parentElement!).toHaveTextContent('Daily loss limitOff'), { timeout: 5_000 });
+    await waitFor(() => expect(screen.getByText('Daily loss limit').parentElement!).toHaveTextContent('Daily loss limitOff'), { timeout: 10_000 });
   });
 
   it('[critical] trade history in the main menu (19 Oct 2026); Orders under More, not in the main menu (19 Dec 2026)', async () => {
@@ -177,10 +177,11 @@ describe('signed in', () => {
     render(<MobileApp />);
     const bar = await screen.findByRole('navigation', { name: 'Screens' });
     await waitFor(() => expect(within(bar).getByRole('button', { name: /^History/ })).toHaveTextContent('History405'));
-    expect(within(bar).getByRole('button', { name: /^Positions/ })).toHaveTextContent('Positions1');
+    // Each count is its own read and lands in its own render (React 19): waited for, each.
+    await waitFor(() => expect(within(bar).getByRole('button', { name: /^Positions/ })).toHaveTextContent('Positions1'));
     expect(phone.getTabCounts).toHaveBeenCalledWith(null);  // "All accounts": every account's
     tab('More');
-    expect(await screen.findByRole('button', { name: /^Orders/ })).toHaveTextContent('Orders1921');
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Orders/ })).toHaveTextContent('Orders1921'));
   });
 
   it('[critical] no screen has a button that could change the desk', async () => {

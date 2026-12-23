@@ -100,7 +100,9 @@ export function EntrySection({ desk, onTimeframes, belowHeader, bottom }: {
   const [autoKey, setAutoKey] = useState<Partial<Record<EntryMode, string>>>({});
   useEffect(() => {
     if (!autoSelect || !reads.length) return;
-    const next = { ...chosen };
+    // Only the panels a new signal picks, laid on the choice as it is when the update lands (23 Dec 2026, React 19):
+    // built from this render's `chosen`, a row picked by hand in between was put back.
+    const next: Partial<Record<EntryMode, string>> = {};
     const nextAuto = { ...autoKey };
     let changed = false;
     for (const mode of ['single', 'mtf'] as const) {
@@ -110,7 +112,7 @@ export function EntrySection({ desk, onTimeframes, belowHeader, bottom }: {
       for (const s of signals) seenSignals.current.add(s.id);
       if (fresh) { next[mode] = keyOf(fresh.r); nextAuto[mode] = keyOf(fresh.r); changed = true; }
     }
-    if (changed) { setChosen(next); setAutoKey(nextAuto); }
+    if (changed) { setChosen((c) => ({ ...c, ...next })); setAutoKey(nextAuto); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reads, autoSelect]);
   const autoPicked = (mode: EntryMode) => autoSelect && !!autoKey[mode] && chosen[mode] === autoKey[mode];

@@ -48,7 +48,7 @@ export const LAST_MINUTE = hhmmOf(minutesOf(SETTLEMENT) - 1);
 /** The name box, its problem once it has been touched, and anything else worth saying under it. */
 export function NameField({ value, onChange, touched, onTouched, problem, inputRef, placeholder, warnings = [] }: {
   value: string; onChange: (v: string) => void; touched: boolean; onTouched: () => void; problem: string | null;
-  inputRef: RefObject<HTMLInputElement>; placeholder: string; warnings?: string[];
+  inputRef: RefObject<HTMLInputElement | null>; placeholder: string; warnings?: string[];
 }) {
   return (
     <>

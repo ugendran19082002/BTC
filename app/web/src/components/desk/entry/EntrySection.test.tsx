@@ -340,6 +340,8 @@ describe('the hard gates', () => {
   it('with nothing forming there is nothing to check, and it says so', async () => {
     render(<EntrySection desk={desk} />);
     await panel(/12 methods \+ timeframe/);
+    // The board's own signal picks itself first (auto-select); a hand pick comes after it, as on the desk.
+    await waitFor(() => expect(screen.getAllByText('AUTO').length).toBeGreaterThan(0));
     fireEvent.click(within(screen.getByRole('table', { name: 'entry methods by number' })).getByRole('button', { name: 'Breakout' }));
     expect(within(screen.getByRole('region', { name: 'hard gates' })).getByText(/Read once a setup forms/)).toBeInTheDocument();
   });
@@ -384,7 +386,8 @@ describe('auto-select and Telegram', () => {
     render(<EntrySection desk={desk} />);
     await panel(/12 methods \+ timeframe/);
     await waitFor(() => expect(rowOf(/12 methods \+ timeframe/, 3)).toHaveAttribute('aria-selected', 'true'));
-    expect(within(rowOf(/12 methods \+ timeframe/, 3)).getByText('AUTO')).toBeInTheDocument();
+    // The pick lands a render after the board (React 19 runs it apart from the read): waited for.
+    await waitFor(() => expect(within(rowOf(/12 methods \+ timeframe/, 3)).getByText('AUTO')).toBeInTheDocument());
   });
 
   it('[critical] a row picked by hand stays picked: the same signal does not pull the panel back', async () => {

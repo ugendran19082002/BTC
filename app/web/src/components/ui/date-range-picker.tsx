@@ -84,7 +84,9 @@ type PickerProps = Marks & (
   | { value: DateRangeValue; onChange: (v: DateRangeValue) => void; allowAll?: false; className?: string }
   | { value: DateRangeValue | null; onChange: (v: DateRangeValue | null) => void; allowAll: true; className?: string });
 
-const DOT = 'relative after:pointer-events-none after:absolute after:bottom-[2px] after:left-1/2 after:size-[5px] after:-translate-x-1/2 after:rounded-full after:ring-1 after:ring-black/40';
+// after:content-['']: the desk runs Tailwind without its base reset (preflight off), so a pseudo-element has no content
+// unless given one -- the dots were never drawn before 23 Dec 2026.
+const DOT = "relative after:content-[''] after:pointer-events-none after:absolute after:bottom-[2px] after:left-1/2 after:size-[5px] after:-translate-x-1/2 after:rounded-full after:ring-1 after:ring-black/40";
 
 export const ALL_TIME_LABEL = 'all time';
 
@@ -175,9 +177,9 @@ export function DateRangePicker(props: PickerProps) {
             disabled={{ after: toDate(today) }}
             numberOfMonths={1}
             classNames={{
-              day_range_start: 'bg-primary text-primary-foreground rounded-l-md',
-              day_range_end: 'bg-primary text-primary-foreground rounded-r-md',
-              day_range_middle: 'bg-muted text-foreground rounded-none',
+              range_start: 'bg-primary text-primary-foreground rounded-l-md',
+              range_end: 'bg-primary text-primary-foreground rounded-r-md',
+              range_middle: '!bg-muted !text-foreground rounded-none',
             }}
             {...(props.marks ? {
               modifiers: { markFull: marked.full, markPart: marked.part },
