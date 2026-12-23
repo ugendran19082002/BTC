@@ -241,7 +241,7 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
         <div className="flex flex-wrap gap-1.5" aria-label="quick amounts">
           {quick.map((q) => (
             <Button key={q} type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || toUsd(q, cur) > cap} onClick={() => setAmount(String(q))}>
-              {cur === 'inr' ? inr(q) : usd(q)}
+              {cur === 'inr' ? inr(q) : `$${q}`}
             </Button>
           ))}
           <Button type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || cap <= 0} onClick={() => fill(cap ?? 0)}>
