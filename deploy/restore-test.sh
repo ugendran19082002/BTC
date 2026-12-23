@@ -70,8 +70,11 @@ docker run -d --name "$NAME" --cpus 1 --memory 1g \
   -e POSTGRES_PASSWORD=restore-test -e PGDATA=/var/lib/postgresql/data/pg \
   -v "$WORK/data:/var/lib/postgresql/data" -v "$FILE:/dump:ro" \
   "$IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c maintenance_work_mem=256MB "${EXTRA[@]}" >/dev/null
-for _ in $(seq 1 60); do
-  docker exec "$NAME" pg_isready -U postgres -q 2>/dev/null && break
+# Ready means the image's first-start setup is over: it runs a temporary server for its init scripts (TimescaleDB's
+# take a few seconds) and restarts, and a database made on the temporary one is cut off.
+for _ in $(seq 1 120); do
+  docker logs "$NAME" 2>&1 | grep -q 'PostgreSQL init process complete' \
+    && docker exec "$NAME" pg_isready -U postgres -q 2>/dev/null && break
   sleep 1
 done
 docker exec "$NAME" pg_isready -U postgres -q || fail "the scratch Postgres did not start"
@@ -81,7 +84,8 @@ START=$(date +%s)
 # A dump with TimescaleDB in it is restored the extension's way: installed first, then timescaledb_pre_restore()
 # (set on the database, so every parallel pg_restore session sees it) and timescaledb_post_restore() after.
 TSDB=0
-if docker exec "$NAME" pg_restore -l /dump 2>/dev/null | grep -q ' EXTENSION - timescaledb'; then
+# grep -c, not -q: -q stops reading at the first match, pg_restore then dies of a closed pipe, and pipefail says "no".
+if docker exec "$NAME" pg_restore -l /dump 2>/dev/null | grep -c ' EXTENSION - timescaledb' >/dev/null; then
   TSDB=1
   [[ "$IMAGE" == *timescale* ]] || fail "the dump uses TimescaleDB but the restore image ${IMAGE} has no TimescaleDB"
   docker exec "$NAME" psql -U postgres -d btc_desk -X -q -c 'CREATE EXTENSION IF NOT EXISTS timescaledb' -c 'SELECT timescaledb_pre_restore()' >/dev/null \
