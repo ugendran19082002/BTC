@@ -25,7 +25,6 @@ import { cn } from '@/lib/utils';
  */
 
 const field = 'grid gap-1 text-[11.5px] text-muted-foreground';
-const money = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${usd(n)} · ${inr(usdToInr(n))}`);
 const newRequestId = () =>
   (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
