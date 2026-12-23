@@ -111,8 +111,8 @@ describe('account transfer', () => {
     api.getTransfer.mockResolvedValue(answer({ key: { set: false, readable: false, hint: null, savedAt: null, lastTest: null } }));
     render(<AccountTransferPanel />);
     expect(await screen.findByRole('button', { name: /Add main key/ })).toBeEnabled();
-    const cards = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
-    expect(cards.indexOf('main account key')).toBeLessThan(cards.indexOf('move money'));
+    const key = screen.getByLabelText('main account key'), move = screen.getByLabelText('move money');
+    expect(key.compareDocumentPosition(move) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText(/main account's own money is never touched/)).toBeInTheDocument();
     expect(screen.getByText('Save the main account\'s key first (above).')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
