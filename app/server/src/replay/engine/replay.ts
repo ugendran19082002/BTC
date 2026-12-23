@@ -3,6 +3,8 @@ import { btcLevelPick, highDaysNeeded, type BtcLevelDelta } from '../../strategy
 import { clusterDayOn, clusterMinutes, type ClusterLots } from '../../strategy/cluster-lots.js';
 import { LOT_DAYS } from '../../strategy/weekday-lots.js';
 import { rows } from '../../db/pool.js';
+import { marketRows } from './day-cache.js';
+import { seriesRows } from './series.js';
 import { perpSamplesBetween } from '../../market/perp-samples.js';
 import { liveCheckHere, noteSkip, setStudyFlip, setStudySlMin, studySlMinStats, studyFloorOf, type AccountExtras, type BoardRow, type BtTrade } from './backtest.js';
 import type { ExitStep, MomentumGuard, Strategy } from '../../strategy/types.js';
@@ -202,14 +204,15 @@ export function feedsOf(index: { at: number; price: number }[], iv: { at: number
 async function readFeeds(from: string, to: string): Promise<Feeds> {
   const since = atIst(from, '00:00') - 3 * 86_400_000, until = atIst(to, '17:31');
   const [idx, iv] = await Promise.all([
-    rows<{ at: string; price: number }>('SELECT at, price FROM index_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until]),
-    // ATM IV a minute at a time, from the options themselves: the call nearest 0.5 delta.
-    rows<{ at: string; iv: number }>(`SELECT DISTINCT ON (at) at, mark_iv AS iv FROM option_snapshots_1m
-       WHERE at > $1 AND at <= $2 AND cp = 'C' AND mark_iv > 0 AND delta BETWEEN 0.35 AND 0.65 ORDER BY at, abs(delta - 0.5)`, [since, until]),
+    marketRows<{ at: string; price: number }>('SELECT at, price FROM index_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until], until),
+    // ATM IV a minute at a time, from the options themselves: the call nearest 0.5 delta -- the kept series where every
+    // day it needs is done (series.ts), else the statement itself.
+    seriesRows('atm_iv_1m', since, until, true).then((kept): Promise<{ at: string | number; iv: number }[]> | { at: string | number; iv: number }[] => kept?.map((x) => ({ at: x.at, iv: x.v })) ?? marketRows<{ at: string | number; iv: number }>(`SELECT DISTINCT ON (at) at, mark_iv AS iv FROM option_snapshots_1m
+       WHERE at > $1 AND at <= $2 AND cp = 'C' AND mark_iv > 0 AND delta BETWEEN 0.35 AND 0.65 ORDER BY at, abs(delta - 0.5)`, [since, until], until)),
   ]);
   // STUDY (14 Dec 2026, move-exit "fake move" study): the perp's open interest (perp_snapshots.oi_usd) when MVSKIP asks for oiOver.
   if (process.env.MVSKIP && (JSON.parse(process.env.MVSKIP) as { oiOver?: number }).oiOver !== undefined) {
-    const oi = await rows<{ at: string; oi: number }>('SELECT at, oi_usd AS oi FROM perp_snapshots WHERE at > $1 AND at <= $2 AND oi_usd > 0 ORDER BY at', [since, until]);
+    const oi = await marketRows<{ at: string; oi: number }>('SELECT at, oi_usd AS oi FROM perp_snapshots WHERE at > $1 AND at <= $2 AND oi_usd > 0 ORDER BY at', [since, until], until);
     oiAtArr = oi.map((x) => Number(x.at)); oiValArr = oi.map((x) => Number(x.oi));
   }
   // The move exit's own perp samples where the day has them (22 Dec 2026); none before the deploy that writes them.
@@ -217,13 +220,15 @@ async function readFeeds(from: string, to: string): Promise<Feeds> {
   // The 10-second book's BTC (the perp's last trade at each 10-second bucket) on the days it has (Q10, from 30 Nov 2026;
   // owner, 22 Dec 2026: "10 s ilana 1m eduthuko"): the fast exit's next best after the desk's own samples.
   if (process.env.Q10) {
-    const sp = await rows<{ at: string; px: number }>('SELECT at, max(spot) AS px FROM option_quotes_10s WHERE at > $1 AND at <= $2 AND spot > 0 GROUP BY at ORDER BY at', [atIst(from, '00:00') - 86_400_000, until]);
+    const lo = atIst(from, '00:00') - 86_400_000;
+    const sp = (await seriesRows('spot_10s', lo, until, true))?.map((x) => ({ at: x.at, px: x.v }))
+      ?? await marketRows<{ at: string; px: number }>('SELECT at, max(spot) AS px FROM option_quotes_10s WHERE at > $1 AND at <= $2 AND spot > 0 GROUP BY at ORDER BY at', [lo, until], until);
     spot10 = { at: sp.map((x) => Number(x.at)), px: sp.map((x) => Number(x.px)) };
   } else spot10 = { at: [], px: [] };
   perpS = { at: ps.map((x) => x.at), px: ps.map((x) => x.px) };
   // STUDY copy (1 Dec 2026, "move exit with pressure confirm"): the perp's taker flow a minute at a time, as running sums.
   if (process.env.STUDY_FLOW === '1') {
-    const fl = await rows<{ at: string; b: number; s: number; v: number | null }>('SELECT at, buy_volume AS b, sell_volume AS s, vwap AS v FROM trade_flow_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until]);
+    const fl = await marketRows<{ at: string; b: number; s: number; v: number | null }>('SELECT at, buy_volume AS b, sell_volume AS s, vwap AS v FROM trade_flow_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until], until);
     flowAt = fl.map((x) => Number(x.at)); let cb = 0, cs = 0;
     flowVwap = fl.map((x) => (x.v === null || !(Number(x.v) > 0) ? null : Number(x.v)));
     flowCumB = fl.map((x) => (cb += Number(x.b) || 0)); flowCumS = fl.map((x) => (cs += Number(x.s) || 0));
@@ -335,9 +340,9 @@ export function refDistance(rowsOfSide: readonly { strike: number; delta: number
 async function readCoverage(from: string, to: string): Promise<ReplayCoverage> {
   const first = (await rows<{ at: string | null }>('SELECT min(at) AS at FROM option_snapshots_1m'))[0]?.at ?? null;
   // A minute's moment placed in its desk day: 17:30 IST is the next day's start (+5:30 to IST, +6:30 to roll at 17:30).
-  const per = await rows<{ d: string; n: string }>(
+  const per = await marketRows<{ d: string; n: string }>(
     `SELECT ((at + 19800000 + 23400000) / 86400000) AS d, count(DISTINCT at) AS n FROM option_snapshots_1m WHERE at >= $1 AND at < $2 GROUP BY 1`,
-    [atIst(from, '17:30') - 86_400_000, atIst(to, '17:30')]);
+    [atIst(from, '17:30') - 86_400_000, atIst(to, '17:30')], atIst(to, '17:30'));
   const days: ReplayCoverage['days'] = {};
   const by = new Map(per.map((x) => [Number(x.d), Number(x.n)]));
   for (let t = atIst(from, '17:30') - 86_400_000; t < atIst(to, '17:30'); t += 86_400_000) {
@@ -365,14 +370,14 @@ async function readDistancesByMinute(from: string, to: string, ref: number): Pro
   return out;
 }
 async function readDistancesOneDay(day: string, ref: number): Promise<Map<number, number>> {
-  const near = (side: 'lo' | 'hi') => rows<{ at: string; cp: string; strike: number; spot: number; delta: number }>(`
+  const near = (side: 'lo' | 'hi') => marketRows<{ at: string; cp: string; strike: number; spot: number; delta: number }>(`
     WITH e AS (SELECT DISTINCT at, expiry, extract(epoch FROM to_timestamp(expiry, 'DDMMYY') + interval '12 hours') * 1000 AS ets FROM option_snapshots_1m WHERE at >= $1 AND at <= $2),
     n AS (SELECT at, min(ets) AS ets FROM e WHERE ets > at GROUP BY at),
     x AS (SELECT o.at, o.cp, o.strike, o.spot, o.delta FROM option_snapshots_1m o JOIN n ON n.at = o.at
           WHERE o.at >= $1 AND o.at <= $2 AND extract(epoch FROM to_timestamp(o.expiry, 'DDMMYY') + interval '12 hours') * 1000 = n.ets
             AND abs(o.delta) ${side === 'lo' ? '<= $3 AND abs(o.delta) > 0.001' : '> $3 AND abs(o.delta) < 0.7'} AND o.spot > 0)
     SELECT DISTINCT ON (at, cp) at, cp, strike, spot, delta FROM x ORDER BY at, cp, abs(delta) ${side === 'lo' ? 'DESC' : 'ASC'}`,
-    [atIst(day, '17:30') - 86_400_000, atIst(day, '17:30'), ref]);
+    [atIst(day, '17:30') - 86_400_000, atIst(day, '17:30'), ref], atIst(day, '17:30'));
   const lo = await near('lo'), hi = await near('hi');
   const hiBy = new Map(hi.map((r) => [`${r.at}|${r.cp}`, r]));
   const sums = new Map<number, number[]>();

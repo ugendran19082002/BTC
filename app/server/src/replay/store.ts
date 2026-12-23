@@ -121,6 +121,27 @@ const MIGRATIONS: Migration[] = [{
    */
   id: 'replay-005-fresh',
   up: `ALTER TABLE replay_jobs ADD COLUMN IF NOT EXISTS fresh BOOLEAN NOT NULL DEFAULT false;`,
+}, {
+  /*
+   * The replay's two daily series kept (owner, 23 Dec 2026: "replay speed A + B + C", part B; engine/series.ts): the ATM
+   * IV a minute at a time and the 10-second book's BTC, worked out once per session day by the worker and read by the
+   * replay in place of its two slowest statements. `replay_series_days`: the days done, the only ones read from here.
+   */
+  id: 'replay-006-series',
+  up: `
+    CREATE TABLE IF NOT EXISTS replay_series (
+      kind TEXT NOT NULL,
+      at   BIGINT NOT NULL,
+      v    DOUBLE PRECISION NOT NULL,
+      PRIMARY KEY (kind, at)
+    );
+    CREATE TABLE IF NOT EXISTS replay_series_days (
+      kind      TEXT NOT NULL,
+      day       TEXT NOT NULL,
+      rows      INTEGER NOT NULL,
+      filled_at BIGINT NOT NULL,
+      PRIMARY KEY (kind, day)
+    );`,
 }];
 
 let ready: Promise<void> | null = null;

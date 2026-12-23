@@ -1,4 +1,6 @@
 import { rows, closePool } from '../../db/pool.js';
+import { dayCacheStats, marketRows } from './day-cache.js';
+import { seriesRows } from './series.js';
 import { USDINR } from '../../domain/score.js';
 import { flowSkipWhy, volumeRatio, FLOW_FUNDING_MAX_AGE_MS, FLOW_LONG_MIN, type FlowReading } from '../../strategy/flow-skip.js';
 import { wipeSkipWhy } from '../../strategy/wipe-skip.js';
@@ -50,11 +52,12 @@ async function readings(day: string) {
   const { start, end } = sessionSpan(day);
   const from = start - FLOW_LONG_MIN * 60_000 - 60_000;
   const [fund, vol, iv] = await Promise.all([
-    rows<{ at: string; f: number }>('SELECT at, funding_rate AS f FROM perp_snapshots WHERE at >= $1 AND at <= $2 AND funding_rate IS NOT NULL ORDER BY at', [from - FLOW_FUNDING_MAX_AGE_MS, end]),
-    rows<{ at: string; v: number }>('SELECT at, buy_volume + sell_volume AS v FROM trade_flow_1m WHERE at >= $1 AND at < $2 ORDER BY at', [from, end]),
-    rows<{ at: string; iv: number }>(
+    marketRows<{ at: string; f: number }>('SELECT at, funding_rate AS f FROM perp_snapshots WHERE at >= $1 AND at <= $2 AND funding_rate IS NOT NULL ORDER BY at', [from - FLOW_FUNDING_MAX_AGE_MS, end], end),
+    marketRows<{ at: string; v: number }>('SELECT at, buy_volume + sell_volume AS v FROM trade_flow_1m WHERE at >= $1 AND at < $2 ORDER BY at', [from, end], end),
+    // The kept series where every day it needs is done (series.ts), else the statement itself.
+    seriesRows('atm_iv_1m', from - ATM_IV_LOOKBACK_MS, end, false).then((kept): Promise<{ at: string | number; iv: number }[]> | { at: string | number; iv: number }[] => kept?.map((x) => ({ at: x.at, iv: x.v })) ?? marketRows<{ at: string | number; iv: number }>(
       `SELECT DISTINCT ON (at) at, mark_iv AS iv FROM option_snapshots_1m
-        WHERE at >= $1 AND at <= $2 AND cp = 'C' AND mark_iv > 0 AND delta BETWEEN 0.35 AND 0.65 ORDER BY at, abs(delta - 0.5)`, [from - ATM_IV_LOOKBACK_MS, end]),
+        WHERE at >= $1 AND at <= $2 AND cp = 'C' AND mark_iv > 0 AND delta BETWEEN 0.35 AND 0.65 ORDER BY at, abs(delta - 0.5)`, [from - ATM_IV_LOOKBACK_MS, end], end)),
   ]);
   const funding = fund.map((r) => ({ at: Number(r.at), f: Number(r.f) }));
   const bars = vol.map((r) => ({ at: Number(r.at), volume: Number(r.v) }));
@@ -136,6 +139,8 @@ async function run(job: Job): Promise<Answer> {
     };
   });
   // The engine's own rules, how often each held a sale back or closed one (the last pass).
+  // The day cache's reads (day-cache.ts): served from a file, read and kept, read live.
+  Object.assign(counts, { cacheHit: dayCacheStats.hit, cacheMiss: dayCacheStats.miss, cacheLive: dayCacheStats.live, cacheFailed: dayCacheStats.failed });
   Object.assign(counts, { moveExitOiSkip: eng.studyMvSkipHits.n, slowExit: eng.studySlowHits.n, trendGuard: eng.studyNsHits.trend, distanceSkip: eng.studyDskipStats.n, btcLevel: eng.studyLevelHits.n, btcLevelMoved: eng.studyLevelHits.moved });
   const skips: ReplaySkips = { taken: trades.length, swaps: trades.filter((t) => t.reason === 'swap-cap' || t.reason === 'swap-every').length, byReason };
   return { ok: true, trades, book: q10 ? '10s' : '1m', notes: r.notes, ms: Date.now() - t0, counts, skips };

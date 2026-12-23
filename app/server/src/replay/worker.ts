@@ -2,7 +2,9 @@ import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { rows, one, closePool } from '../db/pool.js';
 import { ENGINE, planOf, settingsNow, settingsThen, workerSeen } from './plan.js';
-import { askRun, finishRun, nightlyAsked, requeueStale, runProgress, saveReplayDay, setRunWork, takeRun, type ReplayRun, type WorkItem } from './store.js';
+import { askRun, finishRun, nightlyAsked, replaySchema, requeueStale, runProgress, saveReplayDay, setRunWork, takeRun, type ReplayRun, type WorkItem } from './store.js';
+import { pruneDayCache } from './engine/day-cache.js';
+import { fillSeries } from './engine/series.js';
 import type { AccountValue } from './engine/setup.js';
 import type { Answer, Job } from './engine/run-one.js';
 
@@ -19,9 +21,14 @@ import type { Answer, Job } from './engine/run-one.js';
  *    `BEAT_MS` (`workerSeen`), which the screen shows.
  *  - After the session ends (17:30 IST, from `NIGHTLY_AT`) it asks once for the day just over, with that day's settings.
  *  - A run left half done by a stop is queued again when it starts; the days already saved are reused.
+ *  - Replay speed (owner, 23 Dec 2026: "A + B + C"): the day process keeps the market records it reads in a file cache
+ *    (`REPLAY_CACHE_DIR`, engine/day-cache.ts), which this process keeps to its size (`pruneDayCache`, hourly); and this
+ *    process works out the two daily series the replay reads (`fillSeries`, engine/series.ts) -- the day just over at
+ *    once, before its nightly run, older days a couple at a time out of trading hours.
  */
 
 const BEAT_MS = 30_000;
+const PRUNE_MS = 3_600_000;
 const IDLE_MS = 15_000;
 /** IST minute of the day from which the day just ended is replayed (17:30 close + 10 minutes for the last records). */
 export const NIGHTLY_AT = 17 * 60 + 40;
@@ -124,6 +131,17 @@ export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => 
   await finishRun(run.id, errors.length ? `${errors.length} of ${run.work.length} account-days failed: ${errors.slice(0, 3).join('; ')}` : null, now());
 }
 
+/** The replay's daily series kept up to date (engine/series.ts); a failure is logged and tried at the next look. */
+export async function keepSeries(t = Date.now()): Promise<void> {
+  try {
+    await replaySchema();
+    const done = await fillSeries(t);
+    if (done.length) console.log(JSON.stringify({ msg: 'series filled', days: done.map((d) => `${d.kind} ${d.day} ${d.rows}`) }));
+  } catch (e) {
+    console.error(JSON.stringify({ msg: 'series fill error', error: e instanceof Error ? e.message : String(e) }));
+  }
+}
+
 /** The day just over, with its own settings, once, after the close. */
 export async function nightly(t = Date.now()): Promise<boolean> {
   const { day, min } = istParts(t);
@@ -139,12 +157,18 @@ export async function nightly(t = Date.now()): Promise<boolean> {
 async function main(): Promise<void> {
   const back = await requeueStale();
   console.log(JSON.stringify({ msg: 'replay worker up', engine: ENGINE, requeued: back }));
-  let beat = 0;
+  let beat = 0, pruned = 0;
   for (;;) {
     if (stopping) break;
     const t = Date.now();
     try {
       if (t - beat >= BEAT_MS) { await workerSeen('waiting for a run', t); beat = t; }
+      if (t - pruned >= PRUNE_MS) {
+        pruned = t;
+        const p = pruneDayCache();
+        if (process.env.REPLAY_CACHE_DIR) console.log(JSON.stringify({ msg: 'day cache', files: p.files, mb: Math.round(p.bytes / 2 ** 20), removed: p.removed }));
+      }
+      await keepSeries(t);
       await nightly(t);
       const run = await takeRun(t);
       if (run) {
