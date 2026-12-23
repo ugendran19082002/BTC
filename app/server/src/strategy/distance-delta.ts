@@ -92,16 +92,20 @@ const READING_FRESH_MS = 3 * 60_000;
 type Row = { at: string; expiry: string; cp: 'C' | 'P'; strike: number; delta: number; spot: number };
 /** The newest recorded minute at or before `ms` (fresh enough), the nearest expiry still to come: its strikes, both sides. */
 async function readingRowsAt(ms: number): Promise<{ cp: 'C' | 'P'; strike: number; delta: number; spot: number }[]> {
+  return (await readingAt(ms))?.xs ?? [];
+}
+/** `readingRowsAt` with the minute it read and that minute's nearest expiry; null where there is no fresh record. */
+export async function readingAt(ms: number): Promise<{ at: number; expiry: string; xs: { cp: 'C' | 'P'; strike: number; delta: number; spot: number }[] } | null> {
   const r = await rows<Row>(
     `SELECT at, expiry, cp, strike, delta, spot FROM option_snapshots_1m
       WHERE at = (SELECT max(at) FROM option_snapshots_1m WHERE at <= $1 AND at > $2)
         AND abs(delta) BETWEEN 0.001 AND 0.7 AND spot > 0`,
     [ms, ms - READING_FRESH_MS]);
-  if (!r.length) return [];
+  if (!r.length) return null;
   const at = Number(r[0]!.at);
   const next = [...new Set(r.map((x) => x.expiry))].filter((e) => expiryTsOf(e) * 1000 > at).sort((a, b) => expiryTsOf(a) - expiryTsOf(b))[0];
-  if (!next) return [];
-  return r.filter((x) => x.expiry === next).map((x) => ({ cp: x.cp, strike: Number(x.strike), delta: Number(x.delta), spot: Number(x.spot) }));
+  if (!next) return null;
+  return { at, expiry: next, xs: r.filter((x) => x.expiry === next).map((x) => ({ cp: x.cp, strike: Number(x.strike), delta: Number(x.delta), spot: Number(x.spot) })) };
 }
 /** The reference delta's distance at the newest recorded minute at or before `ms` (fresh enough), the nearest expiry still to come. */
 export async function distanceAt(ms: number, ref: number): Promise<number | null> {

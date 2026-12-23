@@ -3,6 +3,7 @@ import { liveChain, historicalChain, liveExpiries, hoursSinceDeskOpen, simulatio
 import { readMarket } from '../../market/moves.js';
 import { liveSpot, candles, tickerFeedHealth } from '../../market/delta.js';
 import { ttlCache, ttlCacheStale } from '../ttl-cache.js';
+import { distanceChangeNow } from '../../market/distance-change.js';
 import { deskMetrics } from '../../observability/desk-metrics.js';
 import { privateShadowMetrics } from '../../delta/private-shadow.js';
 import { priceChangeNow } from '../../market/price-change.js';
@@ -249,6 +250,24 @@ export function registerDeskRoutes(app: FastifyInstance) {
       const dayStartMs = expiryTs === null ? null : expiryTs * 1000 - 24 * 3_600_000;
       return await priceChangeNow(Date.now(), { entryMs, dayStartMs });
     } catch (e) { reply.code(502); return { error: (e as Error).message }; }
+  });
+
+  /*
+   * Distance changes (23 Dec 2026, market/distance-change.ts; the phone's screen beside Price changes): the 0.14-delta strike's
+   * distance from BTC on each side now, at the start of each window back (1 min to 12 h) and at the desk's marks (`entry`,
+   * `expiry` as /api/price-change takes them). `?ref=` another delta (0.05-0.5).
+   * Read from the minute record; every screen asking within half a minute shares one read.
+   */
+  const distanceChangeHeld = ttlCache<Awaited<ReturnType<typeof distanceChangeNow>>>(30_000);
+  app.get('/api/distance-change', async (req, reply) => {
+    const q = req.query as { ref?: string; entry?: string; expiry?: string };
+    const ref = q.ref === undefined ? 0.14 : Number(q.ref);
+    if (!(ref >= 0.05 && ref <= 0.5)) return refuse(reply, 400, { error: 'The delta is 0.05 to 0.5.' });
+    // The marks as /api/price-change takes them: the first entry (epoch ms) and the expiry (epoch s), whose day starts a day before.
+    const entryMs = /^\d{12,13}$/.test(q.entry ?? '') ? Number(q.entry) : null;
+    const expiryTs = /^\d{9,10}$/.test(q.expiry ?? '') ? Number(q.expiry) : null;
+    const dayStartMs = expiryTs === null ? null : expiryTs * 1000 - 24 * 3_600_000;
+    try { return await distanceChangeHeld(`${ref}|${entryMs}|${dayStartMs}`, () => distanceChangeNow(Date.now(), ref, { entryMs, dayStartMs })); } catch (e) { reply.code(502); return { error: (e as Error).message }; }
   });
 
   const optionFlowHeld = ttlCache<Awaited<ReturnType<typeof optionFlowSummary>>>(10_000);

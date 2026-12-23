@@ -218,6 +218,22 @@ export const getPriceChange = (entryMs: number | null = null, expiryTs: number |
 };
 
 /**
+ * Distance changes (23 Dec 2026, server market/distance-change.ts): the 0.14-delta strike's distance from BTC on each side,
+ * now and at the start of each window back or a desk mark -- per cent and points of that minute's BTC; `expiry` the
+ * contract read then (a window before the last 17:30 reads the day before's).
+ */
+export type DistanceSide = { ce: number | null; pe: number | null; cePts: number | null; pePts: number | null; spot: number | null };
+export type DistanceChangeRow = DistanceSide & { minutes: number | null; mark: 'entry' | 'dayStart' | null; asked: number; at: number | null; expiry: string | null };
+export type DistanceChangeResponse = { at: number; ref: number; expiry: string | null; now: DistanceSide & { at: number | null }; rows: DistanceChangeRow[] };
+export const getDistanceChange = (entryMs: number | null = null, expiryTs: number | null = null) => {
+  const q = new URLSearchParams();
+  if (entryMs !== null) q.set('entry', String(entryMs));
+  if (expiryTs !== null) q.set('expiry', String(expiryTs));
+  const qs = q.toString();
+  return json<DistanceChangeResponse>(`/api/distance-change${qs ? `?${qs}` : ''}`);
+};
+
+/**
  * The session loss limit of the account shown (4 Nov 2026, server trading/session-loss.ts): sessions of the IST day,
  * each with a limit in rupees or a per cent of the account; at it the account is squared off and stopped for the day.
  * Off with no sessions until set.

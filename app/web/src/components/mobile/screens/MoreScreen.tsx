@@ -1,4 +1,4 @@
-import { Activity, ArrowDownUp, Bell, BookOpen, Bot, Calculator, CalendarRange, Gauge, Landmark, LineChart, ListChecks, ListOrdered, Settings, TrendingDown, Zap } from 'lucide-react';
+import { Activity, MoveHorizontal, ArrowDownUp, Bell, BookOpen, Bot, Calculator, CalendarRange, Gauge, Landmark, LineChart, ListChecks, ListOrdered, Settings, TrendingDown, Zap } from 'lucide-react';
 import { usePhone, type Sub } from '@/components/mobile/phone-context';
 import { Panel, ListButton } from '@/components/mobile/parts';
 import { phoneAlerts } from '@/lib/phone-alerts';
@@ -12,6 +12,7 @@ const ITEMS: { sub: Sub; label: string; hint: string; icon: typeof Bell }[] = [
   { sub: 'pairs', label: 'Signal history pairs', hint: 'Best and worst method + time frame', icon: ArrowDownUp },
   { sub: 'report', label: 'Market report', hint: 'Each expiry day\'s market type, and the best pairs on it', icon: CalendarRange },
   { sub: 'price', label: 'Price changes', hint: 'BTC now against 1m to 12h, from → now', icon: Activity },
+  { sub: 'distance', label: 'Distance changes', hint: '0.14 delta strike from BTC, CE and PE, 1m to 12h', icon: MoveHorizontal },
   { sub: 'pressure', label: 'Pressure', hint: 'Option flow CE / PE, big move catch', icon: Gauge },
   { sub: 'account', label: 'Account', hint: 'Wallet, margin, each account', icon: Landmark },
   { sub: 'market', label: 'Market', hint: 'BTC perp, funding, the next expiry', icon: LineChart },
@@ -25,7 +26,7 @@ const ITEMS: { sub: Sub; label: string; hint: string; icon: typeof Bell }[] = [
 ];
 
 export const SUB_TITLE: Record<Sub, string> = {
-  orders: 'Orders', history: 'Trade history', pairs: 'Signal pairs', report: 'Market report', price: 'Price change', pressure: 'Pressure', account: 'Account', market: 'Market', strategies: 'Strategies', 'method-log': 'Method updates', ledger: 'Ledger', alerts: 'Alerts', settings: 'Status', burst: 'Burst buy', 'burst-sell': 'Burst sell', lots: 'Calculator',
+  orders: 'Orders', history: 'Trade history', pairs: 'Signal pairs', report: 'Market report', price: 'Price change', distance: 'Distance change', pressure: 'Pressure', account: 'Account', market: 'Market', strategies: 'Strategies', 'method-log': 'Method updates', ledger: 'Ledger', alerts: 'Alerts', settings: 'Status', burst: 'Burst buy', 'burst-sell': 'Burst sell', lots: 'Calculator',
 };
 
 /** `orders`: today's count, as it stood under the Orders tab before the screen moved here. */
