@@ -81,6 +81,18 @@ describe('account transfer', () => {
     expect(String(sent.requestId)).toMatch(/^[A-Za-z0-9-]{8,64}$/);
   });
 
+  it('Delta moves whole cents: ₹10 is the nearest, $0.12 = ₹10.20, and the screen says why (never "$0.110")', async () => {
+    render(<AccountTransferPanel />);
+    await screen.findByLabelText('move money');
+    type('amount in rupees', '10');
+    expect(screen.getByLabelText('amount in both')).toHaveTextContent('= $0.12 · ₹10.20');
+    expect(screen.getByLabelText('amount in both')).toHaveTextContent('Delta moves whole cents — $0.01 is ₹0.85 — so ₹10 becomes the nearest, ₹10.20');
+    type('amount in rupees', '2000');
+    expect(screen.getByLabelText('amount in both')).toHaveTextContent('= $23.53 · ₹2,000.05');
+    type('amount in rupees', '2125');
+    expect(screen.getByLabelText('amount in both')).toHaveTextContent('(Delta is sent dollars, at ₹85 a dollar)');
+  });
+
   it('dollars too: the amount carries over when switching, and the choice is remembered', async () => {
     const { unmount } = render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
@@ -113,12 +125,12 @@ describe('account transfer', () => {
     api.sendTransfer.mockRejectedValue(new Error('The authenticator code is not right. Use the newest code in the app.'));
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
-    type('amount in rupees', '500');
+    type('amount in rupees', '425');
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     type('authenticator code to confirm the transfer', '000000');
-    fireEvent.click(screen.getByRole('button', { name: 'Move ₹500' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move ₹425' }));
     expect(await screen.findByText(/code is not right/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Move ₹500' })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move ₹425' })).toBeDisabled());
   });
 
   it('the transfer log shows each one with its status, in dollars and rupees', async () => {

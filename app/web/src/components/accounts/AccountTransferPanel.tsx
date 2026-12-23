@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { segGroup, segItem } from '@/components/ui/segment';
 import { usePersisted } from '@/hooks/usePersisted';
 import { usePoll } from '@/hooks/usePoll';
-import { ago, inr, stamp, usd, usdToInr } from '@/lib/format';
+import { ago, inr, stamp, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /**
@@ -31,10 +31,20 @@ import { cn } from '@/lib/utils';
 type Cur = 'inr' | 'usd';
 const RATE = usdToInr(1) ?? 85;
 const field = 'grid gap-1 text-[11.5px] text-muted-foreground';
+/** Dollars to the cent, always two places ("$0.11", never "$0.110"). */
+const cents = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** Rupees with the paise kept when there are any ("₹2,000.05", "₹2,125"): what a cent comes to is never hidden. */
+const rupees = (v: number) => {
+  const whole = Math.abs(v - Math.round(v)) < 0.005;
+  return `${v < 0 ? '−' : ''}₹${Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 })}`;
+};
 /** Dollars and rupees together, the way the screen says every figure. */
-const both = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${usd(n)} · ${inr(usdToInr(n))}`);
-/** A typed amount as dollars to the cent, rounded down so it never asks for more than was typed. */
-const toUsd = (typed: number, cur: Cur) => Math.floor((cur === 'inr' ? typed / RATE : typed) * 100 + 1e-6) / 100;
+const both = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${cents(n)} · ${rupees(n * RATE)}`);
+/**
+ * A typed amount as dollars to the nearest cent: Delta moves whole cents ($0.01 = ₹0.85), so ₹10 is $0.12 (₹10.20), the
+ * closest it can be (owner: "10 kudatha 9.35 move aakuthu yen"). The free-money check still refuses anything over.
+ */
+const toUsd = (typed: number, cur: Cur) => Math.round((cur === 'inr' ? typed / RATE : typed) * 100 + 1e-9) / 100;
 const newRequestId = () =>
   (typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`);
 
@@ -170,13 +180,13 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
         Tap an account to move money <b className="text-foreground">to</b> it from the one marked From. Only free money can move — what open
         sales hold as margin stays.
       </p>
-      <div role="list" aria-label="accounts" className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
+      <div role="list" aria-label="accounts" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {accounts.map((p) => {
           const role = p === from ? 'from' : p === to ? 'to' : null;
           return (
             <button key={p.party} type="button" role="listitem" aria-label={`${p.name}${role ? ` (${role})` : ''}`} disabled={!!confirm}
               onClick={() => choose(p.party)}
-              className={cn('grid gap-0.5 rounded-lg border p-2.5 text-left transition-colors',
+              className={cn('grid min-w-0 gap-0.5 rounded-xl border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2',
                 role === 'from' ? 'border-[var(--down)] bg-[color-mix(in_srgb,var(--down)_8%,transparent)]'
                   : role === 'to' ? 'border-[var(--up)] bg-[color-mix(in_srgb,var(--up)_8%,transparent)]'
                     : 'border-border hover:bg-muted/50')}>
@@ -189,8 +199,8 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
               </span>
               {p.wallet ? (
                 <>
-                  <span className="text-[15px] font-semibold tabular-nums">{inr(usdToInr(p.wallet.balance))}</span>
-                  <span className="text-[11.5px] text-muted-foreground tabular-nums">{usd(p.wallet.balance)}</span>
+                  <span className="text-[18px] font-semibold tabular-nums">{inr(usdToInr(p.wallet.balance))}</span>
+                  <span className="text-[11.5px] text-muted-foreground tabular-nums">{cents(p.wallet.balance)}</span>
                   <span className="text-[11.5px] tabular-nums">Free {both(p.wallet.available)}</span>
                   <span className="text-[11px] text-muted-foreground">{p.open ?? '—'} open sale{p.open === 1 ? '' : 's'}{!p.active ? ' · off' : ''}</span>
                 </>
@@ -200,7 +210,7 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
         })}
       </div>
 
-      <form className="mt-3 grid max-w-[600px] gap-2.5" onSubmit={(e) => {
+      <form className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(320px,440px)] lg:items-start" onSubmit={(e) => {
         e.preventDefault();
         if (!ready || !from || !to) return;
         if (!confirm) { setConfirm({ requestId: newRequestId() }); return; }
@@ -211,76 +221,98 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
           return { ok: r.status === 'done', text: r.detail || STATUS[r.status].label };
         }).then((ok) => { if (ok) { setAmount(''); reset(); } else setCode(''); });
       }}>
-        <div className="flex flex-wrap items-end gap-2">
-          <label className={field}>From
-            <select aria-label="from account" className={pick} value={fromId ?? ''} disabled={!!confirm}
-              onChange={(e) => { const v = Number(e.target.value); if (v === toId) setToId(fromId); setFromId(v); reset(); }}>
-              {accounts.map((a) => <option key={a.party} value={a.party}>{a.name}</option>)}
-            </select>
-          </label>
-          <Button type="button" size="sm" variant="ghost" aria-label="swap from and to" title="Swap From and To" disabled={!!confirm} onClick={swap}>
-            <ArrowLeftRight size={14} aria-hidden />
-          </Button>
-          <label className={field}>To
-            <select aria-label="to account" className={pick} value={toId ?? ''} disabled={!!confirm}
-              onChange={(e) => { const v = Number(e.target.value); if (v === fromId) setFromId(toId); setToId(v); reset(); }}>
-              {accounts.map((a) => <option key={a.party} value={a.party}>{a.name}</option>)}
-            </select>
-          </label>
-          <div className={field}>Amount
-            <div className="flex items-center gap-1.5">
+        <div className="grid min-w-0 content-start gap-4">
+          <fieldset className="grid gap-2 border-0 p-0">
+            <legend className="mb-1 text-[12.5px] font-semibold">1 · From and To</legend>
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
+              <label className={field}>From
+                <select aria-label="from account" className={cn(pick, 'w-full')} value={fromId ?? ''} disabled={!!confirm}
+                  onChange={(e) => { const v = Number(e.target.value); if (v === toId) setToId(fromId); setFromId(v); reset(); }}>
+                  {accounts.map((a) => <option key={a.party} value={a.party}>{a.name}</option>)}
+                </select>
+              </label>
+              <Button type="button" size="sm" variant="ghost" aria-label="swap from and to" title="Swap From and To" disabled={!!confirm} onClick={swap}>
+                <ArrowLeftRight size={14} aria-hidden />
+              </Button>
+              <label className={field}>To
+                <select aria-label="to account" className={cn(pick, 'w-full')} value={toId ?? ''} disabled={!!confirm}
+                  onChange={(e) => { const v = Number(e.target.value); if (v === fromId) setFromId(toId); setToId(v); reset(); }}>
+                  {accounts.map((a) => <option key={a.party} value={a.party}>{a.name}</option>)}
+                </select>
+              </label>
+            </div>
+          </fieldset>
+          <fieldset className="grid gap-2 border-0 p-0">
+            <legend className="mb-1 text-[12.5px] font-semibold">2 · How much</legend>
+            <div className="flex flex-wrap items-center gap-2">
               <div role="radiogroup" aria-label="currency" className={segGroup('sm')}>
                 <button type="button" role="radio" aria-checked={cur === 'inr'} className={segItem(cur === 'inr')} disabled={!!confirm} onClick={() => switchCur('inr')}>₹ INR</button>
                 <button type="button" role="radio" aria-checked={cur === 'usd'} className={segItem(cur === 'usd')} disabled={!!confirm} onClick={() => switchCur('usd')}>$ USD</button>
               </div>
-              <Input aria-label={cur === 'inr' ? 'amount in rupees' : 'amount in dollars'} inputMode="decimal" className="w-[140px]" value={amount}
+              <Input aria-label={cur === 'inr' ? 'amount in rupees' : 'amount in dollars'} inputMode="decimal" className="h-9 min-w-[140px] flex-1 text-[15px] tabular-nums" value={amount}
                 disabled={!!confirm} placeholder={cur === 'inr' ? '₹0' : '$0.00'} onChange={(e) => setAmount(e.target.value)} />
             </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-1.5" aria-label="quick amounts">
-          {quick.map((q) => (
-            <Button key={q} type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || toUsd(q, cur) > cap} onClick={() => setAmount(String(q))}>
-              {cur === 'inr' ? inr(q) : `$${q}`}
-            </Button>
-          ))}
-          <Button type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || cap <= 0} onClick={() => fill(cap ?? 0)}>
-            Max {cap !== null ? (cur === 'inr' ? inr(Math.floor(cap * RATE)) : usd(cap)) : ''}
-          </Button>
-        </div>
-        {shaped && n >= 0.01 && (
-          <p aria-label="amount in both" className="m-0 text-[12px] tabular-nums">
-            = <b>{both(n)}</b> <span className="text-muted-foreground">(Delta is sent dollars, at ₹{RATE} a dollar)</span>
-          </p>
-        )}
-        {ready && from?.wallet && to?.wallet && (
-          <div aria-label="after the transfer" className="grid grid-cols-2 gap-2 rounded-md bg-muted/50 p-2 text-[12px] tabular-nums">
-            <span><b>{from.name}</b><br />{both(from.wallet.balance)} → <b className="text-[var(--down)]">{both(from.wallet.balance - n)}</b></span>
-            <span><b>{to.name}</b><br />{both(to.wallet.balance)} → <b className="text-[var(--up)]">{both(to.wallet.balance + n)}</b></span>
-          </div>
-        )}
-        {warnOpen && (
-          <p role="note" className="m-0 text-[12px] text-[var(--warn)]">
-            {from.name} has {from.open} open sale{from.open === 1 ? '' : 's'}. Only free money can move, but less left over means less room for new sales and burst lots.
-          </p>
-        )}
-        {problem && (amount.trim() !== '' || view.main.accountId === null || accounts.length < 2 || from?.party === to?.party) && (
-          <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{problem}</p>
-        )}
-        {confirm ? (
-          <div className="grid gap-2 rounded-md border border-border p-2.5">
-            <p className="m-0 text-[12.5px]">Move <b>{both(n)}</b> from <b>{from?.name}</b> to <b>{to?.name}</b>? Enter your authenticator code to confirm.</p>
-            <CodeInput value={code} onChange={setCode} disabled={waiting} label="authenticator code to confirm the transfer" />
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" size="sm" disabled={waiting || code.length !== 6}>{busy === 'move' ? 'Moving…' : `Move ${cur === 'inr' ? inr(usdToInr(n)) : usd(n)}`}</Button>
-              <Button type="button" size="sm" variant="ghost" disabled={waiting} onClick={reset}>Cancel</Button>
+            <div className="flex flex-wrap gap-1.5" aria-label="quick amounts">
+              {quick.map((q) => (
+                <Button key={q} type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || toUsd(q, cur) > cap} onClick={() => setAmount(String(q))}>
+                  {cur === 'inr' ? inr(q) : `$${q}`}
+                </Button>
+              ))}
+              <Button type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || cap <= 0} onClick={() => fill(cap ?? 0)}>
+                Max {cap !== null ? (cur === 'inr' ? inr(Math.floor(cap * RATE)) : cents(cap)) : ''}
+              </Button>
             </div>
-          </div>
-        ) : (
-          <div><Button type="submit" size="sm" disabled={!ready || waiting}>Continue</Button></div>
-        )}
+          </fieldset>
+          {warnOpen && (
+            <p role="note" className="m-0 text-[12px] text-[var(--warn)]">
+              {from.name} has {from.open} open sale{from.open === 1 ? '' : 's'}. Only free money can move, but less left over means less room for new sales and burst lots.
+            </p>
+          )}
+        </div>
+
+        <aside aria-label="summary" className="grid min-w-0 content-start gap-2.5 rounded-xl border border-border bg-muted/30 p-3 lg:sticky lg:top-3">
+          <h3 className="m-0 text-[12.5px] font-semibold">3 · Check and confirm</h3>
+          {shaped && n >= 0.01 ? (
+            <p aria-label="amount in both" className="m-0 text-[12px] tabular-nums">
+              <span className="block text-[20px] font-semibold">{cur === 'inr' ? rupees(n * RATE) : cents(n)}</span>
+              = <b>{both(n)}</b>{' '}
+              <span className="text-muted-foreground">
+                {cur === 'inr' && Math.abs(n * RATE - typed) > 0.004
+                  ? `(Delta moves whole cents — $0.01 is ₹0.85 — so ${rupees(typed)} becomes the nearest, ${rupees(n * RATE)})`
+                  : `(Delta is sent dollars, at ₹${RATE} a dollar)`}
+              </span>
+            </p>
+          ) : <p className="m-0 text-[12px] text-muted-foreground">Choose From, To and an amount: what moves, and both wallets after, show here.</p>}
+          {ready && from?.wallet && to?.wallet && (
+            <div aria-label="after the transfer" className="grid gap-1.5 text-[12px] tabular-nums">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-background p-2">
+                <b>{from.name}</b>
+                <span>{both(from.wallet.balance)} → <b className="text-[var(--down)]">{both(from.wallet.balance - n)}</b></span>
+              </div>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 rounded-md bg-background p-2">
+                <b>{to.name}</b>
+                <span>{both(to.wallet.balance)} → <b className="text-[var(--up)]">{both(to.wallet.balance + n)}</b></span>
+              </div>
+            </div>
+          )}
+          {problem && (amount.trim() !== '' || view.main.accountId === null || accounts.length < 2 || from?.party === to?.party) && (
+            <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{problem}</p>
+          )}
+          {confirm ? (
+            <div className="grid gap-2">
+              <p className="m-0 text-[12.5px]">Move <b>{both(n)}</b> from <b>{from?.name}</b> to <b>{to?.name}</b>? Enter your authenticator code to confirm.</p>
+              <CodeInput value={code} onChange={setCode} disabled={waiting} label="authenticator code to confirm the transfer" />
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" className="flex-1" disabled={waiting || code.length !== 6}>{busy === 'move' ? 'Moving…' : `Move ${cur === 'inr' ? rupees(n * RATE) : cents(n)}`}</Button>
+                <Button type="button" variant="ghost" disabled={waiting} onClick={reset}>Cancel</Button>
+              </div>
+            </div>
+          ) : (
+            <Button type="submit" className="w-full" disabled={!ready || waiting}>Continue</Button>
+          )}
+          <SaidLine said={said?.where === 'move' ? said : null} />
+        </aside>
       </form>
-      <SaidLine said={said?.where === 'move' ? said : null} />
     </CollapsibleCard>
   );
 }
