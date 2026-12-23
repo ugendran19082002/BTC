@@ -2,6 +2,7 @@ import type { Ticker } from './delta.js';
 import { expiryTsOf } from './chain.js';
 import { migrate, type Migration } from '../db/migrate.js';
 import { one, query } from '../db/pool.js';
+import { pruneOlderThan } from '../db/timescale.js';
 
 /**
  * Every strike of the traded expiries: a five-minute record and a one-minute
@@ -199,11 +200,11 @@ export async function captureOptionSnapshots(
   );
   if (!fiveDone) {
     await write('option_snapshots', at);
-    await query('DELETE FROM option_snapshots WHERE at < $1', [at - OPTION_SNAPSHOT_KEEP_MS]);
+    await pruneOlderThan('option_snapshots', at - OPTION_SNAPSHOT_KEEP_MS);
   }
   if (!minuteDone) {
     await write('option_snapshots_1m', minute);
-    await query('DELETE FROM option_snapshots_1m WHERE at < $1', [minute - OPTION_SNAPSHOT_1M_KEEP_MS]);
+    await pruneOlderThan('option_snapshots_1m', minute - OPTION_SNAPSHOT_1M_KEEP_MS);
   }
   return { at, rows: snap.length };
 }

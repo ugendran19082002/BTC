@@ -1,5 +1,6 @@
 import { migrate, type Migration } from '../db/migrate.js';
 import { query, rows } from '../db/pool.js';
+import { pruneOlderThan } from '../db/timescale.js';
 import { OPEN_PHASES } from '../trading/store.js';
 import { expiryTsOf } from './chain.js';
 import { cachedBoardQuotes } from './delta.js';
@@ -120,7 +121,7 @@ export async function captureQuotes10s(nowMs: number, deps: Quotes10sDeps = LIVE
   }
   if (nowMs - prunedAt >= PRUNE_EVERY_MS) {
     prunedAt = nowMs;
-    await query('DELETE FROM option_quotes_10s WHERE at < $1', [at - QUOTES_10S_KEEP_MS]);
+    await pruneOlderThan('option_quotes_10s', at - QUOTES_10S_KEEP_MS);
   }
   return out.length;
 }

@@ -44,7 +44,11 @@ if [[ "${1:-}" == "--restore" ]]; then
   say "restoring ${FILE}"
   # --clean --if-exists: drop what is there first, so the restore is the dump and
   # nothing else. --no-owner: the roles on this server are what matter.
+  # TimescaleDB (since 23-24 Dec 2026) wants its pre/post restore calls around a restore, or its catalog fights the dump.
+  TSDB="$($COMPOSE exec -T db psql -U desk -d btc_desk -X -At -c "SELECT count(*) FROM pg_extension WHERE extname = 'timescaledb'")"
+  [[ "$TSDB" == 1 ]] && $COMPOSE exec -T db psql -U desk -d btc_desk -X -q -c 'SELECT timescaledb_pre_restore()' >/dev/null
   $COMPOSE exec -T db pg_restore -U desk -d btc_desk --clean --if-exists --no-owner --single-transaction < "$FILE"
+  [[ "$TSDB" == 1 ]] && $COMPOSE exec -T db psql -U desk -d btc_desk -X -q -c 'SELECT timescaledb_post_restore()' >/dev/null
   say "starting the API"
   $COMPOSE start api
   for _ in $(seq 1 30); do

@@ -19,7 +19,11 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKUPS="${BACKUP_DIR:-$ROOT/backups}"
-IMAGE=postgres:17-alpine
+# The desk database's own image (TimescaleDB since 23-24 Dec 2026): a dump restores only where its extensions exist.
+IMAGE="${RESTORE_IMAGE:-$(awk '/^  db:/{f=1} f&&/^    image:/{print $2; exit}' "$ROOT/deploy/docker-compose.yml")}"
+IMAGE="${IMAGE:-postgres:17-alpine}"
+EXTRA=()
+[[ "$IMAGE" == *timescale* ]] && EXTRA=(-c shared_preload_libraries=timescaledb -c timescaledb.telemetry_level=off)
 NAME="btc-desk-restore-test"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/btc-restore.XXXXXX")"
 
@@ -65,7 +69,7 @@ mkdir -p "$WORK/data"
 docker run -d --name "$NAME" --cpus 1 --memory 1g \
   -e POSTGRES_PASSWORD=restore-test -e PGDATA=/var/lib/postgresql/data/pg \
   -v "$WORK/data:/var/lib/postgresql/data" -v "$FILE:/dump:ro" \
-  "$IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c maintenance_work_mem=256MB >/dev/null
+  "$IMAGE" -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c maintenance_work_mem=256MB "${EXTRA[@]}" >/dev/null
 for _ in $(seq 1 60); do
   docker exec "$NAME" pg_isready -U postgres -q 2>/dev/null && break
   sleep 1
@@ -74,9 +78,21 @@ docker exec "$NAME" pg_isready -U postgres -q || fail "the scratch Postgres did 
 docker exec "$NAME" createdb -U postgres btc_desk
 
 START=$(date +%s)
+# A dump with TimescaleDB in it is restored the extension's way: installed first, then timescaledb_pre_restore()
+# (set on the database, so every parallel pg_restore session sees it) and timescaledb_post_restore() after.
+TSDB=0
+if docker exec "$NAME" pg_restore -l /dump 2>/dev/null | grep -q ' EXTENSION - timescaledb'; then
+  TSDB=1
+  [[ "$IMAGE" == *timescale* ]] || fail "the dump uses TimescaleDB but the restore image ${IMAGE} has no TimescaleDB"
+  docker exec "$NAME" psql -U postgres -d btc_desk -X -q -c 'CREATE EXTENSION IF NOT EXISTS timescaledb' -c 'SELECT timescaledb_pre_restore()' >/dev/null \
+    || fail "could not prepare TimescaleDB for the restore"
+fi
 # --no-owner --no-privileges: the desk's roles are not in a scratch server, and are not what is being tested.
 docker exec "$NAME" pg_restore -U postgres -d btc_desk --no-owner --no-privileges --exit-on-error -j 2 /dump \
   || fail "pg_restore stopped with an error"
+if (( TSDB )); then
+  docker exec "$NAME" psql -U postgres -d btc_desk -X -q -c 'SELECT timescaledb_post_restore()' >/dev/null || fail "timescaledb_post_restore failed"
+fi
 TOOK=$(( $(date +%s) - START ))
 
 q() { docker exec "$NAME" psql -U postgres -d btc_desk -X -A -t -c "$1"; }
@@ -90,7 +106,7 @@ NEWEST="$(q 'SELECT coalesce(max(updated_at), 0) / 1000 FROM trades')"
 AGE_H=$(( (TAKEN - NEWEST) / 3600 ))
 (( AGE_H <= 36 )) || fail "the newest trade is ${AGE_H} h older than the dump: it may not be the desk's latest"
 
-say "PASS: ${TABLES} tables, ${TRADES} trades, newest trade ${AGE_H} h before the dump, restored in ${TOOK} s"
+say "PASS: ${TABLES} tables, ${TRADES} trades, newest trade ${AGE_H} h before the dump, restored in ${TOOK} s on ${IMAGE}"
 tell "✅ Backup restore test passed
 $(basename "$FILE") (${SIZE})
 ${TABLES} tables · ${TRADES} trades · newest trade ${AGE_H} h before the dump
