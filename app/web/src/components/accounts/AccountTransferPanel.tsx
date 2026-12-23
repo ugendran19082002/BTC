@@ -62,8 +62,9 @@ export function AccountTransferPanel() {
   return (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
       {error && !view && <p role="alert" className="m-0 text-[12px] text-[var(--down)]">Could not read the transfer screen: {error.message}</p>}
-      {view && <MainKeyCard view={view} busy={busy} said={said?.where === 'key' ? said : null} run={run} />}
+      {view && !view.key.set && <MainKeyCard view={view} busy={busy} said={said?.where === 'key' ? said : null} run={run} />}
       {view && <MoveCard view={view} busy={busy} said={said?.where === 'move' ? said : null} run={run} />}
+      {view && view.key.set && <MainKeyCard view={view} busy={busy} said={said?.where === 'key' ? said : null} run={run} />}
       {view && <LogCard log={view.log} />}
     </div>
   );
@@ -193,27 +194,46 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
   const waiting = busy !== null;
   const reset = () => { setConfirm(null); setCode(''); };
   const swap = () => { setFromId(toId); setToId(fromId); reset(); };
+  /** A tap on an account: it becomes To (or From when it was To: the two swap). */
+  const choose = (id: number) => {
+    reset();
+    if (id === fromId) return;
+    if (id === toId) { swap(); return; }
+    setToId(id);
+  };
   const pick = 'h-8 rounded-md border border-input bg-background px-2 text-[13px] text-foreground';
 
   return (
     <CollapsibleCard id="logs-transfer-move" title="Move money" ariaLabel="move money">
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[520px] text-[12px]">
-          <thead><tr className="text-left text-muted-foreground">
-            <th className="py-1 pr-3 font-medium">Account</th><th className="py-1 pr-3 font-medium">Wallet</th>
-            <th className="py-1 pr-3 font-medium">Free to move</th><th className="py-1 font-medium">Open sales</th>
-          </tr></thead>
-          <tbody>
-            {accounts.map((p) => (
-              <tr key={p.party} className={cn('border-t border-border', (p === from || p === to) && 'bg-muted/40')}>
-                <td className="py-1 pr-3">{p.name}{p === from ? <span className="text-muted-foreground"> · from</span> : p === to ? <span className="text-muted-foreground"> · to</span> : null}{!p.active && <span className="text-muted-foreground"> · off</span>}</td>
-                <td className="py-1 pr-3 tabular-nums">{p.wallet ? money(p.wallet.balance) : <span className="text-[var(--warn)]">{p.note}</span>}</td>
-                <td className="py-1 pr-3 tabular-nums">{p.wallet ? money(p.wallet.available) : '—'}</td>
-                <td className="py-1 tabular-nums">{p.open ?? '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <p className="m-0 mb-2 text-[12px] text-muted-foreground">
+        Tap an account to move money <b className="text-foreground">from</b> it, then the one to move it <b className="text-foreground">to</b>.
+        Only free money can move — what open sales hold as margin stays.
+      </p>
+      <div role="list" aria-label="accounts" className="grid grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2">
+        {accounts.map((p) => {
+          const role = p === from ? 'from' : p === to ? 'to' : null;
+          return (
+            <button key={p.party} type="button" role="listitem" aria-label={`${p.name}${role ? ` (${role})` : ''}`} disabled={!!confirm}
+              onClick={() => choose(p.party)}
+              className={cn('grid gap-0.5 rounded-lg border p-2.5 text-left transition-colors',
+                role === 'from' ? 'border-[var(--down)] bg-[color-mix(in_srgb,var(--down)_8%,transparent)]'
+                  : role === 'to' ? 'border-[var(--up)] bg-[color-mix(in_srgb,var(--up)_8%,transparent)]'
+                    : 'border-border hover:bg-muted/50')}>
+              <span className="flex items-center justify-between gap-2 text-[13px] font-semibold">
+                {p.name}
+                {role && <Badge tone={role === 'from' ? 'danger' : 'ok'}>{role === 'from' ? 'From' : 'To'}</Badge>}
+              </span>
+              {p.wallet ? (
+                <>
+                  <span className="text-[15px] font-semibold tabular-nums">{usd(p.wallet.balance)}</span>
+                  <span className="text-[11.5px] text-muted-foreground tabular-nums">{inr(usdToInr(p.wallet.balance))}</span>
+                  <span className="text-[11.5px] tabular-nums">Free {usd(p.wallet.available)}</span>
+                  <span className="text-[11px] text-muted-foreground">{p.open ?? '—'} open sale{p.open === 1 ? '' : 's'}{!p.active ? ' · off' : ''}</span>
+                </>
+              ) : <span className="text-[11.5px] text-[var(--warn)]">{p.note}</span>}
+            </button>
+          );
+        })}
       </div>
 
       <form className="mt-3 grid max-w-[560px] gap-2.5" onSubmit={(e) => {
@@ -247,14 +267,20 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
             <Input aria-label="amount in dollars" inputMode="decimal" className="w-[140px]" value={amount} disabled={!!confirm} placeholder="0.00"
               onChange={(e) => setAmount(e.target.value)} />
           </label>
-          <Button type="button" size="sm" variant="ghost" disabled={!!confirm || cap === null || cap <= 0}
+        </div>
+        <div className="flex flex-wrap gap-1.5" aria-label="quick amounts">
+          {[10, 25, 50, 100].map((q) => (
+            <Button key={q} type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || q > (cap ?? 0)} onClick={() => setAmount(String(q))}>${q}</Button>
+          ))}
+          <Button type="button" size="sm" variant="outline" disabled={!!confirm || cap === null || cap <= 0}
             onClick={() => setAmount((Math.floor((cap ?? 0) * 100) / 100).toFixed(2))}>Max {cap !== null ? usd(Math.floor(cap * 100) / 100) : ''}</Button>
         </div>
         {typed && <p className="m-0 text-[11.5px] text-muted-foreground">≈ {inr(usdToInr(n))}</p>}
         {ready && from?.wallet && to?.wallet && (
-          <p className="m-0 text-[12px]">
-            <b>{from.name}</b> {usd(from.wallet.balance)} → {usd(from.wallet.balance - n)} · <b>{to.name}</b> {usd(to.wallet.balance)} → {usd(to.wallet.balance + n)}
-          </p>
+          <div aria-label="after the transfer" className="grid grid-cols-2 gap-2 rounded-md bg-muted/50 p-2 text-[12px]">
+            <span><b>{from.name}</b><br />{usd(from.wallet.balance)} → <b className="text-[var(--down)]">{usd(from.wallet.balance - n)}</b></span>
+            <span><b>{to.name}</b><br />{usd(to.wallet.balance)} → <b className="text-[var(--up)]">{usd(to.wallet.balance + n)}</b></span>
+          </div>
         )}
         {warnOpen && (
           <p role="note" className="m-0 text-[12px] text-[var(--warn)]">
