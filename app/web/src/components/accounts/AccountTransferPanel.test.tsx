@@ -82,14 +82,17 @@ describe('account transfer', () => {
   });
 
   it('dollars too: the amount carries over when switching, and the choice is remembered', async () => {
-    render(<AccountTransferPanel />);
+    const { unmount } = render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
     type('amount in rupees', '850');
     fireEvent.click(screen.getByRole('radio', { name: '$ USD' }));
     expect(screen.getByLabelText('amount in dollars')).toHaveValue('10.00');
     expect(screen.getByLabelText('amount in both')).toHaveTextContent('= $10.00 · ₹850');
     expect(screen.getByRole('button', { name: '$100' })).toBeEnabled();
-    expect(localStorage.getItem('transfer:currency')).toContain('usd');
+    unmount();
+    render(<AccountTransferPanel />);
+    await screen.findByLabelText('move money');
+    expect(screen.getByRole('radio', { name: '$ USD' })).toHaveAttribute('aria-checked', 'true');
   });
 
   it('tapping a card picks To; tapping To swaps; Max fills the giving account\'s free money in rupees', async () => {
