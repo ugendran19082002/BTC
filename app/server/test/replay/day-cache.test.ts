@@ -14,6 +14,7 @@ const { closePool, query, rows } = await import('../../src/db/pool.js');
 const DC = await import('../../src/replay/engine/day-cache.js');
 const SE = await import('../../src/replay/engine/series.js');
 const { replaySchema } = await import('../../src/replay/store.js');
+const W = await import('../../src/replay/worker.js');
 const { optionSnapshotsSchema } = await import('../../src/market/option-snapshots.js');
 const { quotes10sSchema } = await import('../../src/market/quotes-10s.js');
 
@@ -187,4 +188,18 @@ test('fillSeries: the day just over at any hour (after 15 minutes), older days o
   const d20 = await rows<{ kind: string; rows: number }>("SELECT kind, rows FROM replay_series_days WHERE day = '2026-12-20' ORDER BY kind");
   assert.deepEqual(d20.map((r) => r.kind), ['atm_iv_1m', 'spot_10s']);
   assert.ok(d20.every((r) => r.rows > 0));
+});
+
+test('keepSeries: a failed fill pauses the next tries for SERIES_RETRY_MS, then tries again', async () => {
+  let calls = 0;
+  const boom = async () => { calls++; throw new Error('statement timeout'); };
+  const t = Date.parse('2026-12-23T13:00:00Z');
+  const err = console.error; console.error = () => {};
+  try {
+    assert.equal(await W.keepSeries(t, boom), 'failed');
+    assert.equal(await W.keepSeries(t + 15_000, boom), 'paused');
+    assert.equal(await W.keepSeries(t + W.SERIES_RETRY_MS - 1, boom), 'paused');
+    assert.equal(calls, 1);
+    assert.equal(await W.keepSeries(t + W.SERIES_RETRY_MS, async () => []), 'nothing');
+  } finally { console.error = err; }
 });

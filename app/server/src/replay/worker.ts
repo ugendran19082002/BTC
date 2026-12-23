@@ -131,14 +131,21 @@ export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => 
   await finishRun(run.id, errors.length ? `${errors.length} of ${run.work.length} account-days failed: ${errors.slice(0, 3).join('; ')}` : null, now());
 }
 
-/** The replay's daily series kept up to date (engine/series.ts); a failure is logged and tried at the next look. */
-export async function keepSeries(t = Date.now()): Promise<void> {
+/** After a failed fill, the next try waits this long: a day too slow to fill is not read again every 15 seconds. */
+export const SERIES_RETRY_MS = 10 * 60_000;
+let seriesPausedUntil = 0;
+/** The replay's daily series kept up to date (engine/series.ts); a failure is logged and tried again after a pause. */
+export async function keepSeries(t = Date.now(), fill = fillSeries): Promise<'filled' | 'nothing' | 'paused' | 'failed'> {
+  if (t < seriesPausedUntil) return 'paused';
   try {
     await replaySchema();
-    const done = await fillSeries(t);
+    const done = await fill(t);
     if (done.length) console.log(JSON.stringify({ msg: 'series filled', days: done.map((d) => `${d.kind} ${d.day} ${d.rows}`) }));
+    return done.length ? 'filled' : 'nothing';
   } catch (e) {
+    seriesPausedUntil = t + SERIES_RETRY_MS;
     console.error(JSON.stringify({ msg: 'series fill error', error: e instanceof Error ? e.message : String(e) }));
+    return 'failed';
   }
 }
 
