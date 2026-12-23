@@ -17,7 +17,10 @@ services:
   # network can reach it. Its data is its own volume, backed up by
   # deploy/backup-db.sh; chain.db stays a file on the `data` volume.
   db:
-    image: postgres:17-alpine
+    # TimescaleDB on the same PostgreSQL 17.12 (musl) as postgres:17-alpine, pinned (step 2 of the TimescaleDB plan,
+    # 23 Dec 2026). The extension is created by step 3; until then this runs exactly as plain PostgreSQL.
+    # Undo: image back to postgres:17-alpine and shared_preload_libraries back to pg_stat_statements alone.
+    image: timescale/timescaledb:2.32.3-pg17
     restart: unless-stopped
     environment:
       POSTGRES_DB: btc_desk
@@ -66,9 +69,12 @@ services:
       - -c
       # Which statements cost what, by name. Loaded here; switched on once with
       # `CREATE EXTENSION pg_stat_statements` (docs/guides/operations.md).
-      - shared_preload_libraries=pg_stat_statements
+      - shared_preload_libraries=timescaledb,pg_stat_statements
       - -c
       - pg_stat_statements.track=top
+      - -c
+      # No usage reports from the database to the outside.
+      - timescaledb.telemetry_level=off
     # Parallel queries share memory through /dev/shm, and Docker gives a container
     # 64 MB of it: with 16 MB a sort, a parallel join can ask for more and fail.
     shm_size: 1gb
