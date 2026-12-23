@@ -1,13 +1,13 @@
 import { json, post } from './client';
 
-/** Money between the main Delta account and the desk's accounts (Logs -> Account transfer). */
+/** Money between the desk's accounts (Logs -> Account transfer), signed by the one chosen as the main account. */
 export type TransferWallet = { balance: number; available: number; asset: string };
 export type TransferParty = {
-  /** 'main', or a desk account's id. */
-  party: 'main' | number;
+  /** The desk account's id. */
+  party: number;
   name: string;
   active: boolean;
-  /** Open sales on the account now (null for the main account, or when it could not be read). */
+  /** Open sales on the account now (null when they could not be read). */
   open: number | null;
   wallet: TransferWallet | null;
   /** Why the wallet could not be read. */
@@ -18,11 +18,11 @@ export type TransferRow = {
   status: 'sending' | 'done' | 'refused' | 'unknown'; detail: string;
   fromBefore: number | null; toBefore: number | null; fromAfter: number | null; toAfter: number | null; doneAt: number | null;
 };
-export type MainKeyView = { set: boolean; readable: boolean; hint: string | null; savedAt: number | null; lastTest: { at: number; ok: boolean; detail: string } | null };
+/** The account chosen as the main (parent) account on Delta: its saved key signs transfers. High until another is chosen. */
+export type MainView = { accountId: number | null; name: string | null; readable: boolean; chosen: boolean; lastTest: { at: number; ok: boolean; detail: string } | null };
 export type TransferAnswer = {
-  canStore: boolean;
   maxUsd: number;
-  key: MainKeyView;
+  main: MainView;
   parties: TransferParty[];
   log: TransferRow[];
   test?: { ok: boolean; detail: string };
@@ -30,9 +30,7 @@ export type TransferAnswer = {
 };
 
 export const getTransfer = () => json<TransferAnswer>('/api/transfer');
-export const saveMainKey = (apiKey: string, apiSecret: string, code: string) =>
-  post<TransferAnswer>('/api/transfer/key', { api_key: apiKey, api_secret: apiSecret, code });
-export const testMainKey = () => post<TransferAnswer>('/api/transfer/key/test', {});
-export const removeMainKey = (code: string) => post<TransferAnswer>('/api/transfer/key/remove', { code });
-export const sendTransfer = (t: { from: 'main' | number; to: 'main' | number; amount: string; requestId: string; code: string }) =>
+export const chooseMainAccount = (accountId: number) => post<TransferAnswer>('/api/transfer/main', { accountId });
+export const testMainAccount = () => post<TransferAnswer>('/api/transfer/main/test', {});
+export const sendTransfer = (t: { from: number; to: number; amount: string; requestId: string; code: string }) =>
   post<TransferAnswer>('/api/transfer', t);

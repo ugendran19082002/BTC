@@ -38,21 +38,21 @@ let clock = Date.now();
 const nextCode = () => { clock += 30_000; return totp(TOTP_SECRET, clock); };
 await auth.enableTotp(new Secrets('transfer-master').seal(TOTP_SECRET), -1, Date.now());
 
-const MAIN_KEY = 'MAINkeyMAINkeyMAIN7777', MAIN_SECRET = 'MAINsecretMAINsecretMAINsecret77';
+const MAIN_KEY = process.env.DELTA_API_KEY!; // High: the main (parent) account, as the owner has it
 const A2_KEY = 'acc2KEYacc2KEYacc2KEY22', OUT_KEY = 'outKEYoutKEYoutKEYout33';
-/** Each key's wallet on the stand-in Delta. The outsider is a real Delta account, but not this main account's sub. */
+/** Each key's wallet on the stand-in Delta. The outsider is a real Delta account, but not in this main account's family. */
 const W: Record<string, { balance: number; available: number; asset: string; userId: string | null }> = {
-  [MAIN_KEY]: { balance: 500, available: 500, asset: 'USD', userId: '100' },
-  [process.env.DELTA_API_KEY!]: { balance: 200, available: 120, asset: 'USD', userId: '101' },
+  [MAIN_KEY]: { balance: 200, available: 120, asset: 'USD', userId: '101' },
   [A2_KEY]: { balance: 50, available: 50, asset: 'USD', userId: '102' },
   [OUT_KEY]: { balance: 80, available: 80, asset: 'USD', userId: '999' },
 };
 let sendMode: 'ok' | 'refuse' | 'silentMoved' | 'silentNot' = 'ok';
+let subsOff = false;
 const sent: { fromUserId: string; toUserId: string; asset: string; amount: string; key: string }[] = [];
 const byUser = (u: string) => Object.values(W).find((w) => w.userId === u)!;
 const fake = {
   wallet: async (c: { key: string }) => { const w = W[c.key]; if (!w) throw new DeltaRefused(401, 'invalid_api_key', 'bad key'); return { ...w }; },
-  subAccounts: async (c: { key: string }) => (c.key === MAIN_KEY ? [{ id: '101', name: 'High', sub: true }, { id: '102', name: 'Medium', sub: true }] : []),
+  subAccounts: async (c: { key: string }) => (c.key === MAIN_KEY && !subsOff ? [{ id: '102', name: 'Medium', sub: true }, { id: '103', name: 'Low', sub: true }] : []),
   send: async (c: { key: string }, t: { fromUserId: string; toUserId: string; asset: string; amount: string }) => {
     sent.push({ ...t, key: c.key });
     if (sendMode === 'refuse') throw new DeltaRefused(400, 'insufficient_margin', 'no');
@@ -84,32 +84,29 @@ const rid = () => `test-request-${++n}-${Date.now()}`;
 const move = (from: unknown, to: unknown, amount: unknown, extra: Record<string, unknown> = {}) =>
   api('POST', '/api/transfer', { from, to, amount, requestId: rid(), code: nextCode(), ...extra });
 
-test('closed without a session; with no main key nothing can move', async () => {
+test('closed without a session; the main account is High until another is chosen; no main row to move to', async () => {
   assert.equal((await api('GET', '/api/transfer', undefined, {})).status, 401);
   const v = await api('GET', '/api/transfer');
   assert.equal(v.status, 200, v.text);
-  assert.equal(v.body.key.set, false);
-  assert.ok(!v.body.parties.some((p: { party: unknown }) => p.party === 'main'), 'the main account is not a side');
+  assert.deepEqual([v.body.main.accountId, v.body.main.name, v.body.main.chosen, v.body.main.readable], [acc1, brokerAccounts().get(acc1)!.name, false, true]);
+  assert.ok(!v.body.parties.some((p: { party: unknown }) => p.party === 'main'));
   assert.equal(v.body.parties.length, 3);
-  const r = await move(acc1, acc2, 10);
-  assert.equal(r.status, 409);
-  assert.match(r.body.error, /main account's API key/);
-  assert.equal(sent.length, 0);
+  assert.ok(!v.text.includes(MAIN_KEY) && !v.text.includes('"userId"'), 'no key and no user id on the screen');
 });
 
-test('[critical] the main key: a code first, tested as a main key, sealed, and never shown again', async () => {
-  assert.equal((await api('POST', '/api/transfer/key', { api_key: MAIN_KEY, api_secret: MAIN_SECRET })).status, 422, 'no code, not saved');
-  assert.equal((await api('POST', '/api/transfer/key', { api_key: MAIN_KEY, api_secret: MAIN_SECRET, code: '000000' })).status, 403, 'a wrong code, not saved');
-  const sub = await api('POST', '/api/transfer/key', { api_key: A2_KEY, api_secret: 'acc2SECRETacc2SECRETacc2SECRET22', code: nextCode() });
-  assert.equal(sub.status, 422, 'a sub-account\'s key lists no sub-accounts: not a main key');
-  assert.match(sub.body.error, /MAIN account/);
-  const r = await api('POST', '/api/transfer/key', { api_key: MAIN_KEY, api_secret: MAIN_SECRET, code: nextCode() });
-  assert.equal(r.status, 200, r.text);
-  assert.deepEqual([r.body.key.set, r.body.key.readable, r.body.key.hint, r.body.test.ok], [true, true, '7777', true]);
-  assert.equal(r.body.parties[0].wallet.balance, 200);
-  const stored = JSON.stringify(await rows('SELECT * FROM transfer_main_key'));
-  assert.ok(!stored.includes(MAIN_KEY) && !stored.includes(MAIN_SECRET), 'kept sealed');
-  assert.ok(!r.text.includes(MAIN_KEY) && !r.text.includes(MAIN_SECRET) && !r.text.includes('"userId"'), 'no key and no user id on the screen');
+test('[critical] choosing the main account: kept only when its key lists sub-accounts on Delta; no new key', async () => {
+  const wrong = await api('POST', '/api/transfer/main', { accountId: acc2 });
+  assert.equal(wrong.status, 422, wrong.text);
+  assert.match(wrong.body.error, /not the main \(parent\) account/);
+  assert.equal((await api('GET', '/api/transfer')).body.main.accountId, acc1, 'unchanged');
+  assert.equal((await api('POST', '/api/transfer/main', { accountId: 99999 })).status, 404);
+  const ok = await api('POST', '/api/transfer/main', { accountId: acc1 });
+  assert.equal(ok.status, 200, ok.text);
+  assert.deepEqual([ok.body.main.accountId, ok.body.main.chosen, ok.body.main.lastTest.ok, ok.body.test.ok], [acc1, true, true, true]);
+  assert.match(ok.body.test.detail, /is the main account: 2 sub-accounts/);
+  const t = await api('POST', '/api/transfer/main/test', {});
+  assert.equal(t.status, 200, t.text);
+  assert.equal(t.body.test.ok, true);
 });
 
 test('[critical] only one desk account to another, both subs of this main, at most the free money and the cap', async () => {
@@ -122,8 +119,8 @@ test('[critical] only one desk account to another, both subs of this main, at mo
   await refused(acc1, 'main', 10, 422, /desk's accounts/);
   await refused(acc1, acc1, 10, 422, /same/);
   await refused(acc1, 99999, 10, 404, /No such account/);
-  await refused(acc1, outsider, 10, 409, /"Outsider" is not a sub-account/);
-  await refused(outsider, acc1, 10, 409, /"Outsider" is not a sub-account/);
+  await refused(acc1, outsider, 10, 409, /"Outsider" is not .* or one of its sub-accounts/);
+  await refused(outsider, acc1, 10, 409, /"Outsider" is not .* or one of its sub-accounts/);
   await refused(acc1, acc2, 120.01, 422, /\$120\.00 free/);
   await refused(acc1, acc2, 1000.01, 422, /At most \$1,000/);
   await refused(acc1, acc2, '1.234', 422, /two decimals/);
@@ -143,14 +140,13 @@ test('[critical] a wrong code sends nothing; the right one sends once, either wa
   const there = await move(acc1, acc2, '25');
   assert.equal(there.status, 200, there.text);
   assert.deepEqual([there.body.transfer.status, there.body.transfer.amount, there.body.transfer.fromBefore, there.body.transfer.fromAfter, there.body.transfer.toAfter], ['done', 25, 200, 175, 75]);
-  assert.deepEqual(sent.at(-1), { fromUserId: '101', toUserId: '102', asset: 'USD', amount: '25.00', key: MAIN_KEY }, 'signed with the MAIN key');
+  assert.deepEqual(sent.at(-1), { fromUserId: '101', toUserId: '102', asset: 'USD', amount: '25.00', key: MAIN_KEY }, 'signed with the main account\'s own saved key');
 
   const back = await move(acc2, acc1, 10.5);
   assert.equal(back.status, 200, back.text);
   assert.equal(back.body.transfer.status, 'done');
   assert.deepEqual(sent.at(-1), { fromUserId: '102', toUserId: '101', asset: 'USD', amount: '10.50', key: MAIN_KEY });
-  assert.equal(W[MAIN_KEY]!.balance, 500, 'the main account itself is never moved');
-  assert.equal(back.body.log.length, 2);
+    assert.equal(back.body.log.length, 2);
   const events = await rows<{ kind: string }>("SELECT kind FROM auth_events WHERE kind LIKE 'account_transfer%' ORDER BY id").catch(() => null);
   if (events) assert.ok(events.some((e) => e.kind === 'account_transfer'), 'each transfer is in the sign-in log');
 });
@@ -207,10 +203,12 @@ test('one sending at a time: a row left sending by a stop blocks only until it i
   assert.equal(left[0]!.status, 'unknown');
 });
 
-test('removing the main key takes a code, and then nothing can move', async () => {
-  assert.equal((await api('POST', '/api/transfer/key/remove', { code: '000000' })).status, 403);
-  const r = await api('POST', '/api/transfer/key/remove', { code: nextCode() });
-  assert.equal(r.status, 200, r.text);
-  assert.equal(r.body.key.set, false);
-  assert.equal((await move(acc2, acc1, 1)).status, 409);
+test('[critical] a main account whose key no longer lists sub-accounts: nothing is sent', async () => {
+  subsOff = true;
+  const before = sent.length;
+  const r = await move(acc1, acc2, 1);
+  assert.equal(r.status, 409, r.text);
+  assert.match(r.body.error, /not the main \(parent\) account/);
+  assert.equal(sent.length, before);
+  subsOff = false;
 });

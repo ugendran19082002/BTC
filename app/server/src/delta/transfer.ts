@@ -1,8 +1,7 @@
 import { one, query, rows } from '../db/pool.js';
 import { migrate, type Migration } from '../db/migrate.js';
-import { Secrets } from '../auth/secrets.js';
 import { DeltaRefused, RateLimited, RequestTimedOut, signed, type Creds } from './signed.js';
-import { refusalInWords } from './accounts.js';
+import { brokerAccounts, refusalInWords } from './accounts.js';
 
 /**
  * Account transfer (owner, 23 Dec 2026: "main account to sub accounts, sub accounts to main account ... new menu
@@ -12,17 +11,19 @@ import { refusalInWords } from './accounts.js';
  *
  * Delta's own call (its API reference, Wallet: "Sub-account transfer"): `POST /v2/wallets/sub_account_balance_transfer`
  * with `transferrer_user_id`, `transferee_user_id`, `asset_symbol`, `amount` -- signed with the MAIN account's key
- * ("make sure that the api key used to make this api request belongs to the main/parent account"), so that key is kept
- * here, sealed as the accounts' keys are, under a sealing key of its own.
+ * ("make sure that the api key used to make this api request belongs to the main/parent account"). The main account is
+ * one of the desk's own accounts (owner, 23 Dec 2026: "main account 4 account la etho oru account ... default high"), so
+ * no key of its own is kept: the account chosen as the main (High until another is chosen) signs with its saved key.
  *
  * What makes it safe:
- *  - only from one desk account to another (Delta: "from one subaccount to another subaccount ... the subaccounts involved
- *    in the transfer should belong to the same parent account"); the main account is never a side, only the signer;
- *  - each side's Delta user id read from its own wallet (`/v2/wallet/balances` carries `user_id`), and both found in the
- *    main account's own sub-account list (`/v2/sub_accounts`) before anything is sent;
+ *  - only from one desk account to another (Delta: "from one subaccount to another subaccount or to the main/parent
+ *    account ... should belong to the same parent account");
+ *  - each side's Delta user id read from its own wallet (`/v2/wallet/balances` carries `user_id`), and each side is the
+ *    main account itself or in its own sub-account list (`/v2/sub_accounts`) before anything is sent;
  *  - never more than the giving side's free money (`available_balance`): margin open sales hold is never taken; and at
  *    most `TRANSFER_MAX_USD` a transfer;
- *  - a fresh authenticator code for every transfer, and for saving or removing the main key; each one said on the phone;
+ *  - a fresh authenticator code for every transfer, each one said on the phone; the main account is chosen only after
+ *    its key is shown to list sub-accounts;
  *  - one at a time (one `sending` row, a unique index); a request id, so a double click or a resent request is one
  *    transfer; a write is never resent -- no answer is checked by reading both wallets back;
  *  - every transfer kept (`account_transfers`), with both wallets before and after.
@@ -71,6 +72,23 @@ const MIGRATIONS: Migration[] = [{
     );
     CREATE UNIQUE INDEX IF NOT EXISTS account_transfers_one_sending ON account_transfers ((true)) WHERE status = 'sending';
     CREATE INDEX IF NOT EXISTS account_transfers_by_at ON account_transfers (at DESC);
+  `,
+}, {
+  // The main account became one of the desk's own (23 Dec 2026): which one, and its last test. The key table held no
+  // row anywhere (checked before this shipped) and is dropped only while still empty.
+  id: 'transfer-002-main-account',
+  up: `
+    CREATE TABLE IF NOT EXISTS transfer_main (
+      id               SMALLINT PRIMARY KEY CHECK (id = 1),
+      account_id       INTEGER NOT NULL,
+      saved_at         BIGINT  NOT NULL,
+      last_test_at     BIGINT,
+      last_test_ok     BOOLEAN,
+      last_test_detail TEXT
+    );
+    DO $$ BEGIN
+      IF to_regclass('transfer_main_key') IS NOT NULL AND NOT EXISTS (SELECT 1 FROM transfer_main_key) THEN DROP TABLE transfer_main_key; END IF;
+    END $$;
   `,
 }];
 let ready: Promise<void> | null = null;
@@ -127,46 +145,48 @@ export function transferRefusalInWords(e: unknown): string {
   return (e as Error)?.message || 'Delta could not be asked.';
 }
 
-// ---------------------------------------------------------------- the main account's key
+// ---------------------------------------------------------------- the main account: one of the desk's own
 
-export type MainKeyView = { set: boolean; readable: boolean; hint: string | null; savedAt: number | null; lastTest: { at: number; ok: boolean; detail: string } | null };
+/** High, until another is chosen (owner, 23 Dec 2026: "default high account use paniko"). */
+export const DEFAULT_MAIN_ACCOUNT_ID = 1;
 
-let sealer: Secrets | null | undefined;
-function secrets(): Secrets | null {
-  if (sealer !== undefined) return sealer;
-  const master = process.env.DESK_SESSION_SECRET?.trim() ?? '';
-  sealer = master ? new Secrets(master, 'btc-desk/transfer-main-key/v1') : null;
-  return sealer;
-}
-/** For tests: read DESK_SESSION_SECRET again. */
-export function forgetTransferSealer(): void { sealer = undefined; }
-export const canStoreMainKey = (): boolean => secrets() !== null;
+export type MainView = {
+  /** The account that signs transfers; null when no account can. */
+  accountId: number | null;
+  name: string | null;
+  /** Its saved key can be read. */
+  readable: boolean;
+  /** Chosen on the screen (false: the default). */
+  chosen: boolean;
+  lastTest: { at: number; ok: boolean; detail: string } | null;
+};
+type MainRow = { account_id: number; last_test_at: string | null; last_test_ok: boolean | null; last_test_detail: string | null };
 
-type KeyRow = { api_key_sealed: string; api_secret_sealed: string; key_hint: string; saved_at: string; last_test_at: string | null; last_test_ok: boolean | null; last_test_detail: string | null };
-
-export async function mainKey(): Promise<{ view: MainKeyView; creds: Creds | null }> {
+/** The main account as chosen (or the default) and its key. */
+export async function mainAccount(): Promise<{ view: MainView; creds: Creds | null }> {
   await transferSchema();
-  const r = await one<KeyRow>('SELECT * FROM transfer_main_key WHERE id = 1');
-  if (!r) return { view: { set: false, readable: false, hint: null, savedAt: null, lastTest: null }, creds: null };
-  let creds: Creds | null = null;
-  const s = secrets();
-  try { if (s) creds = { key: s.open(r.api_key_sealed), secret: s.open(r.api_secret_sealed) }; } catch { creds = null; }
+  const r = await one<MainRow>('SELECT account_id, last_test_at, last_test_ok, last_test_detail FROM transfer_main WHERE id = 1');
+  const reg = brokerAccounts();
+  const wanted = r ? Number(r.account_id) : DEFAULT_MAIN_ACCOUNT_ID;
+  const a = reg.get(wanted) ?? (r ? null : reg.default());
+  const creds = a ? reg.credsOf(a.id) : null;
+  const tested = r && a && Number(r.account_id) === a.id && r.last_test_at !== null;
   return {
     view: {
-      set: true, readable: creds !== null, hint: r.key_hint, savedAt: Number(r.saved_at),
-      lastTest: r.last_test_at === null ? null : { at: Number(r.last_test_at), ok: r.last_test_ok === true, detail: r.last_test_detail ?? '' },
+      accountId: a?.id ?? null, name: a?.name ?? null, readable: creds !== null, chosen: !!r,
+      lastTest: tested ? { at: Number(r!.last_test_at), ok: r!.last_test_ok === true, detail: r!.last_test_detail ?? '' } : null,
     },
     creds,
   };
 }
 
-/** The main key tried: its wallet and its sub-account list. Only a key that can list sub-accounts is a main key. */
-export async function testMainKey(creds: Creds, d: TransferDelta = deltaTransfer): Promise<{ ok: boolean; detail: string }> {
+/** An account's key tried as the main: its wallet and its sub-account list. Only the main account lists sub-accounts. */
+export async function testMainKey(creds: Creds, name = 'This account', d: TransferDelta = deltaTransfer): Promise<{ ok: boolean; detail: string }> {
   try {
-    const [w, subs] = await Promise.all([d.wallet(creds), d.subAccounts(creds)]);
+    const [, subs] = await Promise.all([d.wallet(creds), d.subAccounts(creds)]);
     const n = subs.filter((s) => s.sub).length;
-    if (n === 0) return { ok: false, detail: 'This key lists no sub-accounts. Use the MAIN account\'s API key.' };
-    return { ok: true, detail: `Connected. Main wallet $${w.balance.toFixed(2)}; ${n} sub-account${n === 1 ? '' : 's'}.` };
+    if (n === 0) return { ok: false, detail: `${name} lists no sub-accounts on Delta, so it is not the main (parent) account. Choose the account that is.` };
+    return { ok: true, detail: `${name} is the main account: ${n} sub-account${n === 1 ? '' : 's'} on Delta.` };
   } catch (e) {
     return { ok: false, detail: transferRefusalInWords(e) };
   }
@@ -176,41 +196,42 @@ export class TransferRefused extends Error {
   constructor(message: string, readonly status: 404 | 409 | 422 | 503 = 422) { super(message); this.name = 'TransferRefused'; }
 }
 
-const credential = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, '') : '');
-
-/** Save (or replace) the main key: tested first, kept only if it works as a main key. */
-export async function saveMainKey(apiKey: unknown, apiSecret: unknown, now: number, d: TransferDelta = deltaTransfer): Promise<{ ok: boolean; detail: string }> {
-  const s = secrets();
-  if (!s) throw new TransferRefused('This server cannot encrypt a key (DESK_SESSION_SECRET is not set).', 409);
-  const key = credential(apiKey), secret = credential(apiSecret);
-  if (key.length < 8 || key.length > 200 || secret.length < 8 || secret.length > 300) throw new TransferRefused('Paste the main account\'s API key and its secret.');
-  const t = await testMainKey({ key, secret }, d);
-  if (!t.ok) return t;
+async function keepMain(accountId: number, r: { ok: boolean; detail: string }, now: number): Promise<void> {
   await transferSchema();
   await query(
-    `INSERT INTO transfer_main_key (id, api_key_sealed, api_secret_sealed, key_hint, saved_at, last_test_at, last_test_ok, last_test_detail)
-     VALUES (1, $1, $2, $3, $4, $4, true, $5)
-     ON CONFLICT (id) DO UPDATE SET api_key_sealed = EXCLUDED.api_key_sealed, api_secret_sealed = EXCLUDED.api_secret_sealed,
-       key_hint = EXCLUDED.key_hint, saved_at = EXCLUDED.saved_at, last_test_at = EXCLUDED.last_test_at, last_test_ok = true, last_test_detail = EXCLUDED.last_test_detail`,
-    [s.seal(key), s.seal(secret), key.slice(-4), now, t.detail]);
+    `INSERT INTO transfer_main (id, account_id, saved_at, last_test_at, last_test_ok, last_test_detail) VALUES (1, $1, $2, $2, $3, $4)
+     ON CONFLICT (id) DO UPDATE SET account_id = EXCLUDED.account_id, saved_at = EXCLUDED.saved_at, last_test_at = EXCLUDED.last_test_at,
+       last_test_ok = EXCLUDED.last_test_ok, last_test_detail = EXCLUDED.last_test_detail`,
+    [accountId, now, r.ok, r.detail]);
+}
+
+/** Choose the main account: kept only if its key lists sub-accounts on Delta. */
+export async function chooseMainAccount(id: unknown, now: number, d: TransferDelta = deltaTransfer): Promise<{ ok: boolean; detail: string }> {
+  const n = typeof id === 'number' ? id : typeof id === 'string' && /^\d+$/.test(id) ? Number(id) : NaN;
+  const reg = brokerAccounts();
+  const a = Number.isInteger(n) ? reg.get(n) : null;
+  if (!a) throw new TransferRefused('No such account.', 404);
+  const creds = reg.credsOf(a.id);
+  if (!creds) throw new TransferRefused(`The key of "${a.name}" cannot be read: add it again under Accounts.`, 409);
+  const t = await testMainKey(creds, a.name, d);
+  if (t.ok) await keepMain(a.id, t, now);
   return t;
 }
 
-export async function noteMainKeyTest(r: { ok: boolean; detail: string }, now: number): Promise<void> {
-  await transferSchema();
-  await query('UPDATE transfer_main_key SET last_test_at = $1, last_test_ok = $2, last_test_detail = $3 WHERE id = 1', [now, r.ok, r.detail]);
-}
-
-export async function removeMainKey(): Promise<void> {
-  await transferSchema();
-  await query('DELETE FROM transfer_main_key WHERE id = 1');
+/** Test the main account as it stands, and keep the answer beside it. */
+export async function testMainAccount(now: number, d: TransferDelta = deltaTransfer): Promise<{ ok: boolean; detail: string }> {
+  const { view, creds } = await mainAccount();
+  if (view.accountId === null) throw new TransferRefused('There is no account to use as the main account.', 409);
+  if (!creds) throw new TransferRefused(`The key of "${view.name}" cannot be read: add it again under Accounts.`, 409);
+  const t = await testMainKey(creds, view.name ?? 'This account', d);
+  await keepMain(view.accountId, t, now);
+  return t;
 }
 
 // ---------------------------------------------------------------- the transfers
 
 /** A side of a transfer: the main account, or one of the desk's accounts by id. */
-export type Party = 'main' | number;
-export type PartyInfo = { creds: Creds | null; name: string };
+export type Party = number;
 export type TransferRow = {
   id: number; requestId: string; at: number; from: string; to: string; fromName: string; toName: string; asset: string; amount: number;
   status: 'sending' | 'done' | 'refused' | 'unknown'; detail: string;
@@ -236,7 +257,6 @@ async function byRequest(requestId: string): Promise<TransferRow | null> {
 }
 
 export const partyOf = (v: unknown): Party | null => {
-  if (v === 'main') return 'main';
   const n = typeof v === 'number' ? v : typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : NaN;
   return Number.isInteger(n) && n > 0 ? n : null;
 };
@@ -259,35 +279,41 @@ export type Checked = {
 
 /**
  * Everything that can be said "no" to before the code is asked for (so a code is never spent on a transfer that cannot
- * be made): who to whom, how much, the main key, both wallets read now, both in the main account's family.
+ * be made): two of the desk's accounts, how much, the main account's key, the wallets read now, both in its family.
  */
-export async function checkTransfer(ask: TransferAsk, parties: (p: Party) => Promise<PartyInfo | null> | PartyInfo | null, d: TransferDelta = deltaTransfer): Promise<Checked> {
+export async function checkTransfer(ask: TransferAsk, d: TransferDelta = deltaTransfer): Promise<Checked> {
+  if (ask.from === 'main' || ask.to === 'main') throw new TransferRefused('Money moves between the desk\'s accounts: choose two of them.');
   const from = partyOf(ask.from), to = partyOf(ask.to);
   if (from === null || to === null) throw new TransferRefused('Choose where the money comes from and where it goes.');
-  if (from === 'main' || to === 'main') throw new TransferRefused('Money moves between the desk\'s accounts: choose two of them.');
   if (from === to) throw new TransferRefused('From and To are the same account.');
   const requestId = typeof ask.requestId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(ask.requestId) ? ask.requestId : null;
   if (!requestId) throw new TransferRefused('The request has no id: reload the page.');
   const amount = amountOf(ask.amount);
-  const { creds: main } = await mainKey();
-  if (!main) throw new TransferRefused('Save the main account\'s API key first.', 409);
-  const [fp, tp] = await Promise.all([parties(from), parties(to)]);
-  if (!fp || !tp) throw new TransferRefused('No such account.', 404);
-  if (!fp.creds || !tp.creds) throw new TransferRefused(`The key of "${!fp.creds ? fp.name : tp.name}" cannot be read: add it again under Accounts.`, 409);
-  let fromWallet: Wallet, toWallet: Wallet, subs: SubAccount[];
+  const { view: mv, creds: main } = await mainAccount();
+  if (mv.accountId === null) throw new TransferRefused('Choose which account is the main (parent) account on Delta.', 409);
+  if (!main) throw new TransferRefused(`The key of "${mv.name}" (the main account) cannot be read: add it again under Accounts.`, 409);
+  const reg = brokerAccounts();
+  const fa = reg.get(from), ta = reg.get(to);
+  if (!fa || !ta) throw new TransferRefused('No such account.', 404);
+  const fromCreds = reg.credsOf(from), toCreds = reg.credsOf(to);
+  if (!fromCreds || !toCreds) throw new TransferRefused(`The key of "${!fromCreds ? fa.name : ta.name}" cannot be read: add it again under Accounts.`, 409);
+  let fromWallet: Wallet, toWallet: Wallet, mainWallet: Wallet, subs: SubAccount[];
   try {
-    [fromWallet, toWallet, subs] = await Promise.all([d.wallet(fp.creds), d.wallet(tp.creds), d.subAccounts(main)]);
+    [fromWallet, toWallet, mainWallet, subs] = await Promise.all([d.wallet(fromCreds), d.wallet(toCreds), d.wallet(main), d.subAccounts(main)]);
   } catch (e) { throw new TransferRefused(`Delta could not be read: ${transferRefusalInWords(e)}`, 503); }
-  if (!fromWallet.userId || !toWallet.userId) throw new TransferRefused('Delta did not say the account\'s user id, so nothing is sent.', 503);
+  if (!fromWallet.userId || !toWallet.userId || !mainWallet.userId) throw new TransferRefused('Delta did not say the account\'s user id, so nothing is sent.', 503);
   if (fromWallet.userId === toWallet.userId) throw new TransferRefused('Both keys belong to the same Delta account.');
-  for (const [w, nm] of [[fromWallet, fp.name], [toWallet, tp.name]] as const) {
-    if (!subs.some((s) => s.id === w.userId)) throw new TransferRefused(`"${nm}" is not a sub-account of this main account on Delta, so nothing is sent.`, 409);
+  if (!subs.some((s) => s.sub)) throw new TransferRefused(`${mv.name} lists no sub-accounts on Delta, so it is not the main (parent) account. Choose the account that is.`, 409);
+  for (const [w, nm] of [[fromWallet, fa.name], [toWallet, ta.name]] as const) {
+    if (w.userId !== mainWallet.userId && !subs.some((s) => s.id === w.userId)) {
+      throw new TransferRefused(`"${nm}" is not ${mv.name} or one of its sub-accounts on Delta, so nothing is sent.`, 409);
+    }
   }
   if (fromWallet.asset !== toWallet.asset) throw new TransferRefused(`The two wallets are in different coins (${fromWallet.asset} and ${toWallet.asset}).`);
   if (Number(amount) > fromWallet.available + 1e-9) {
-    throw new TransferRefused(`"${fp.name}" has $${fromWallet.available.toFixed(2)} free (its open sales hold the rest): at most that can move now.`);
+    throw new TransferRefused(`"${fa.name}" has $${fromWallet.available.toFixed(2)} free (its open sales hold the rest): at most that can move now.`);
   }
-  return { from, to, fromName: fp.name, toName: tp.name, amount, requestId, main, fromWallet, toWallet, fromCreds: fp.creds, toCreds: tp.creds };
+  return { from, to, fromName: fa.name, toName: ta.name, amount, requestId, main, fromWallet, toWallet, fromCreds, toCreds };
 }
 
 let inFlight = false;
