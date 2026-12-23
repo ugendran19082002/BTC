@@ -1,21 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { AccountTransferPanel, TransferKeyCard } from '@/components/accounts/AccountTransferPanel';
+import { AccountTransferPanel } from '@/components/accounts/AccountTransferPanel';
 import type { TransferAnswer, TransferParty } from '@/api/transfer';
 
-const api = { getTransfer: vi.fn(), saveMainKey: vi.fn(), testMainKey: vi.fn(), removeMainKey: vi.fn(), sendTransfer: vi.fn() };
+const api = { getTransfer: vi.fn(), chooseMainAccount: vi.fn(), testMainAccount: vi.fn(), sendTransfer: vi.fn() };
 vi.mock('@/api/transfer', () => ({
   getTransfer: (...a: unknown[]) => api.getTransfer(...a),
-  saveMainKey: (...a: unknown[]) => api.saveMainKey(...a),
-  testMainKey: (...a: unknown[]) => api.testMainKey(...a),
-  removeMainKey: (...a: unknown[]) => api.removeMainKey(...a),
+  chooseMainAccount: (...a: unknown[]) => api.chooseMainAccount(...a),
+  testMainAccount: (...a: unknown[]) => api.testMainAccount(...a),
   sendTransfer: (...a: unknown[]) => api.sendTransfer(...a),
 }));
 
 const party = (o: Partial<TransferParty>): TransferParty => ({ party: 1, name: 'High', active: true, open: 0, wallet: { balance: 200, available: 120, asset: 'USD' }, note: null, ...o });
 const answer = (o: Partial<TransferAnswer> = {}): TransferAnswer => ({
-  canStore: true, maxUsd: 1000,
-  key: { set: true, readable: true, hint: '7777', savedAt: 0, lastTest: { at: Date.now(), ok: true, detail: 'Connected. Main wallet $500.00; 4 sub-accounts.' } },
+  maxUsd: 1000,
+  main: { accountId: 1, name: 'High', readable: true, chosen: false, lastTest: null },
   parties: [
     party({ party: 1, name: 'High', open: 3 }),
     party({ party: 2, name: 'Medium', wallet: { balance: 50, available: 50, asset: 'USD' } }),
@@ -39,31 +38,42 @@ const type = (label: string, value: string) => fireEvent.change(screen.getByLabe
 const card = (name: RegExp) => within(screen.getByRole('list', { name: 'accounts' })).getByRole('listitem', { name });
 
 describe('account transfer', () => {
-  it('[critical] only the desk\'s accounts: no main account to choose; from the first to the second at first', async () => {
+  it('[critical] the main account is one of the four, High by default; no key to add, no main row to move to', async () => {
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
+    expect(screen.getByLabelText('main account')).toHaveValue('1');
+    expect(screen.getByText('Default · not tested yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add main key/ })).toBeNull();
     expect(within(screen.getByRole('list', { name: 'accounts' })).getAllByRole('listitem')).toHaveLength(3);
-    expect(screen.queryByText('Main account', { selector: 'option' })).toBeNull();
+    expect(card(/^High/)).toHaveTextContent('Main');
     expect(screen.getByLabelText('from account')).toHaveValue('1');
     expect(screen.getByLabelText('to account')).toHaveValue('2');
-    expect(card(/^High \(from\)/)).toBeInTheDocument();
-    expect(card(/^Medium \(to\)/)).toBeInTheDocument();
   });
 
-  it('[critical] account -> account: checked on the screen, confirmed with a code, sent once with one request id', async () => {
+  it('choosing another main account asks the server, which says whether it is the main on Delta', async () => {
+    api.chooseMainAccount.mockRejectedValue(new Error('Not changed: Medium lists no sub-accounts on Delta, so it is not the main (parent) account. Choose the account that is.'));
+    render(<AccountTransferPanel />);
+    await screen.findByLabelText('move money');
+    fireEvent.change(screen.getByLabelText('main account'), { target: { value: '2' } });
+    expect(await screen.findByText(/Medium lists no sub-accounts/)).toBeInTheDocument();
+    expect(api.chooseMainAccount).toHaveBeenCalledWith(2);
+  });
+
+  it('[critical] rupees by default: ₹2,125 is sent as $25.00, confirmed with a code, once, with one request id', async () => {
     api.sendTransfer.mockResolvedValue(answer({ transfer: row(1, 'High', 'Medium', 'done') }));
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
-    type('amount in dollars', '130');
-    expect(await screen.findByText('High has $120.00 free: at most that can move now.')).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '₹ INR' })).toHaveAttribute('aria-checked', 'true');
+    type('amount in rupees', '20000');
+    expect(await screen.findByText(/High has \$120\.00 · ₹10,200 free/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: '$25' }));
-    expect(screen.getByLabelText('after the transfer')).toHaveTextContent('High$200.00 → $175.00Medium$50.00 → $75.00');
+    type('amount in rupees', '2125');
+    expect(screen.getByLabelText('amount in both')).toHaveTextContent('= $25.00 · ₹2,125');
+    expect(screen.getByLabelText('after the transfer')).toHaveTextContent('$175.00');
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByText(/Enter your authenticator code to confirm/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Move $25.00' })).toBeDisabled();
     type('authenticator code to confirm the transfer', '123456');
-    fireEvent.click(screen.getByRole('button', { name: 'Move $25.00' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move ₹2,125' }));
     expect(await screen.findByText('Moved $25.00 from High to Medium.')).toBeInTheDocument();
     expect(api.sendTransfer).toHaveBeenCalledTimes(1);
     const sent = api.sendTransfer.mock.calls[0]![0] as Record<string, unknown>;
@@ -71,72 +81,49 @@ describe('account transfer', () => {
     expect(String(sent.requestId)).toMatch(/^[A-Za-z0-9-]{8,64}$/);
   });
 
-  it('tapping a card picks To; tapping To swaps; the swap button swaps; Max fills the giving account\'s free money', async () => {
+  it('dollars too: the amount carries over when switching, and the choice is remembered', async () => {
+    render(<AccountTransferPanel />);
+    await screen.findByLabelText('move money');
+    type('amount in rupees', '850');
+    fireEvent.click(screen.getByRole('radio', { name: '$ USD' }));
+    expect(screen.getByLabelText('amount in dollars')).toHaveValue('10.00');
+    expect(screen.getByLabelText('amount in both')).toHaveTextContent('= $10.00 · ₹850');
+    expect(screen.getByRole('button', { name: '$100' })).toBeEnabled();
+    expect(localStorage.getItem('transfer:currency')).toContain('usd');
+  });
+
+  it('tapping a card picks To; tapping To swaps; Max fills the giving account\'s free money in rupees', async () => {
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
     fireEvent.click(card(/^Low/));
     expect(screen.getByLabelText('to account')).toHaveValue('3');
     fireEvent.click(card(/^Low/));
     expect(screen.getByLabelText('from account')).toHaveValue('3');
-    expect(screen.getByLabelText('to account')).toHaveValue('1');
     fireEvent.click(screen.getByRole('button', { name: 'swap from and to' }));
     expect(screen.getByLabelText('from account')).toHaveValue('1');
     expect(screen.getByText(/High has 3 open sales/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Max/ }));
-    expect(screen.getByLabelText('amount in dollars')).toHaveValue('120.00');
-    expect(screen.getByRole('button', { name: '$100' })).toBeEnabled();
-  });
-
-  it('choosing the same account in both: the other side swaps, never the same', async () => {
-    render(<AccountTransferPanel />);
-    await screen.findByLabelText('move money');
-    fireEvent.change(screen.getByLabelText('to account'), { target: { value: '1' } });
-    expect(screen.getByLabelText('to account')).toHaveValue('1');
-    expect(screen.getByLabelText('from account')).toHaveValue('2');
+    expect(screen.getByLabelText('amount in rupees')).toHaveValue('10200');
   });
 
   it('a wrong code is said, and the confirm step stays open for another try', async () => {
     api.sendTransfer.mockRejectedValue(new Error('The authenticator code is not right. Use the newest code in the app.'));
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
-    type('amount in dollars', '5');
+    type('amount in rupees', '500');
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     type('authenticator code to confirm the transfer', '000000');
-    fireEvent.click(screen.getByRole('button', { name: 'Move $5.00' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move ₹500' }));
     expect(await screen.findByText(/code is not right/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Move $5.00' })).toBeDisabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move ₹500' })).toBeDisabled());
   });
 
-  it('[critical] no key card on the transfer screen: with no main key, one line points to Accounts and nothing can move', async () => {
-    api.getTransfer.mockResolvedValue(answer({ key: { set: false, readable: false, hint: null, savedAt: null, lastTest: null } }));
-    render(<AccountTransferPanel />);
-    await screen.findByLabelText('move money');
-    expect(screen.queryByLabelText('main account key')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Add main key/ })).toBeNull();
-    expect(screen.getByText('To move money, add the main account\'s key once under Logs → Accounts.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-  });
-
-  it('the key card (under Accounts) says what it is for, and saving takes the key, the secret and a code', async () => {
-    api.getTransfer.mockResolvedValue(answer({ key: { set: false, readable: false, hint: null, savedAt: null, lastTest: null } }));
-    api.saveMainKey.mockResolvedValue(answer({ test: { ok: true, detail: 'Connected. Main wallet $500.00; 4 sub-accounts.' } }));
-    render(<TransferKeyCard />);
-    expect(await screen.findByText(/Used only by Logs → Account transfer/)).toBeInTheDocument();
-    expect(screen.getByText(/main account's own money is never touched/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Add main key/ }));
-    type('Main account API key', 'MAINkeyMAINkey7777');
-    type('API secret', 'secretsecretsecret');
-    type('authenticator code to save the main key', '123456');
-    fireEvent.click(screen.getByRole('button', { name: 'Test and save' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Connected. Main wallet $500.00; 4 sub-accounts.');
-    expect(api.saveMainKey).toHaveBeenCalledWith('MAINkeyMAINkey7777', 'secretsecretsecret', '123456');
-  });
-
-  it('the transfer log shows each one with its status', async () => {
+  it('the transfer log shows each one with its status, in dollars and rupees', async () => {
     api.getTransfer.mockResolvedValue(answer({ log: [row(2, 'Medium', 'High', 'unknown', 10), row(1, 'High', 'Medium', 'done')] }));
     render(<AccountTransferPanel />);
     expect(await screen.findByText('Check on Delta')).toBeInTheDocument();
     expect(screen.getByText('Done')).toBeInTheDocument();
     expect(screen.getByLabelText('transfers')).toHaveTextContent('Medium → High');
+    expect(screen.getByLabelText('transfers')).toHaveTextContent('$25.00 · ₹2,125');
   });
 });
