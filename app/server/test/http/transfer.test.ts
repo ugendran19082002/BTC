@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /**
- * Logs -> Account transfer (owner, 23 Dec 2026): main <-> one account only, the sub checked against the main account's
- * own sub-account list, never more than the free money, a fresh code for each one, one at a time, never resent, and a
+ * Logs -> Account transfer (owner, 23 Dec 2026): from one desk account to another only (the main account signs, it is never
+ * a side), both checked against the main account's own sub-account list, never more than the free money, a fresh code for each one, one at a time, never resent, and a
  * silence decided by reading both wallets back. Delta is a stand-in here: nothing is sent anywhere.
  */
 
@@ -89,9 +89,9 @@ test('closed without a session; with no main key nothing can move', async () => 
   const v = await api('GET', '/api/transfer');
   assert.equal(v.status, 200, v.text);
   assert.equal(v.body.key.set, false);
-  assert.equal(v.body.parties[0].party, 'main');
-  assert.equal(v.body.parties.length, 4);
-  const r = await move('main', acc1, 10);
+  assert.ok(!v.body.parties.some((p: { party: unknown }) => p.party === 'main'), 'the main account is not a side');
+  assert.equal(v.body.parties.length, 3);
+  const r = await move(acc1, acc2, 10);
   assert.equal(r.status, 409);
   assert.match(r.body.error, /main account's API key/);
   assert.equal(sent.length, 0);
@@ -106,59 +106,61 @@ test('[critical] the main key: a code first, tested as a main key, sealed, and n
   const r = await api('POST', '/api/transfer/key', { api_key: MAIN_KEY, api_secret: MAIN_SECRET, code: nextCode() });
   assert.equal(r.status, 200, r.text);
   assert.deepEqual([r.body.key.set, r.body.key.readable, r.body.key.hint, r.body.test.ok], [true, true, '7777', true]);
-  assert.equal(r.body.parties[0].wallet.balance, 500);
+  assert.equal(r.body.parties[0].wallet.balance, 200);
   const stored = JSON.stringify(await rows('SELECT * FROM transfer_main_key'));
   assert.ok(!stored.includes(MAIN_KEY) && !stored.includes(MAIN_SECRET), 'kept sealed');
   assert.ok(!r.text.includes(MAIN_KEY) && !r.text.includes(MAIN_SECRET) && !r.text.includes('"userId"'), 'no key and no user id on the screen');
 });
 
-test('[critical] only main <-> one account, only a sub of this main, at most the free money and the cap', async () => {
+test('[critical] only one desk account to another, both subs of this main, at most the free money and the cap', async () => {
   const refused = async (from: unknown, to: unknown, amount: unknown, status: number, why: RegExp) => {
     const r = await move(from, to, amount);
     assert.equal(r.status, status, r.text);
     assert.match(r.body.error, why);
   };
-  await refused(acc1, acc2, 10, 422, /only between the main account and one account/);
-  await refused('main', 'main', 10, 422, /same/);
+  await refused('main', acc1, 10, 422, /desk's accounts/);
+  await refused(acc1, 'main', 10, 422, /desk's accounts/);
   await refused(acc1, acc1, 10, 422, /same/);
-  await refused('main', 99999, 10, 404, /No such account/);
-  await refused('main', outsider, 10, 409, /not a sub-account/);
-  await refused(acc1, 'main', 120.01, 422, /\$120\.00 free/);
-  await refused('main', acc1, 1000.01, 422, /At most \$1,000/);
-  await refused('main', acc1, '1.234', 422, /two decimals/);
-  await refused('main', acc1, 0, 422, /more than \$0/);
-  await refused('main', acc1, '-5', 422, /two decimals/);
-  const noId = await api('POST', '/api/transfer', { from: 'main', to: acc1, amount: 5, requestId: 'x', code: nextCode() });
+  await refused(acc1, 99999, 10, 404, /No such account/);
+  await refused(acc1, outsider, 10, 409, /"Outsider" is not a sub-account/);
+  await refused(outsider, acc1, 10, 409, /"Outsider" is not a sub-account/);
+  await refused(acc1, acc2, 120.01, 422, /\$120\.00 free/);
+  await refused(acc1, acc2, 1000.01, 422, /At most \$1,000/);
+  await refused(acc1, acc2, '1.234', 422, /two decimals/);
+  await refused(acc1, acc2, 0, 422, /more than \$0/);
+  await refused(acc1, acc2, '-5', 422, /two decimals/);
+  const noId = await api('POST', '/api/transfer', { from: acc1, to: acc2, amount: 5, requestId: 'x', code: nextCode() });
   assert.equal(noId.status, 422);
   assert.equal(sent.length, 0, 'nothing was sent for any of them');
   assert.equal(amountOf('12.5'), '12.50');
 });
 
-test('[critical] a wrong code sends nothing; the right one sends once, both ways, with both wallets kept', async () => {
-  const bad = await api('POST', '/api/transfer', { from: 'main', to: acc1, amount: 25, requestId: rid(), code: '123456' });
+test('[critical] a wrong code sends nothing; the right one sends once, either way between two accounts, signed by the main key', async () => {
+  const bad = await api('POST', '/api/transfer', { from: acc1, to: acc2, amount: 25, requestId: rid(), code: '123456' });
   assert.equal(bad.status, 403);
   assert.equal(sent.length, 0);
 
-  const down = await move('main', acc1, '25');
-  assert.equal(down.status, 200, down.text);
-  assert.deepEqual([down.body.transfer.status, down.body.transfer.amount, down.body.transfer.fromBefore, down.body.transfer.fromAfter, down.body.transfer.toAfter], ['done', 25, 500, 475, 225]);
-  assert.deepEqual(sent.at(-1), { fromUserId: '100', toUserId: '101', asset: 'USD', amount: '25.00', key: MAIN_KEY }, 'signed with the MAIN key');
+  const there = await move(acc1, acc2, '25');
+  assert.equal(there.status, 200, there.text);
+  assert.deepEqual([there.body.transfer.status, there.body.transfer.amount, there.body.transfer.fromBefore, there.body.transfer.fromAfter, there.body.transfer.toAfter], ['done', 25, 200, 175, 75]);
+  assert.deepEqual(sent.at(-1), { fromUserId: '101', toUserId: '102', asset: 'USD', amount: '25.00', key: MAIN_KEY }, 'signed with the MAIN key');
 
-  const up = await move(acc1, 'main', 10.5);
-  assert.equal(up.status, 200, up.text);
-  assert.equal(up.body.transfer.status, 'done');
-  assert.deepEqual(sent.at(-1), { fromUserId: '101', toUserId: '100', asset: 'USD', amount: '10.50', key: MAIN_KEY });
-  assert.equal(up.body.log.length, 2);
+  const back = await move(acc2, acc1, 10.5);
+  assert.equal(back.status, 200, back.text);
+  assert.equal(back.body.transfer.status, 'done');
+  assert.deepEqual(sent.at(-1), { fromUserId: '102', toUserId: '101', asset: 'USD', amount: '10.50', key: MAIN_KEY });
+  assert.equal(W[MAIN_KEY]!.balance, 500, 'the main account itself is never moved');
+  assert.equal(back.body.log.length, 2);
   const events = await rows<{ kind: string }>("SELECT kind FROM auth_events WHERE kind LIKE 'account_transfer%' ORDER BY id").catch(() => null);
   if (events) assert.ok(events.some((e) => e.kind === 'account_transfer'), 'each transfer is in the sign-in log');
 });
 
 test('[critical] the same request again is the same transfer, not a second one', async () => {
   const id = rid();
-  const a = await api('POST', '/api/transfer', { from: 'main', to: acc2, amount: 5, requestId: id, code: nextCode() });
+  const a = await api('POST', '/api/transfer', { from: acc1, to: acc2, amount: 5, requestId: id, code: nextCode() });
   assert.equal(a.status, 200, a.text);
   const before = sent.length;
-  const b = await api('POST', '/api/transfer', { from: 'main', to: acc2, amount: 5, requestId: id, code: nextCode() });
+  const b = await api('POST', '/api/transfer', { from: acc1, to: acc2, amount: 5, requestId: id, code: nextCode() });
   assert.equal(b.status, 200, b.text);
   assert.equal(b.body.transfer.id, a.body.transfer.id);
   assert.equal(sent.length, before, 'not sent again');
@@ -166,24 +168,24 @@ test('[critical] the same request again is the same transfer, not a second one',
 
 test('[critical] Delta says no: refused, kept, and the wallets unchanged', async () => {
   sendMode = 'refuse';
-  const r = await move('main', acc2, 5);
+  const r = await move(acc1, acc2, 5);
   assert.equal(r.status, 200, r.text);
   assert.equal(r.body.transfer.status, 'refused');
   assert.match(r.body.transfer.detail, /not enough free money/);
-  assert.equal(W[A2_KEY]!.balance, 55);
+  assert.equal(W[A2_KEY]!.balance, 69.5);
 });
 
 test('[critical] no answer: both wallets read back decide it -- moved is done, unchanged is unknown, never resent', async () => {
   sendMode = 'silentMoved';
   let before = sent.length;
-  const moved = await move('main', acc2, 5);
+  const moved = await move(acc1, acc2, 5);
   assert.equal(moved.body.transfer.status, 'done', moved.text);
   assert.match(moved.body.transfer.detail, /both wallets show it/);
   assert.equal(sent.length, before + 1);
 
   sendMode = 'silentNot';
   before = sent.length;
-  const not = await move('main', acc2, 5);
+  const not = await move(acc1, acc2, 5);
   assert.equal(not.body.transfer.status, 'unknown', not.text);
   assert.match(not.body.transfer.detail, /most likely did not move/);
   assert.equal(sent.length, before + 1, 'sent once, not retried');
@@ -193,12 +195,12 @@ test('[critical] no answer: both wallets read back decide it -- moved is done, u
 test('one sending at a time: a row left sending by a stop blocks only until it is old', async () => {
   const { query } = await import('../../src/db/pool.js');
   await query(`INSERT INTO account_transfers (request_id, at, from_party, to_party, from_name, to_name, asset, amount, status)
-               VALUES ('left-by-a-stop-1', $1, 'main', $2, 'Main account', 'High', 'USD', 1, 'sending')`, [Date.now(), String(acc1)]);
-  const blocked = await move('main', acc1, 1);
+               VALUES ('left-by-a-stop-1', $1, $2, $2, 'High', 'Medium', 'USD', 1, 'sending')`, [Date.now(), String(acc1)]);
+  const blocked = await move(acc2, acc1, 1);
   assert.equal(blocked.status, 409, blocked.text);
   assert.match(blocked.body.error, /Another transfer/);
   await query("UPDATE account_transfers SET at = at - 3 * 60000 WHERE request_id = 'left-by-a-stop-1'");
-  const ok = await move('main', acc1, 1);
+  const ok = await move(acc2, acc1, 1);
   assert.equal(ok.status, 200, ok.text);
   assert.equal(ok.body.transfer.status, 'done');
   const left = await rows<{ status: string }>("SELECT status FROM account_transfers WHERE request_id = 'left-by-a-stop-1'");
@@ -210,5 +212,5 @@ test('removing the main key takes a code, and then nothing can move', async () =
   const r = await api('POST', '/api/transfer/key/remove', { code: nextCode() });
   assert.equal(r.status, 200, r.text);
   assert.equal(r.body.key.set, false);
-  assert.equal((await move('main', acc1, 1)).status, 409);
+  assert.equal((await move(acc2, acc1, 1)).status, 409);
 });

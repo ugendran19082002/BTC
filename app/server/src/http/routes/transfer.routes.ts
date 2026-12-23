@@ -11,7 +11,7 @@ import type { Creds } from '../../delta/signed.js';
 import { ctxOf, tokenOf } from './session.routes.js';
 
 /**
- * Logs -> Account transfer (owner, 23 Dec 2026): money between the main Delta account and the desk's accounts
+ * Logs -> Account transfer (owner, 23 Dec 2026): money from one of the desk's accounts to another (the main account's key signs)
  * (delta/transfer.ts holds the rules). Desktop only on the screen; every send and every change of the main key takes a
  * fresh authenticator code, the way removing an account does.
  */
@@ -35,8 +35,7 @@ export function registerTransferRoutes(app: FastifyInstance, o: { auth?: AuthSer
       try { return { wallet: await d.wallet(creds), note: null }; } catch (e) { return { wallet: null, note: transferRefusalInWords(e) }; }
     };
     const accounts = brokerAccounts().list();
-    const [mainW, ...accW] = await Promise.all([key.creds ? read(key.creds) : Promise.resolve({ wallet: null, note: key.view.set ? 'The main key cannot be read: save it again.' : 'Save the main account\'s API key first.' }),
-      ...accounts.map((a) => read(brokerAccounts().credsOf(a.id)))]);
+    const accW = await Promise.all(accounts.map((a) => read(brokerAccounts().credsOf(a.id))));
     const openOf = async (id: number): Promise<number | null> => {
       const svc = tradingServiceFor(id);
       if (!svc) return null;
@@ -46,10 +45,8 @@ export function registerTransferRoutes(app: FastifyInstance, o: { auth?: AuthSer
       canStore: canStoreMainKey(),
       maxUsd: TRANSFER_MAX_USD,
       key: key.view,
-      parties: [
-        { party: 'main', name: 'Main account', active: true, open: null, ...strip(mainW) },
-        ...await Promise.all(accounts.map(async (a, i) => ({ party: a.id, name: a.name, active: a.active, open: await openOf(a.id), ...strip(accW[i]!) }))),
-      ],
+      // The desk's accounts only: the main account signs, it is never a side (owner, 23 Dec 2026).
+      parties: await Promise.all(accounts.map(async (a, i) => ({ party: a.id, name: a.name, active: a.active, open: await openOf(a.id), ...strip(accW[i]!) }))),
       log: await transferLog(100),
     };
     held = { at: Date.now(), value };

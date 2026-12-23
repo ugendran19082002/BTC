@@ -6,8 +6,9 @@ import { refusalInWords } from './accounts.js';
 
 /**
  * Account transfer (owner, 23 Dec 2026: "main account to sub accounts, sub accounts to main account ... new menu
- * logs -> account transfer, user friendly and best practice"): money moved on Delta between the main account and one of
- * the desk's accounts (all four are sub-accounts of the one main), from the desktop's Logs menu.
+ * logs -> account transfer, user friendly and best practice"; then "main account ethuku deva ila, 4 account kula amount
+ * transfer"): money moved on Delta from one of the desk's accounts to another (all four are sub-accounts of one main
+ * account), from the desktop's Logs menu.
  *
  * Delta's own call (its API reference, Wallet: "Sub-account transfer"): `POST /v2/wallets/sub_account_balance_transfer`
  * with `transferrer_user_id`, `transferee_user_id`, `asset_symbol`, `amount` -- signed with the MAIN account's key
@@ -15,9 +16,10 @@ import { refusalInWords } from './accounts.js';
  * here, sealed as the accounts' keys are, under a sealing key of its own.
  *
  * What makes it safe:
- *  - only main -> one account, or one account -> main; never between two accounts, never main -> main;
- *  - each side's Delta user id read from its own wallet (`/v2/wallet/balances` carries `user_id`), and the account's id
- *    found in the main account's own sub-account list (`/v2/sub_accounts`) before anything is sent;
+ *  - only from one desk account to another (Delta: "from one subaccount to another subaccount ... the subaccounts involved
+ *    in the transfer should belong to the same parent account"); the main account is never a side, only the signer;
+ *  - each side's Delta user id read from its own wallet (`/v2/wallet/balances` carries `user_id`), and both found in the
+ *    main account's own sub-account list (`/v2/sub_accounts`) before anything is sent;
  *  - never more than the giving side's free money (`available_balance`): margin open sales hold is never taken; and at
  *    most `TRANSFER_MAX_USD` a transfer;
  *  - a fresh authenticator code for every transfer, and for saving or removing the main key; each one said on the phone;
@@ -262,8 +264,8 @@ export type Checked = {
 export async function checkTransfer(ask: TransferAsk, parties: (p: Party) => Promise<PartyInfo | null> | PartyInfo | null, d: TransferDelta = deltaTransfer): Promise<Checked> {
   const from = partyOf(ask.from), to = partyOf(ask.to);
   if (from === null || to === null) throw new TransferRefused('Choose where the money comes from and where it goes.');
-  if (from === to) throw new TransferRefused('From and To are the same.');
-  if (from !== 'main' && to !== 'main') throw new TransferRefused('Money moves only between the main account and one account: move it to the main account first.');
+  if (from === 'main' || to === 'main') throw new TransferRefused('Money moves between the desk\'s accounts: choose two of them.');
+  if (from === to) throw new TransferRefused('From and To are the same account.');
   const requestId = typeof ask.requestId === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(ask.requestId) ? ask.requestId : null;
   if (!requestId) throw new TransferRefused('The request has no id: reload the page.');
   const amount = amountOf(ask.amount);
@@ -278,8 +280,9 @@ export async function checkTransfer(ask: TransferAsk, parties: (p: Party) => Pro
   } catch (e) { throw new TransferRefused(`Delta could not be read: ${transferRefusalInWords(e)}`, 503); }
   if (!fromWallet.userId || !toWallet.userId) throw new TransferRefused('Delta did not say the account\'s user id, so nothing is sent.', 503);
   if (fromWallet.userId === toWallet.userId) throw new TransferRefused('Both keys belong to the same Delta account.');
-  const sub = from === 'main' ? toWallet : fromWallet, subName = from === 'main' ? tp.name : fp.name;
-  if (!subs.some((s) => s.id === sub.userId)) throw new TransferRefused(`"${subName}" is not a sub-account of this main account on Delta, so nothing is sent.`, 409);
+  for (const [w, nm] of [[fromWallet, fp.name], [toWallet, tp.name]] as const) {
+    if (!subs.some((s) => s.id === w.userId)) throw new TransferRefused(`"${nm}" is not a sub-account of this main account on Delta, so nothing is sent.`, 409);
+  }
   if (fromWallet.asset !== toWallet.asset) throw new TransferRefused(`The two wallets are in different coins (${fromWallet.asset} and ${toWallet.asset}).`);
   if (Number(amount) > fromWallet.available + 1e-9) {
     throw new TransferRefused(`"${fp.name}" has $${fromWallet.available.toFixed(2)} free (its open sales hold the rest): at most that can move now.`);
