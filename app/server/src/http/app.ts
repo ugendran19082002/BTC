@@ -17,6 +17,8 @@ import { registerAccountRoutes } from './routes/accounts.routes.js';
 import { registerLedgerRoutes } from './routes/ledger.routes.js';
 import { registerReplayRoutes } from './routes/replay.routes.js';
 import { registerLotsRoutes } from './routes/lots.routes.js';
+import { registerTransferRoutes } from './routes/transfer.routes.js';
+import type { TransferDelta } from '../delta/transfer.js';
 import { deskOfRequest } from './account-query.js';
 import { runAsDesk } from '../trading/service.js';
 import type { Tester } from '../delta/accounts.js';
@@ -126,6 +128,8 @@ export async function buildApp(o: {
   accountTest?: Tester;
   /** A broker account's wallet and positions as its exchange has them; Delta itself unless a test says otherwise. */
   accountSummary?: AccountSummaryReader;
+  /** Delta's transfer calls (Logs -> Account transfer); a test stands in for Delta here. */
+  transferDelta?: TransferDelta;
 } = {}): Promise<FastifyInstance> {
   const app = Fastify({
     logger: { level: config.logLevel, ...(config.logFiles ? { stream: logStream(config.logFiles) } : {}) },
@@ -250,6 +254,7 @@ export async function buildApp(o: {
   registerLedgerRoutes(app);
   registerReplayRoutes(app);
   registerLotsRoutes(app);
+  registerTransferRoutes(app, { auth, delta: o.transferDelta });
 
   return app;
 }

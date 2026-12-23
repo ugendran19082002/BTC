@@ -270,7 +270,7 @@ export class BrokerAccounts {
 }
 
 /** What Delta's refusal of a signed read means, in words a person can act on. The code is kept beside it. */
-function refusalInWords(code: string): string {
+export function refusalInWords(code: string): string {
   const c = code.toLowerCase();
   if (c.includes('ip')) return 'Delta refused this server\'s IP address. Add it to the key\'s whitelist on Delta.';
   if (c.includes('signature')) return 'The API secret does not match the key.';

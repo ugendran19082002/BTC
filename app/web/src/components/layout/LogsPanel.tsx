@@ -1,8 +1,9 @@
-import { AlertTriangle, Gauge, KeyRound, ListChecks, Send } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Gauge, KeyRound, ListChecks, Send } from 'lucide-react';
 import { ErrorLogPanel } from '@/components/layout/ErrorLogPanel';
 import { TelegramLogCard } from '@/components/desk/TelegramLogCard';
 import { DeskMetricsCard } from '@/components/desk/DeskMetricsCard';
 import { AccountsPanel } from '@/components/accounts/AccountsPanel';
+import { AccountTransferPanel } from '@/components/accounts/AccountTransferPanel';
 import { MethodUpdatesLog } from '@/components/strategy/MethodUpdatesLog';
 import { usePersisted } from '@/hooks/usePersisted';
 import { segGroup, segItem } from '@/components/ui/segment';
@@ -13,6 +14,7 @@ import { segGroup, segItem } from '@/components/ui/segment';
  * and two cards at the foot of Settings -- and Settings itself went on 4 Oct
  * 2026, so they are tabs here. Beside them since 5 Oct 2026, the broker accounts:
  * whose API key the desk trades with. Since 16 Oct 2026, every change to the signal strategies' methods.
+ * Since 23 Dec 2026, Account transfer: money between the main Delta account and one account, either way.
  */
 const LOG_TABS = [
   { id: 'errors', label: 'Errors', Icon: AlertTriangle },
@@ -20,6 +22,7 @@ const LOG_TABS = [
   { id: 'methods', label: 'Method updates', Icon: ListChecks },
   { id: 'speed', label: 'Speed', Icon: Gauge },
   { id: 'accounts', label: 'Accounts', Icon: KeyRound },
+  { id: 'transfer', label: 'Account transfer', Icon: ArrowLeftRight },
 ] as const;
 type LogTab = (typeof LOG_TABS)[number]['id'];
 
@@ -38,7 +41,7 @@ export function LogsPanel() {
           </button>
         ))}
       </div>
-      {tab === 'errors' ? <ErrorLogPanel /> : tab === 'telegram' ? <TelegramLogCard /> : tab === 'methods' ? <MethodUpdatesLog /> : tab === 'speed' ? <DeskMetricsCard /> : <AccountsPanel />}
+      {tab === 'errors' ? <ErrorLogPanel /> : tab === 'telegram' ? <TelegramLogCard /> : tab === 'methods' ? <MethodUpdatesLog /> : tab === 'speed' ? <DeskMetricsCard /> : tab === 'transfer' ? <AccountTransferPanel /> : <AccountsPanel />}
     </div>
   );
 }

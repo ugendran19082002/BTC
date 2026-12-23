@@ -35,7 +35,7 @@ const tab = (name: string) => within(screen.getByRole('tablist', { name: 'Logs' 
 describe('the Logs screen', () => {
   it('[critical] has the errors, the Telegram log, the method updates, the speed gauges and the broker accounts as tabs, opens on errors and remembers the tab', () => {
     const { unmount } = render(<LogsPanel />);
-    expect(within(screen.getByRole('tablist', { name: 'Logs' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['Errors', 'Telegram', 'Method updates', 'Speed', 'Accounts']);
+    expect(within(screen.getByRole('tablist', { name: 'Logs' })).getAllByRole('tab').map((t) => t.textContent?.trim())).toEqual(['Errors', 'Telegram', 'Method updates', 'Speed', 'Accounts', 'Account transfer']);
     expect(tab('Errors')).toHaveAttribute('aria-selected', 'true');
     fireEvent.click(tab('Telegram'));
     expect(tab('Telegram')).toHaveAttribute('aria-selected', 'true');
