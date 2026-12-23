@@ -49,11 +49,11 @@ export function GateChecklist({ selected, mode, onMode }: {
                     aria-label={!g.enabled ? (g.ok === false ? 'off, would refuse' : 'off') : g.ok === true ? 'passed' : g.ok === false ? 'refused' : 'not read'}>{gateTick(g)}</td>
                 <td className="pr-2">
                   <span className="font-medium">{g.label}</span>
-                  {!g.enabled ? <span className="ml-1 rounded bg-muted px-1 text-[10px] font-semibold uppercase text-[var(--warn)]">off</span> : null}
+                  {!g.enabled ? <span className="ml-1 rounded bg-muted px-1 text-[11px] font-semibold uppercase text-[var(--warn)]">off</span> : null}
                   <span className="block text-[10.5px] leading-snug text-muted-foreground">{g.rule}</span>
                 </td>
                 <td className={cn('whitespace-nowrap text-right align-top tabular-nums', g.ok === false && g.enabled ? 'text-[var(--down)]' : 'text-muted-foreground')}>
-                  {g.value ?? 'not read'}{!g.enabled && g.ok === false ? <span className="block text-[10px]">would refuse</span> : null}
+                  {g.value ?? 'not read'}{!g.enabled && g.ok === false ? <span className="block text-[11px]">would refuse</span> : null}
                 </td>
               </tr>
             ))}

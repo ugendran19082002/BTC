@@ -653,15 +653,15 @@ function BookStrip({ bid, mark, ask, mode, onPick }: {
   return (
     <div className="flex overflow-hidden rounded-lg border border-border bg-muted">
       <button className={cn(cell, mode === 'now' && 'bg-background')} onClick={() => onPick('now')}>
-        <span className="text-[10px] uppercase tracking-[0.6px] text-muted-foreground">Bid</span>
+        <span className="text-[11px] uppercase tracking-[0.6px] text-muted-foreground">Bid</span>
         <span className="text-[15px] font-semibold tabular-nums text-[var(--down)]">{price(bid)}</span>
       </button>
       <div className={cn(cell, 'pointer-events-none')}>
-        <span className="text-[10px] uppercase tracking-[0.6px] text-muted-foreground">Mark</span>
+        <span className="text-[11px] uppercase tracking-[0.6px] text-muted-foreground">Mark</span>
         <span className="text-[15px] font-semibold tabular-nums text-foreground">{price(mark)}</span>
       </div>
       <button className={cn(cell, mode === 'ask' && 'bg-background')} onClick={() => onPick('ask')}>
-        <span className="text-[10px] uppercase tracking-[0.6px] text-muted-foreground">Ask</span>
+        <span className="text-[11px] uppercase tracking-[0.6px] text-muted-foreground">Ask</span>
         <span className="text-[15px] font-semibold tabular-nums text-[var(--up)]">{price(ask)}</span>
       </button>
     </div>

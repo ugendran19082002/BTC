@@ -41,7 +41,7 @@ export function DateTimePicker({
           {format(selected, 'd MMM yyyy')}
           <span className="opacity-50">·</span>
           {time12(value.time)}
-          <span className="ml-auto text-[10px] opacity-50">IST</span>
+          <span className="ml-auto text-[11px] opacity-50">IST</span>
         </Button>
       </PopoverTrigger>
 
@@ -61,7 +61,7 @@ export function DateTimePicker({
         />
 
         <div className="mt-3 border-t border-border pt-3">
-          <div className="mb-2 flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-muted-foreground">
+          <div className="mb-2 flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
             <Clock className="h-3 w-3" />
             time (IST)
           </div>

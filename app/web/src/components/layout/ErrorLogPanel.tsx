@@ -268,7 +268,7 @@ function Count({ n }: { n?: number }) {
 function Block({ title, children }: { title: string; children: string }) {
   return (
     <div className="mt-1.5">
-      <p className="m-0 mb-1 text-[10px] uppercase tracking-[0.6px] text-muted-foreground">{title}</p>
+      <p className="m-0 mb-1 text-[11px] uppercase tracking-[0.6px] text-muted-foreground">{title}</p>
       <pre className="m-0 max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-background p-2 text-[11px] leading-relaxed text-foreground">
         {children}
       </pre>

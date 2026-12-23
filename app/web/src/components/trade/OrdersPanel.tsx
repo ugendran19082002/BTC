@@ -812,7 +812,7 @@ function FillLog({ fills, addedSize = 0 }: { fills: OrderRecord['fills']; addedS
   };
   return (
     <div className="border-t border-border px-3 py-2">
-      <p className="m-0 mb-1 text-[10px] uppercase tracking-[0.6px] text-muted-foreground">Fills · {fills.length}</p>
+      <p className="m-0 mb-1 text-[11px] uppercase tracking-[0.6px] text-muted-foreground">Fills · {fills.length}</p>
       <ul aria-label="fills" className="m-0 grid list-none gap-0.5 p-0 text-[11.5px] tabular-nums">
         {sorted.map((f, i) => (
           <li key={`${f.orderId}-${f.ts}-${i}`} className="flex justify-between gap-3">

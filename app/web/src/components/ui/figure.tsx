@@ -23,7 +23,7 @@ export function Figure({ label, value, second, secondTone, tone, hint }: {
 }) {
   return (
     <div className="min-w-0" title={hint}>
-      <div className={cn('ui-figure-label text-[10px] uppercase tracking-[0.6px] text-muted-foreground', hint && 'cursor-help')}>
+      <div className={cn('ui-figure-label text-[11px] uppercase tracking-[0.6px] text-muted-foreground', hint && 'cursor-help')}>
         {label}
       </div>
       <div

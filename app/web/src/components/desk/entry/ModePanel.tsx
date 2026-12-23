@@ -182,7 +182,7 @@ const MethodTable = memo(function MethodTable({ mode, reads, selected, onChoose,
                             title={`${r.code ?? r.n}. ${r.name} -- ${recordText(recordOf(r))}`} className="inline-flex items-center rounded-full align-middle">
                       <NumberBadge read={r} />
                     </button>
-                    {on && autoPicked ? <span className="ml-1 rounded bg-primary px-1 text-[9px] font-bold text-primary-foreground" title="Chosen by auto-select: this is the signal">AUTO</span> : null}
+                    {on && autoPicked ? <span className="ml-1 rounded bg-primary px-1 text-[11px] font-bold text-primary-foreground" title="Chosen by auto-select: this is the signal">AUTO</span> : null}
                   </td>
                   {chain ? CHAIN_TFS.map((t) => {
                     const k = tickOf(r, t);

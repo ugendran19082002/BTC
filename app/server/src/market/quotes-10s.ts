@@ -1,5 +1,6 @@
 import { migrate, type Migration } from '../db/migrate.js';
 import { query, rows } from '../db/pool.js';
+import { OPEN_PHASES } from '../trading/store.js';
 import { expiryTsOf } from './chain.js';
 import { cachedBoardQuotes } from './delta.js';
 import { OPTION_SNAPSHOT_EXPIRIES } from './option-snapshots.js';
@@ -57,9 +58,15 @@ export function quotes10sSchema(): Promise<void> {
   return ready;
 }
 
-/** The contracts any account holds now: every trade not flat and not given up, all accounts. */
+/**
+ * The contracts any account holds now: every trade not flat and not given up, all accounts.
+ *
+ * Named as the open phases, not as "not flat, not aborted" (23 Dec 2026, speed audit): the same trades -- those are the
+ * only two closed phases (types.ts) -- but a NOT IN reads all ~143,000 rows of the table every ten seconds, and this
+ * reads the ~1,300 open ones by the open-trades index.
+ */
 export async function heldSymbols(): Promise<string[]> {
-  const r = await rows<{ symbol: string }>("SELECT DISTINCT symbol FROM trades WHERE phase NOT IN ('flat', 'aborted')");
+  const r = await rows<{ symbol: string }>(`SELECT DISTINCT symbol FROM trades WHERE phase IN ${OPEN_PHASES}`);
   return r.map((x) => x.symbol);
 }
 

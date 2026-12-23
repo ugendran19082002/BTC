@@ -83,7 +83,7 @@ export function AlertSwitch({ mode, alerts, onChanged }: {
         <div role="group" aria-label="alert timeframes" className="flex basis-full flex-wrap justify-end gap-0.5">
           {TFS.map((t) => (
             <button key={t} type="button" aria-pressed={tfs.includes(t)} disabled={busy} onClick={() => void pickTf(t)}
-                    className={cn('rounded border px-1 text-[10px]', tfs.includes(t) ? 'border-[var(--up)] text-[var(--up)]' : 'border-border text-muted-foreground')}>
+                    className={cn('rounded border px-1 text-[11px]', tfs.includes(t) ? 'border-[var(--up)] text-[var(--up)]' : 'border-border text-muted-foreground')}>
               {t}
             </button>
           ))}

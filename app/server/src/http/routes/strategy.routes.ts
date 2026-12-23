@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { signalCounts, signalEntryOf, signalReasons } from '../../strategy/signal-reasons.js';
+import { addSignalCounts, signalCounts, signalEntryOf, signalReasons, type SignalCounts } from '../../strategy/signal-reasons.js';
 import { istDayRange } from '../../entry/catalogue.js';
 import { noteError } from '../../observability/errors.js';
 import { refuse } from '../refuse.js';
@@ -18,7 +18,7 @@ import { sessionDayOf, sessionOf } from '../../report/market-day.js';
 import { volNowHeld } from '../../report/signal-backtest.js';
 import { recentMoney } from '../../report/pnl-run.js';
 import { zeroMoney, type StrategyMoney } from '../../report/pnl-work.js';
-import { ttlCacheStale } from '../ttl-cache.js';
+import { ttlCache, ttlCacheStale } from '../ttl-cache.js';
 
 /**
  * The strategy desk: what is saved, what is armed, and when it next runs.
@@ -301,6 +301,36 @@ const idFrom = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
   || `s${Date.now()}`;
 
+/*
+ * The signal counts of a range, IST day by IST day, a settled day's kept (23 Dec 2026, speed audit). The Live screen asks
+ * every 10 s, and a week was every one of its ~46,000 signals with its sentence: 1.9 s each time. A day's rows stop
+ * changing once its trades have closed -- the sentence is added to when the trade closes, by 5:30 PM the next day -- so a
+ * day ended `SIGNAL_DAY_SETTLED_MS` ago is read once and held; the days since are read each time, as before.
+ */
+export const SIGNAL_DAY_SETTLED_MS = 3 * 86_400_000;
+const IST_MS = 19_800_000;
+let settledCounts = ttlCache<SignalCounts>(6 * 3_600_000);
+/** For the tests: nothing held. */
+export function forgetSignalCounts(): void { settledCounts = ttlCache<SignalCounts>(6 * 3_600_000); }
+export async function signalCountsIn(
+  range: { from: number; to: number }, ids: readonly string[] | undefined, now = Date.now(),
+  statuses: (r: { from: number; to: number }, ids?: readonly string[]) => Promise<{ status: string; detail: string }[]> = (r, i) => strategyStore().signalStatuses(r, i),
+): Promise<SignalCounts> {
+  const read = (r: { from: number; to: number }) => statuses(r, ids).then(signalCounts);
+  let out: SignalCounts | null = null;
+  // One at a time: the desk's pool is the trading side's too.
+  for (let from = range.from; from < range.to;) {
+    const dayEnd = Math.floor((from + IST_MS) / 86_400_000) * 86_400_000 - IST_MS + 86_400_000;
+    const to = Math.min(range.to, dayEnd);
+    const part = to <= now - SIGNAL_DAY_SETTLED_MS
+      ? await settledCounts(`${from}-${to}|${ids ? [...ids].sort().join(',') : '*'}`, () => read({ from, to }))
+      : await read({ from, to });
+    out = out ? addSignalCounts(out, part) : part;
+    from = to;
+  }
+  return out ?? signalCounts([]);
+}
+
 export function registerStrategyRoutes(app: FastifyInstance) {
   const svc = tradingService();
 
@@ -318,7 +348,7 @@ export function registerStrategyRoutes(app: FastifyInstance) {
     // account's day lost its morning once the three accounts together passed 2,000 (29 Oct 2026, from 12:45 IST).
     const trades = await strategyStore().signalTrades(2_000, undefined, range ?? undefined, ids);
     // The range counted whole, not the 2,000 the list carries: on 29 Oct the phone said Taken 28 at High for 286 taken.
-    const counts = range ? signalCounts(await strategyStore().signalStatuses(range, ids)) : null;
+    const counts = range ? await signalCountsIn(range, ids) : null;
     // Each one not taken with the kinds of reason in its sentence (20 Oct 2026: the phone's Not taken, by reason); each
     // with how it entered, on its signal or as a re-entry (2 Nov 2026: the phone's Taken, by entry).
     return { from: from ?? null, to: to ?? null, counts, trades: trades.map((t) => ({ ...t, reasons: signalReasons(t.status, t.detail), entry: signalEntryOf(t.detail) })) };

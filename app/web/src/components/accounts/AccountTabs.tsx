@@ -47,7 +47,7 @@ export function AccountTabs({ accounts, value, onChange, withAll = true, openCou
             <KeyRound size={13} aria-hidden /> {a.name}
             {count(openCounts?.get(a.id))}
             {!a.active && ' '}
-            {!a.active && <span className="rounded-full border border-solid border-current px-1.5 py-[1px] text-[10px] opacity-80">off</span>}
+            {!a.active && <span className="rounded-full border border-solid border-current px-1.5 py-[1px] text-[11px] opacity-80">off</span>}
           </button>
         ))}
         {withAll && accounts.length > 1 && (

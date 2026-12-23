@@ -26,7 +26,7 @@ export function Calendar({ className, classNames, showOutsideDays = true, ...pro
         nav_button_next: 'absolute right-1',
         table: 'w-full border-collapse',
         head_row: 'flex',
-        head_cell: 'text-muted-foreground w-8 text-[10px] uppercase tracking-wide font-normal',
+        head_cell: 'text-muted-foreground w-8 text-[11px] uppercase tracking-wide font-normal',
         row: 'flex w-full mt-1',
         cell: 'h-8 w-8 text-center p-0 relative',
         day: 'h-8 w-8 p-0 font-normal rounded-md text-[12.5px] hover:bg-accent aria-selected:opacity-100',

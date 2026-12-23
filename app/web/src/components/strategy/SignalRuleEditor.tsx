@@ -80,12 +80,8 @@ export function profitableIds(rows: readonly MethodReportRow[], minTrades = MIN_
   return rows.filter((r) => r.trades >= minTrades && r.netPts > 0).map((r) => r.method);
 }
 
-/** The strategies whose methods can be copied in: signal ones with methods picked, not the one being edited, by name. */
-export function copySources(strategies: readonly Strategy[], self: string | null): Strategy[] {
-  return strategies
-    .filter((s) => s.id !== self && s.config.trigger === 'signal' && (s.config.signal?.methods.length ?? 0) > 0)
-    .sort((a, b) => a.name.localeCompare(b.name));
-}
+// In its own file so the strategies list can use it without loading this editor (23 Dec 2026); kept here for its users.
+export { copySources } from '@/lib/method-copy-sources';
 
 /** "12 methods · with the chain" / "5 methods · 15m + 1h" -- what a strategy's pick is, beside its name. */
 const sourceWords = (s: Strategy) => {

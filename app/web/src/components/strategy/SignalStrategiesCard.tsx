@@ -1,16 +1,14 @@
 import { accountScope, canMakeForAccount } from '@/lib/account-scope';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import { AlertTriangle, Bot, CheckCircle2, Copy, CopyPlus, FolderInput, FolderPlus, Loader2, Pencil, Plus, Trash2, XCircle } from 'lucide-react';
 import { cloneStrategy, createGroup, deleteStrategies, deleteStrategy, getStrategies, moveToGroup, orderGroups, saveStrategy, setScheduler, setStrategyEnabled, takeIntoGroup } from '@/api/strategy';
 import { MAX_SIGNAL_OPEN, ruleTfWords, type Strategy, type StrategyGroup, type StrategyStatus, type VolLevelNow } from '@/types/strategy';
 import { usePoll } from '@/hooks/usePoll';
 import { Button } from '@/components/ui/button';
-import { SignalStrategyForm } from '@/components/strategy/SignalStrategyForm';
-import { copySources } from '@/components/strategy/SignalRuleEditor';
+import { copySources } from '@/lib/method-copy-sources';
 import { SignalTradeHistory } from '@/components/strategy/SignalTradeHistory';
 import { StrategyGroupSection } from '@/components/strategy/StrategyGroupSection';
-import { CopyStrategiesSheet } from '@/components/strategy/CopyStrategiesSheet';
 import { NumberCommit } from '@/components/strategy/MaxOpen';
 import { StrategyGlance } from '@/components/strategy/StrategyGlance';
 import type { AccountLimits } from '@/components/strategy/GroupLimits';
@@ -25,6 +23,13 @@ import { marginPerLotUsd, roomLeft, signalTotals, usageNow, usageOf, type Usage 
 import { inr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { SessionRecomputeOffer } from '@/components/strategy/SessionRecomputeOffer';
+
+/*
+ * The strategy editor and the copy sheet, fetched the first time either is opened (23 Dec 2026, speed audit): together
+ * with the rule editor they were most of this screen's 201 KB, downloaded on every visit for a sheet seldom opened.
+ */
+const SignalStrategyForm = lazy(() => import('@/components/strategy/SignalStrategyForm').then((m) => ({ default: m.SignalStrategyForm })));
+const CopyStrategiesSheet = lazy(() => import('@/components/strategy/CopyStrategiesSheet').then((m) => ({ default: m.CopyStrategiesSheet })));
 
 /**
  * The signal strategies, on the Live screen beside the methods that make the
@@ -320,6 +325,11 @@ export function SignalStrategiesCard({ onSettings }: {
   const [newGroup, setNewGroup] = useState<string | null>(null);
   // The copy sheet: into a group (or chosen there), with these strategies ticked; null: closed.
   const [copying, setCopying] = useState<{ into: StrategyGroup | null; pick: string[] } | null>(null);
+  // Each sheet is mounted from its first opening on, and kept: closing it then plays out as it always did.
+  const [formUsed, setFormUsed] = useState(false);
+  if (formOpen && !formUsed) setFormUsed(true);
+  const [copyUsed, setCopyUsed] = useState(false);
+  if (copying !== null && !copyUsed) setCopyUsed(true);
   const [notice, setNotice] = useState<string | null>(null);
   // Removing every strategy that is in no group needs a second tap: it cannot be undone.
   const [confirmLoose, setConfirmLoose] = useState(false);
@@ -857,15 +867,15 @@ export function SignalStrategiesCard({ onSettings }: {
           {' · '}running since {new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }).format(data.build.startedAt)} IST
         </p>
       )}
-      <CopyStrategiesSheet
+      {copyUsed && <Suspense fallback={null}><CopyStrategiesSheet
         open={copying !== null}
         onOpenChange={(v) => { if (!v) setCopying(null); }}
         into={copying?.into ?? null}
         pick={copying?.pick ?? []}
         shownAccount={accountScope()}
         onDone={(said) => { setNotice(said); setFailed(null); refresh(); refreshGroupIndex(); }}
-      />
-      {data && (
+      /></Suspense>}
+      {data && formUsed && <Suspense fallback={null}>
         <SignalStrategyForm
           key={editing?.id ?? `new-signal-${formGroup?.id ?? ''}`}
           editing={editing}
@@ -879,7 +889,7 @@ export function SignalStrategiesCard({ onSettings }: {
           // The same broker account's: a strategy trades on its own account, and on "All accounts" the list holds every one's.
           copyFrom={copySources(mine.filter((s) => !editing || (s.accountId ?? null) === (editing.accountId ?? null)), editing?.id ?? null)}
         />
-      )}
+      </Suspense>}
     </section>
   );
 }

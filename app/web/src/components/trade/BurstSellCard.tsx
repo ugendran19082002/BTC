@@ -221,7 +221,7 @@ function Totals({ v }: { v: BurstSellView }) {
 
 const EXIT_WORDS: Record<string, string> = { target: 'Target', stop: 'Stop', cost: 'Stop at cost', trail: 'Trailed stop', liquidation: 'Liquidation', end: 'Session end', desk: 'Closed by the desk' };
 const held = (b: BurstSellRow) => b.status === 'open' || b.status === 'closing';
-const LiveTag = ({ b }: { b: BurstSellRow }) => (b.mode === 'live' ? <span className="ml-1 rounded bg-[var(--down)] px-1 text-[10px] font-semibold text-background">LIVE</span> : null);
+const LiveTag = ({ b }: { b: BurstSellRow }) => (b.mode === 'live' ? <span className="ml-1 rounded bg-[var(--down)] px-1 text-[11px] font-semibold text-background">LIVE</span> : null);
 const pct = (n: number | null, d: number) => (n === null ? '—' : `${n > 0 ? '+' : ''}${n.toFixed(d)}%`);
 
 function Sales({ v, accounts }: { v: BurstSellView; accounts: Names }) {

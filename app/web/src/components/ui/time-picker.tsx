@@ -148,7 +148,7 @@ export function TimePicker({
       {/* One line always: two pickers side by side on a 320px phone broke "4:48 PM" in two. There the IST tag
           goes -- the forms say "Times are IST" at their top. */}
       <span className="whitespace-nowrap">{isHhmm(value) ? time12(value) : 'Pick a time'}</span>
-      <span className="ml-auto hidden text-[10px] font-normal text-[var(--dim)] min-[360px]:inline">IST</span>
+      <span className="ml-auto hidden text-[11px] font-normal text-[var(--dim)] min-[360px]:inline">IST</span>
     </button>
   );
 

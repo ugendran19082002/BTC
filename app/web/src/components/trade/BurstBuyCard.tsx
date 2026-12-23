@@ -278,8 +278,8 @@ function Buys({ v, accounts }: { v: BurstBuyView; accounts: Names }) {
   const cell = 'px-1.5 py-1.5 text-left font-normal';
   const badges = (b: BurstBuyRow) => (
     <>
-      {b.mode === 'live' && <span className="ml-1 rounded bg-[var(--down)] px-1 text-[10px] font-semibold text-background">LIVE</span>}
-      {b.ruleNo === 2 && <span title="The second rule (15–17 Dec 2026, since removed)" className="ml-1 rounded border border-solid border-border px-1 text-[10px] font-semibold">R2</span>}
+      {b.mode === 'live' && <span className="ml-1 rounded bg-[var(--down)] px-1 text-[11px] font-semibold text-background">LIVE</span>}
+      {b.ruleNo === 2 && <span title="The second rule (15–17 Dec 2026, since removed)" className="ml-1 rounded border border-solid border-border px-1 text-[11px] font-semibold">R2</span>}
     </>
   );
   const when = (b: BurstBuyRow) => <>{clock(b.triggerAt)}{v.days > 1 && <span className="text-muted-foreground"> {new Date(b.triggerAt + 19_800_000).toISOString().slice(5, 10)}</span>}</>;

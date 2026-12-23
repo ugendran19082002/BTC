@@ -43,6 +43,16 @@ export const REPORT_HOLD_MS = 10_000;
 // The clock read each time, not taken once: a test's clock reaches it.
 const reportHeld = ttlCache<unknown>(REPORT_HOLD_MS, () => Date.now());
 
+/*
+ * A range that ended two days ago or more, held ten minutes (23 Dec 2026, speed audit): its trades are all settled -- the
+ * last of them expired at 5:30 PM the day after it ended -- so a second read gives the same figures, and a month's
+ * report took up to 3.6 s while the desk traded. A range reaching yesterday or today keeps the ten seconds.
+ */
+export const REPORT_CLOSED_HOLD_MS = 10 * 60_000;
+const closedHeld = ttlCache<unknown>(REPORT_CLOSED_HOLD_MS, () => Date.now());
+/** The cache a range's answers are held in: ten minutes once it is settled (`REPORT_CLOSED_HOLD_MS`), else ten seconds. */
+export const heldFor = (r: { to: string }, now = Date.now()) => (r.to <= istDate(now - 2 * 86_400_000) ? closedHeld : reportHeld);
+
 const ninetyDaysAgo = (now: number) => istDate(now - 90 * 86_400_000);
 
 /** A range, checked. Defaults to the last ninety days ending today. */
@@ -156,7 +166,7 @@ export function registerReportRoutes(app: FastifyInstance) {
     // From a day before the range: a trade opened the evening before and
     // closed inside it is inside it, and it is fills that decide, not rows.
     // From the whole journal, by the account named (none: every account's): an account with no desk still has its record.
-    return reportHeld(req.url, async () => ({ mode: svc.mode, ...await pnlDays(askOf(r, req.query, svc.spot)) }));
+    return heldFor(r)(req.url, async () => ({ mode: svc.mode, ...await pnlDays(askOf(r, req.query, svc.spot)) }));
   });
 
   // The P&L calendar as a spreadsheet that opens cleanly in Excel.
@@ -187,8 +197,8 @@ export function registerReportRoutes(app: FastifyInstance) {
   app.get('/api/report/stats', async (req, reply) => {
     const r = rangeOf((req.query ?? {}) as { from?: unknown; to?: unknown });
     if (typeof r === 'string') return refuse(reply, 400, { error: r });
-    // One answer for ten seconds, and one working at a time for the same question (`REPORT_HOLD_MS`).
-    return reportHeld(req.url, async () => {
+    // One answer for ten seconds -- ten minutes for a settled range (`heldFor`) -- and one working at a time for the same question.
+    return heldFor(r)(req.url, async () => {
       const asked = askOf(r, req.query, svc.spot);
       const worked = await pnlStats(asked);
       // A deleted strategy keeps the name its trades were placed under.

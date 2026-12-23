@@ -201,11 +201,11 @@ export function MethodList({
                     <span className="truncate text-[12.5px] font-medium text-foreground">
                       <span className="tabular-nums text-muted-foreground">#{m.n}</span> {m.name}
                       {m.orderSide && (
-                        <span aria-label={`#${m.n} order side`} className={cn('ml-1.5 text-[10px] font-semibold', m.orderSide === 'BUY' ? 'text-[var(--up)]' : 'text-[var(--down)]')}>
+                        <span aria-label={`#${m.n} order side`} className={cn('ml-1.5 text-[11px] font-semibold', m.orderSide === 'BUY' ? 'text-[var(--up)]' : 'text-[var(--down)]')}>
                           {m.orderSide}
                         </span>
                       )}
-                      {tag && <span className="ml-1.5 text-[10px] font-normal text-[var(--warn)]">{tag}</span>}
+                      {tag && <span className="ml-1.5 text-[11px] font-normal text-[var(--warn)]">{tag}</span>}
                     </span>
                     <span className="flex-none text-[11px] tabular-nums text-muted-foreground">
                       {rec && rec.trades > 0

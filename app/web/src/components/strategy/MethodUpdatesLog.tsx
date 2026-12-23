@@ -341,13 +341,13 @@ function SummaryView({ s, rangeWords, nameOf, accountOf, sort, onSort, onMethod,
           {s.days.map((d) => (
             <div key={d.day} title={`${dayLabel(d.day)}: +${d.in} in, −${d.out} out`} className="flex min-w-0 flex-1 flex-col">
               <div className="flex flex-1 flex-col items-center justify-end">
-                {labelled && d.in > 0 && <span className="text-[10px] leading-none tabular-nums text-[var(--up)]">+{d.in}</span>}
+                {labelled && d.in > 0 && <span className="text-[11px] leading-none tabular-nums text-[var(--up)]">+{d.in}</span>}
                 <div className="w-full max-w-[22px] rounded-t-sm bg-[var(--up)]" style={{ height: `${(d.in / max) * 80}%` }} />
               </div>
               <div className="h-px bg-[var(--line)]" />
               <div className="flex flex-1 flex-col items-center justify-start">
                 <div className="w-full max-w-[22px] rounded-b-sm bg-[var(--down)]" style={{ height: `${(d.out / max) * 80}%` }} />
-                {labelled && d.out > 0 && <span className="text-[10px] leading-none tabular-nums text-[var(--down)]">−{d.out}</span>}
+                {labelled && d.out > 0 && <span className="text-[11px] leading-none tabular-nums text-[var(--down)]">−{d.out}</span>}
               </div>
             </div>
           ))}

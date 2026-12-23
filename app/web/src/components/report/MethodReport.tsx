@@ -334,7 +334,7 @@ function ByTimeframe({ byTf, all, onOpen }: {
           {lines.map(({ tf, t }) => line(
             <>
               <button type="button" onClick={() => onOpen(tf)} className="font-semibold underline-offset-2 hover:underline">{tf}</button>
-              {tf === best && <span className="ml-1.5 rounded bg-[var(--up)]/15 px-1 text-[10px] font-semibold text-[var(--up)]">best</span>}
+              {tf === best && <span className="ml-1.5 rounded bg-[var(--up)]/15 px-1 text-[11px] font-semibold text-[var(--up)]">best</span>}
             </>, t, tf))}
         </tbody>
         <tfoot>{line('All', all.total, 'all', true)}</tfoot>

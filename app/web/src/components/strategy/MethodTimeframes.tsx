@@ -146,7 +146,7 @@ export function MethodTimeframes({ updates, range, today, nameOf, accountOf, onM
                       <th className="sticky left-0 z-[1] bg-[var(--panel)] px-2 py-1 text-left font-medium text-muted-foreground">Method</th>
                       {days.map((d) => (
                         <th key={d} title={dayLabel(d)} className={cn('w-8 px-0.5 py-1 text-center font-medium leading-tight', d === today ? 'text-foreground' : 'text-muted-foreground')}>
-                          <span className="block text-[10px] text-[var(--dim)]">{weekday(d)}</span>{dayNo(d)}
+                          <span className="block text-[11px] text-[var(--dim)]">{weekday(d)}</span>{dayNo(d)}
                         </th>
                       ))}
                       <th className="px-2 py-1 text-right font-medium text-muted-foreground" title={many ? 'Strategies of this time frame that hold it now' : 'Held now'}>Now</th>

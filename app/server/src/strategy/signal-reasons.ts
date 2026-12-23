@@ -91,6 +91,15 @@ export type SignalCounts = {
   all: number; taken: number; placed: number; takenBy: Record<SignalEntry, number>; notTaken: number; byReason: Partial<Record<SignalReason, number>>;
 };
 
+/** Counts of two ranges as one (23 Dec 2026): every figure added, reason by reason. */
+export function addSignalCounts(a: SignalCounts, b: SignalCounts): SignalCounts {
+  const byReason: SignalCounts['byReason'] = { ...a.byReason };
+  for (const [k, n] of Object.entries(b.byReason) as [SignalReason, number][]) byReason[k] = (byReason[k] ?? 0) + n;
+  const takenBy = { ...a.takenBy };
+  for (const [k, n] of Object.entries(b.takenBy) as [SignalEntry, number][]) takenBy[k] = (takenBy[k] ?? 0) + n;
+  return { all: a.all + b.all, taken: a.taken + b.taken, placed: a.placed + b.placed, takenBy, notTaken: a.notTaken + b.notTaken, byReason };
+}
+
 /**
  * Every signal of a range counted, not the page the list carries (29 Oct 2026, owner: "the phone's Not taken count is
  * wrong"). A signal with two kinds is under both, as on the screen.

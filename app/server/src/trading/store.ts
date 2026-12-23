@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { TradeRecord, TradeStore } from './engine.js';
 import type { MtmSample } from './pnl-history.js';
 import { migrate, moveToPublic, type Migration } from '../db/migrate.js';
@@ -18,6 +19,9 @@ import type { SessionHit } from './session-loss.js';
  * fill and the stop going on, and what comes back knows a position exists
  * before it talks to the exchange at all.
  */
+
+/** Every phase a trade is still open in: every phase but `flat` and `aborted` (types.ts). */
+export const OPEN_PHASES = "('precheck','entry_pending','entry_unknown','position_open','unprotected','protected','exit_pending')";
 
 /**
  * The journal's schema, as migrations.
@@ -164,14 +168,46 @@ const MIGRATIONS: Migration[] = [
     id: 'trading-010-mtm-sales-net',
     up: 'ALTER TABLE mtm_samples ADD COLUMN IF NOT EXISTS sales_net DOUBLE PRECISION;',
   },
+  {
+    /*
+     * The open trades of one account, newest first (23 Dec 2026, speed audit): what every engine reads several times a
+     * second. The phase index found the ~1,300 open rows of every account and threw three in four away; this one holds
+     * the open rows only, by account, in the order they are read. Small: a trade leaves it when it closes.
+     */
+    id: 'trading-011-open-by-account',
+    up: `CREATE INDEX IF NOT EXISTS trades_open_by_account ON trades (broker_account_id, updated_at DESC) WHERE phase IN ${OPEN_PHASES};`,
+  },
 ];
 
 /** How long a day's line is kept. */
 export const MTM_KEEP_DAYS = 90;
 
-const OPEN_PHASES = "('precheck','entry_pending','entry_unknown','position_open','unprotected','protected','exit_pending')";
-
 type Row = { trade_id: string; plan: TradeRecord['plan']; state: TradeState };
+
+/** A trade row as text, with its version: what `open` keeps. */
+type TextRow = { trade_id: string; plan: string; state: string; x: string };
+
+/** The versions of a read's rows, as the database writes them in `open`: md5 of `id:xmin`, by id in byte order. */
+function versionOf(found: readonly TextRow[]): string {
+  if (!found.length) return '';
+  const ids = found.map((r) => `${r.trade_id}:${r.x}`).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  return createHash('md5').update(ids.join(',')).digest('hex');
+}
+
+/** Text rows to records, exactly as `PgTradeStore.query` builds them from parsed rows: new objects on every call. */
+function built(found: readonly TextRow[], events: readonly { trade_id: string; event: string }[]): TradeRecord[] {
+  const byTrade = new Map<string, TradeEvent[]>();
+  for (const e of events) {
+    const list = byTrade.get(e.trade_id);
+    const ev = JSON.parse(e.event) as TradeEvent;
+    if (list) list.push(ev); else byTrade.set(e.trade_id, [ev]);
+  }
+  return found.map((r) => ({
+    state: recompute(JSON.parse(r.state) as TradeState),
+    plan: JSON.parse(r.plan) as TradeRecord['plan'],
+    events: byTrade.get(r.trade_id) ?? [],
+  }));
+}
 
 export class PgTradeStore implements TradeStore {
   /** Ids applied when the store was opened. For the health endpoint. */
@@ -282,9 +318,39 @@ export class PgTradeStore implements TradeStore {
     return this.query(`SELECT trade_id, plan, state FROM trades WHERE true${this.mine} ORDER BY updated_at DESC`);
   }
 
-  open(): Promise<TradeRecord[]> {
-    return this.query(`SELECT trade_id, plan, state FROM trades WHERE phase IN ${OPEN_PHASES}${this.mine} ORDER BY updated_at DESC`);
+  /**
+   * The open trades, newest first.
+   *
+   * Read several times a second by every engine, and each read was every open trade's plan, state and journal: ~330
+   * trades, ~570 KB and 35 ms an account on 23 Dec 2026, mostly unchanged since the read before. So the last read is
+   * kept, with the version of every row it read (Postgres's `xmin`, new on every write of a row, by any process), and
+   * each read first asks only for those versions. The same rows at the same versions: the kept read is answered, parsed
+   * afresh from its text -- each caller gets objects of its own to change, as a read from the database gives. Any row
+   * written, opened or closed since, by this process or another: read in full, as before.
+   *
+   * A trade's journal is written in the same transaction as its row (`write`), so a new event is a new row version too.
+   */
+  async open(): Promise<TradeRecord[]> {
+    const held = this.openHeld;
+    if (held) {
+      const now = await rows<{ v: string | null }>(
+        `SELECT md5(string_agg(trade_id || ':' || xmin::text, ',' ORDER BY trade_id COLLATE "C")) AS v
+           FROM trades WHERE phase IN ${OPEN_PHASES}${this.mine}`);
+      if ((now[0]?.v ?? '') === held.v) return built(held.rows, held.events);
+    }
+    const found = await rows<TextRow>(
+      `SELECT trade_id, plan::text AS plan, state::text AS state, xmin::text AS x FROM trades
+        WHERE phase IN ${OPEN_PHASES}${this.mine} ORDER BY updated_at DESC`);
+    const events = found.length ? await rows<{ trade_id: string; event: string }>(
+      'SELECT trade_id, event::text AS event FROM trade_events WHERE trade_id = ANY($1) ORDER BY trade_id, seq',
+      [found.map((r) => r.trade_id)],
+    ) : [];
+    this.openHeld = { v: versionOf(found), rows: found, events };
+    return built(found, events);
   }
+
+  /** The last full read of the open trades, as text, and the versions of the rows it read (`open`). */
+  private openHeld: { v: string; rows: TextRow[]; events: { trade_id: string; event: string }[] } | null = null;
 
   /** Newest first, for the screen. */
   recent(limit = 50): Promise<TradeRecord[]> {

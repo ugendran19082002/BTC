@@ -384,6 +384,14 @@ const MIGRATIONS: Migration[] = [
       END $$;
     `,
   },
+  {
+    /*
+     * A signal's row found by the trade it placed (23 Dec 2026, speed audit): `noteSignalTrade` writes what became of the
+     * trade on its signal's row when it closes, and with no index every close read all ~430,000 rows (85 ms each).
+     */
+    id: 'strategy-017-signal-runs-by-trade',
+    up: 'CREATE INDEX IF NOT EXISTS strategy_signal_runs_by_trade ON strategy_signal_runs (trade_id) WHERE trade_id IS NOT NULL;',
+  },
 ];
 
 /** A config without the settings the desk no longer has. */

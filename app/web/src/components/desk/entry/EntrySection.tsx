@@ -244,7 +244,7 @@ export function PriceStrip({ perp, mark, index }: { perp: number | null; mark: n
     <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
       <span className={strong ? 'font-semibold text-foreground' : 'text-muted-foreground'}>{label}</span>
       <b className={cn('tabular-nums', strong ? 'text-foreground' : 'font-medium text-muted-foreground')}>{value}</b>
-      <span className="text-[10px] text-muted-foreground">{job}</span>
+      <span className="text-[11px] text-muted-foreground">{job}</span>
     </span>
   );
   return (

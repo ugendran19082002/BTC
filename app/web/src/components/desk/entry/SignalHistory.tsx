@@ -356,7 +356,7 @@ export function SignalHistory() {
             table's, from sm up.
           */}
           <table className="w-full border-collapse tabular-nums sm:hidden" aria-label="signals, compact">
-            <thead className="text-[10px] uppercase text-muted-foreground">
+            <thead className="text-[11px] uppercase text-muted-foreground">
               <tr>
                 <th className="py-1 pr-1.5 text-left font-semibold">Time</th>
                 <th className="pr-1.5 text-left font-semibold">Method</th>
@@ -372,16 +372,16 @@ export function SignalHistory() {
                   <tr key={keyOf(s, 'm')} className="border-t border-border align-top text-[11.5px]">
                     <td className="whitespace-nowrap py-1.5 pr-1.5 text-left font-[inherit]">
                       {HM.format(s.firstSeen)}
-                      <div className="text-[10px] text-muted-foreground">{DAY.format(s.firstSeen)}</div>
+                      <div className="text-[11px] text-muted-foreground">{DAY.format(s.firstSeen)}</div>
                     </td>
                     <td className="whitespace-normal py-1.5 pr-1.5 text-left font-[inherit]">
                       <span className="line-clamp-2 leading-snug">#{s.code ?? s.n ?? '?'} {s.name}</span>
-                      <div className="text-[10px] text-muted-foreground">{s.mode === 'mtf' ? 'With TF' : 'Without'} · {s.tf}</div>
+                      <div className="text-[11px] text-muted-foreground">{s.mode === 'mtf' ? 'With TF' : 'Without'} · {s.tf}</div>
                     </td>
                     <td className="max-w-[7.5rem] whitespace-normal py-1.5 pr-1.5 text-left font-[inherit]"><SignalTag s={s} /></td>
                     <td className={cn('whitespace-normal py-1.5 text-right font-[inherit]', out.cls)}>
                       {out.text}
-                      {ex?.pts != null ? <div className="text-[10px]">{signedPts(ex.pts)} pts</div> : null}
+                      {ex?.pts != null ? <div className="text-[11px]">{signedPts(ex.pts)} pts</div> : null}
                       <Counter s={s} now={now} />
                     </td>
                   </tr>
@@ -397,7 +397,7 @@ export function SignalHistory() {
                     <th key={c.sort} className={cn('py-1 pr-2 align-bottom', c.cls)} aria-sort={aria(c.sort)} title={c.title}>
                       <button type="button" onClick={() => sortBy(c.sort)}
                               className={cn('inline-flex items-center gap-0.5 font-semibold uppercase hover:text-foreground', f.sort === c.sort && 'text-foreground')}>
-                        {c.label}<span aria-hidden className={cn('text-[9px]', f.sort === c.sort ? 'opacity-100' : 'opacity-30')}>{f.sort === c.sort ? (f.asc ? '▲' : '▼') : '↕'}</span>
+                        {c.label}<span aria-hidden className={cn('text-[11px]', f.sort === c.sort ? 'opacity-100' : 'opacity-30')}>{f.sort === c.sort ? (f.asc ? '▲' : '▼') : '↕'}</span>
                       </button>
                     </th>
                   ))}
@@ -485,7 +485,7 @@ function SignalTag({ s }: { s: EntrySignal }) {
       <span className={cn('whitespace-nowrap rounded px-1 font-bold', s.state === 'WAIT' ? 'bg-[var(--warn-fill)] text-white' : s.dir === 1 ? 'bg-[var(--up-fill)] text-white' : 'bg-[var(--down-fill)] text-white')}>
         {s.state === 'WAIT' ? `WAIT ${side}` : side}
       </span>
-      {s.gatesOff.length ? <span className="ml-1 text-[10px] text-[var(--warn)]" title={`gates off: ${s.gatesOff.join(', ')}`}>gates off</span> : null}
+      {s.gatesOff.length ? <span className="ml-1 text-[11px] text-[var(--warn)]" title={`gates off: ${s.gatesOff.join(', ')}`}>gates off</span> : null}
     </>
   );
 }
@@ -554,7 +554,7 @@ function Counter({ s, now }: { s: EntrySignal; now: number }) {
 function Field({ label, grow = false, children }: { label: string; grow?: boolean; children: React.ReactNode }) {
   return (
     <div className={cn('flex min-w-0 flex-col gap-0.5', grow && 'max-w-full')}>
-      <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{label}</span>
       {children}
     </div>
   );

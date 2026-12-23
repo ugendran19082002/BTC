@@ -148,3 +148,65 @@ test('[critical] between() without events: the same trades, state and plan, and 
   assert.deepEqual(light.map((r) => r.events), [[]]);
   assert.deepEqual(light.map((r) => [r.state, r.plan]), full.map((r) => [r.state, r.plan]));
 });
+
+/*
+ * open() keeps its last read and answers it again while no open row has changed (23 Dec 2026, speed audit). What must
+ * hold is that no caller can tell: the same trades as a fresh read, objects of its own, and every write -- this store's,
+ * another store's, or plain SQL from another process -- seen on the very next read.
+ */
+test('[critical] open(): a repeat read is the same trades, in objects of the caller\'s own', async () => {
+  const store = await fresh();
+  const rec = record();
+  rec.events.push({ t: 'entry_submitted', at: 1_001, orderId: 'o1', clientOrderId: 'c1', price: 31, size: 1 } as never);
+  await store.save(rec);
+  const a = await store.open();
+  const b = await store.open();
+  assert.deepEqual(b, a);
+  assert.equal(a.length, 1);
+  assert.notEqual(a[0], b[0]);
+  assert.notEqual(a[0]!.state, b[0]!.state);
+  assert.notEqual(a[0]!.events, b[0]!.events);
+  a[0]!.events.push({ t: 'x' } as never);
+  a[0]!.plan.lots = 99;
+  const c = await store.open();
+  assert.equal(c[0]!.events.length, 1, 'one caller\'s change reached another caller');
+  assert.equal(c[0]!.plan.lots, 1);
+});
+
+test('[critical] open(): a save, a write from outside the store, and a close are each seen on the next read', async () => {
+  const store = await fresh();
+  const rec = record();
+  await store.save(rec);
+  assert.equal((await store.open())[0]!.plan.takeProfitPrice, 1.9);
+
+  rec.plan = { ...rec.plan, takeProfitPrice: 12 };
+  await store.save(rec);
+  assert.equal((await store.open())[0]!.plan.takeProfitPrice, 12, 'this store\'s own save');
+
+  await new PgTradeStore().save({ ...rec, plan: { ...rec.plan, takeProfitPrice: 13 } });
+  assert.equal((await store.open())[0]!.plan.takeProfitPrice, 13, 'another store\'s save');
+
+  await query(`UPDATE trades SET plan = jsonb_set(plan, '{takeProfitPrice}', '14') WHERE trade_id = 't1'`);
+  assert.equal((await store.open())[0]!.plan.takeProfitPrice, 14, 'plain SQL, as another process writes');
+
+  await store.save({ ...record({ tradeId: 't2' }), state: { ...record().state, tradeId: 't2' } });
+  assert.deepEqual((await store.open()).map((r) => r.state.tradeId).sort(), ['t1', 't2'], 'a new trade');
+
+  await query(`UPDATE trades SET phase = 'flat' WHERE trade_id = 't2'`);
+  assert.deepEqual((await store.open()).map((r) => r.state.tradeId), ['t1'], 'a closed trade');
+
+  await query('TRUNCATE trades CASCADE');
+  assert.deepEqual(await store.open(), [], 'none left');
+});
+
+test('[critical] open(): an account\'s store keeps its own read, and sees only its own trades', async () => {
+  const root = await fresh();
+  const one = root.scoped(1), two = root.scoped(2);
+  await one.save(record({ accountId: 1 }));
+  assert.equal((await one.open()).length, 1);
+  assert.equal((await two.open()).length, 0);
+  await two.save({ ...record({ tradeId: 't2', accountId: 2 }), state: { ...record().state, tradeId: 't2' } });
+  assert.deepEqual((await one.open()).map((r) => r.state.tradeId), ['t1']);
+  assert.deepEqual((await two.open()).map((r) => r.state.tradeId), ['t2']);
+  assert.equal((await root.open()).length, 2);
+});
