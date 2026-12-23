@@ -28,13 +28,19 @@ export function sidesOf(xs: readonly { cp: 'C' | 'P'; strike: number; delta: num
 type Read = typeof readingAt;
 /** Now, each window back and the desk's marks. `read` is the minute record (a test gives its own). */
 export async function distanceChangeNow(nowMs: number, ref = 0.14, marks: { entryMs?: number | null; dayStartMs?: number | null } = {}, read: Read = readingAt): Promise<DistanceChange> {
+  const now = await read(nowMs);
+  // Windows count back from the minute "now" read, not the clock: the newest minute is written a little late, and
+  // "1 min back" from the clock could land on the same minute as now.
+  const base = now?.at ?? nowMs;
   const asks: { minutes: number | null; mark: DistanceRow['mark']; asked: number }[] = [
-    ...PRICE_WINDOWS_MIN.map((m) => ({ minutes: m, mark: null, asked: nowMs - m * 60_000 })),
+    ...PRICE_WINDOWS_MIN.map((m) => ({ minutes: m, mark: null, asked: base - m * 60_000 })),
     ...(marks.entryMs && marks.entryMs < nowMs ? [{ minutes: null, mark: 'entry' as const, asked: marks.entryMs }] : []),
     // The settlement's own minute still reads the contract that ended; a minute on, the new one's first.
     ...(marks.dayStartMs && marks.dayStartMs < nowMs ? [{ minutes: null, mark: 'dayStart' as const, asked: marks.dayStartMs + 60_000 }] : []),
   ];
-  const [now, ...back] = await Promise.all([read(nowMs), ...asks.map((a) => read(a.asked).catch(() => null))]);
+  // One read at a time: twelve small queries, and the desk's pool stays free for the trading side.
+  const back: Awaited<ReturnType<Read>>[] = [];
+  for (const a of asks) back.push(await read(a.asked).catch(() => null));
   const empty: SideReading = { ce: null, pe: null, cePts: null, pePts: null, spot: null };
   return {
     at: nowMs, ref, expiry: now?.expiry ?? null,

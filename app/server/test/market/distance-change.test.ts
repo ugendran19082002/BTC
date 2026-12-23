@@ -37,3 +37,14 @@ test('[critical] now, every window back (1 min to 12 h) and the two marks; a min
   const bare = await distanceChangeNow(NOW, 0.14, {}, read);
   assert.equal(bare.rows.length, 9, 'no marks asked, none read');
 });
+
+test('windows count back from the minute "now" read: a late newest minute never makes 1 min back the same minute', async () => {
+  const NOW = Date.UTC(2026, 11, 23, 5, 0, 5); // 10:30:05 IST, the 10:30 minute not written yet
+  const read = async (ms: number) => {
+    const at = Math.min(Math.floor(ms / 60_000) * 60_000, Date.UTC(2026, 11, 23, 4, 59)); // newest written: 10:29
+    return { at, expiry: '231226', xs: strikes(50_000, [[51_000, 0.1], [50_500, 0.2]], [[49_000, -0.1], [49_500, -0.2]]) };
+  };
+  const r = await distanceChangeNow(NOW, 0.14, {}, read);
+  assert.equal(r.now.at, Date.UTC(2026, 11, 23, 4, 59));
+  assert.equal(r.rows[0]!.at, Date.UTC(2026, 11, 23, 4, 58), '1 min before the 10:29 reading');
+});
