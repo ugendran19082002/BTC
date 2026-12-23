@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { AccountTransferPanel } from '@/components/accounts/AccountTransferPanel';
 import type { TransferAnswer, TransferParty } from '@/api/transfer';
 
@@ -17,12 +17,16 @@ const answer = (o: Partial<TransferAnswer> = {}): TransferAnswer => ({
   canStore: true, maxUsd: 1000,
   key: { set: true, readable: true, hint: '7777', savedAt: 0, lastTest: { at: Date.now(), ok: true, detail: 'Connected. Main wallet $500.00; 4 sub-accounts.' } },
   parties: [
-    party({ party: 'main', name: 'Main account', open: null, wallet: { balance: 500, available: 500, asset: 'USD' } }),
     party({ party: 1, name: 'High', open: 3 }),
     party({ party: 2, name: 'Medium', wallet: { balance: 50, available: 50, asset: 'USD' } }),
+    party({ party: 3, name: 'Low', wallet: { balance: 80, available: 70, asset: 'USD' } }),
   ],
   log: [],
   ...o,
+});
+const row = (id: number, fromName: string, toName: string, status: 'done' | 'unknown', amount = 25) => ({
+  id, requestId: `r${id}`, at: Date.now(), from: '1', to: '2', fromName, toName, asset: 'USD', amount, status, detail: status === 'done' ? `Moved $${amount}.00 from ${fromName} to ${toName}.` : 'No answer from Delta.',
+  fromBefore: null, toBefore: null, fromAfter: null, toAfter: null, doneAt: null,
 });
 
 beforeEach(() => {
@@ -32,40 +36,66 @@ beforeEach(() => {
 });
 
 const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const card = (name: RegExp) => within(screen.getByRole('list', { name: 'accounts' })).getByRole('listitem', { name });
 
 describe('account transfer', () => {
-  it('[critical] main -> account: checked on the screen, confirmed with a code, sent once with one request id', async () => {
-    api.sendTransfer.mockResolvedValue(answer({ transfer: { id: 1, requestId: 'r', at: Date.now(), from: 'main', to: '1', fromName: 'Main account', toName: 'High', asset: 'USD', amount: 25, status: 'done', detail: 'Moved $25.00 from Main account to High.', fromBefore: 500, toBefore: 200, fromAfter: 475, toAfter: 225, doneAt: Date.now() } }));
+  it('[critical] only the desk\'s accounts: no main account to choose; from the first to the second at first', async () => {
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
-    type('amount in dollars', '600');
-    expect(await screen.findByText('Main account has $500.00 free: at most that can move now.')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'accounts' })).getAllByRole('listitem')).toHaveLength(3);
+    expect(screen.queryByText('Main account', { selector: 'option' })).toBeNull();
+    expect(screen.getByLabelText('from account')).toHaveValue('1');
+    expect(screen.getByLabelText('to account')).toHaveValue('2');
+    expect(card(/^High \(from\)/)).toBeInTheDocument();
+    expect(card(/^Medium \(to\)/)).toBeInTheDocument();
+  });
+
+  it('[critical] account -> account: checked on the screen, confirmed with a code, sent once with one request id', async () => {
+    api.sendTransfer.mockResolvedValue(answer({ transfer: row(1, 'High', 'Medium', 'done') }));
+    render(<AccountTransferPanel />);
+    await screen.findByLabelText('move money');
+    type('amount in dollars', '130');
+    expect(await screen.findByText('High has $120.00 free: at most that can move now.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
-    type('amount in dollars', '25');
-    expect(screen.getByText(/Main account/, { selector: 'b' }).parentElement).toHaveTextContent('$500.00 → $475.00');
+    fireEvent.click(screen.getByRole('button', { name: '$25' }));
+    expect(screen.getByLabelText('after the transfer')).toHaveTextContent('High$200.00 → $175.00Medium$50.00 → $75.00');
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(await screen.findByText(/Enter your authenticator code to confirm/)).toBeInTheDocument();
-    const go = screen.getByRole('button', { name: 'Move $25.00' });
-    expect(go).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Move $25.00' })).toBeDisabled();
     type('authenticator code to confirm the transfer', '123456');
     fireEvent.click(screen.getByRole('button', { name: 'Move $25.00' }));
-    expect(await screen.findByText('Moved $25.00 from Main account to High.')).toBeInTheDocument();
+    expect(await screen.findByText('Moved $25.00 from High to Medium.')).toBeInTheDocument();
     expect(api.sendTransfer).toHaveBeenCalledTimes(1);
     const sent = api.sendTransfer.mock.calls[0]![0] as Record<string, unknown>;
-    expect(sent).toMatchObject({ from: 'main', to: 1, amount: '25.00', code: '123456' });
+    expect(sent).toMatchObject({ from: 1, to: 2, amount: '25.00', code: '123456' });
     expect(String(sent.requestId)).toMatch(/^[A-Za-z0-9-]{8,64}$/);
   });
 
-  it('account -> main: Max fills the free money, and open sales are pointed out', async () => {
+  it('tapping a card picks To; tapping To swaps; the swap button swaps; Max fills the giving account\'s free money', async () => {
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
-    fireEvent.click(screen.getByRole('radio', { name: /Account → main/ }));
+    fireEvent.click(card(/^Low/));
+    expect(screen.getByLabelText('to account')).toHaveValue('3');
+    fireEvent.click(card(/^Low/));
+    expect(screen.getByLabelText('from account')).toHaveValue('3');
+    expect(screen.getByLabelText('to account')).toHaveValue('1');
+    fireEvent.click(screen.getByRole('button', { name: 'swap from and to' }));
+    expect(screen.getByLabelText('from account')).toHaveValue('1');
     expect(screen.getByText(/High has 3 open sales/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Max/ }));
     expect(screen.getByLabelText('amount in dollars')).toHaveValue('120.00');
+    expect(screen.getByRole('button', { name: '$100' })).toBeEnabled();
   });
 
-  it('a refusal is said, and a wrong code leaves the confirm step open for another try', async () => {
+  it('choosing the same account in both: the other side swaps, never the same', async () => {
+    render(<AccountTransferPanel />);
+    await screen.findByLabelText('move money');
+    fireEvent.change(screen.getByLabelText('to account'), { target: { value: '1' } });
+    expect(screen.getByLabelText('to account')).toHaveValue('1');
+    expect(screen.getByLabelText('from account')).toHaveValue('2');
+  });
+
+  it('a wrong code is said, and the confirm step stays open for another try', async () => {
     api.sendTransfer.mockRejectedValue(new Error('The authenticator code is not right. Use the newest code in the app.'));
     render(<AccountTransferPanel />);
     await screen.findByLabelText('move money');
@@ -77,22 +107,22 @@ describe('account transfer', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Move $5.00' })).toBeDisabled());
   });
 
-  it('with no main key: says how to get one, and nothing can be moved', async () => {
+  it('with no main key: the key card comes first and says how to get one; nothing can be moved', async () => {
     api.getTransfer.mockResolvedValue(answer({ key: { set: false, readable: false, hint: null, savedAt: null, lastTest: null } }));
     render(<AccountTransferPanel />);
     expect(await screen.findByRole('button', { name: /Add main key/ })).toBeEnabled();
+    const cards = screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'));
+    expect(cards.indexOf('main account key')).toBeLessThan(cards.indexOf('move money'));
+    expect(screen.getByText(/main account's own money is never touched/)).toBeInTheDocument();
     expect(screen.getByText('Save the main account\'s key first (above).')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled();
   });
 
   it('the transfer log shows each one with its status', async () => {
-    api.getTransfer.mockResolvedValue(answer({ log: [
-      { id: 2, requestId: 'b', at: Date.now(), from: '1', to: 'main', fromName: 'High', toName: 'Main account', asset: 'USD', amount: 10, status: 'unknown', detail: 'No answer from Delta.', fromBefore: null, toBefore: null, fromAfter: null, toAfter: null, doneAt: null },
-      { id: 1, requestId: 'a', at: Date.now(), from: 'main', to: '1', fromName: 'Main account', toName: 'High', asset: 'USD', amount: 25, status: 'done', detail: 'Moved.', fromBefore: null, toBefore: null, fromAfter: null, toAfter: null, doneAt: null },
-    ] }));
+    api.getTransfer.mockResolvedValue(answer({ log: [row(2, 'Medium', 'High', 'unknown', 10), row(1, 'High', 'Medium', 'done')] }));
     render(<AccountTransferPanel />);
     expect(await screen.findByText('Check on Delta')).toBeInTheDocument();
     expect(screen.getByText('Done')).toBeInTheDocument();
-    expect(screen.getByLabelText('transfers')).toHaveTextContent('High → Main account');
+    expect(screen.getByLabelText('transfers')).toHaveTextContent('Medium → High');
   });
 });
