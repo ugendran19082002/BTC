@@ -88,7 +88,10 @@ if docker exec "$NAME" pg_restore -l /dump 2>/dev/null | grep -q ' EXTENSION - t
     || fail "could not prepare TimescaleDB for the restore"
 fi
 # --no-owner --no-privileges: the desk's roles are not in a scratch server, and are not what is being tested.
-docker exec "$NAME" pg_restore -U postgres -d btc_desk --no-owner --no-privileges --exit-on-error -j 2 /dump \
+# One worker for a TimescaleDB dump: a parallel restore empties each table with TRUNCATE ONLY before its data, and a
+# hypertable refuses that (found by the 23 Dec test on a converted copy).
+JOBS=2; (( TSDB )) && JOBS=1
+docker exec "$NAME" pg_restore -U postgres -d btc_desk --no-owner --no-privileges --exit-on-error -j "$JOBS" /dump \
   || fail "pg_restore stopped with an error"
 if (( TSDB )); then
   docker exec "$NAME" psql -U postgres -d btc_desk -X -q -c 'SELECT timescaledb_post_restore()' >/dev/null || fail "timescaledb_post_restore failed"
