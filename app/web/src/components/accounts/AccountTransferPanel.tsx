@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, KeyRound, PlugZap, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, KeyRound, PlugZap, Trash2 } from 'lucide-react';
 import {
   getTransfer, removeMainKey, saveMainKey, sendTransfer, testMainKey,
   type TransferAnswer, type TransferParty, type TransferRow,
@@ -9,23 +9,21 @@ import { Button } from '@/components/ui/button';
 import { CodeInput } from '@/components/auth/CodeInput';
 import { CollapsibleCard } from '@/components/ui/collapsible-card';
 import { Input } from '@/components/ui/input';
-import { segGroup, segItem } from '@/components/ui/segment';
 import { usePoll } from '@/hooks/usePoll';
 import { ago, inr, stamp, usd, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /**
- * Logs -> Account transfer (owner, 23 Dec 2026): money between the main Delta account and one of the desk's accounts,
- * either way. Desktop only (the phone is view only).
+ * Logs -> Account transfer (owner, 23 Dec 2026: "main account ethuku deva ila, 4 account kula amount transfer"): money from
+ * one of the desk's accounts to another. Desktop only (the phone is view only).
  *
- * The server holds every rule (delta/transfer.ts): main <-> one account only, the account checked against the main
- * account's own sub-account list, never more than the free money, a fresh authenticator code for each transfer, one at
- * a time, never resent. This screen makes the right thing easy: a direction and an account rather than two free
- * choices, the free money and a Max button, the wallets before and after, and a warning when the account has open
- * sales.
+ * The server holds every rule (delta/transfer.ts): two desk accounts only (the main account's key signs, as Delta asks,
+ * but the main account is never a side), both checked against the main account's own sub-account list, never more than
+ * the free money, a fresh authenticator code for each transfer, one at a time, never resent. This screen makes the right
+ * thing easy: From and To from the accounts, a swap button, the free money and a Max button, both wallets before and
+ * after, and a warning when the giving account has open sales.
  */
 
-type Dir = 'down' | 'up';
 const field = 'grid gap-1 text-[11.5px] text-muted-foreground';
 const money = (n: number | null | undefined) => (n === null || n === undefined ? '—' : `${usd(n)} · ${inr(usdToInr(n))}`);
 const newRequestId = () =>
@@ -91,8 +89,9 @@ function MainKeyCard({ view, busy, said, run }: { view: TransferAnswer; busy: st
     <CollapsibleCard id="logs-transfer-key" title="Main account key" ariaLabel="main account key"
       right={<span className="text-[11px] text-muted-foreground">{k.set ? `key ending ${k.hint}` : 'not saved'}</span>}>
       <p className="m-0 mb-2 text-[12px] text-muted-foreground">
-        Delta moves money between accounts only with the <b className="text-foreground">main (parent) account's</b> API key. On Delta, sign in to
-        the main account → API keys → create a key with <b className="text-foreground">Trading</b> permission and whitelist this server's IP.
+        Money moves between your accounts below, but Delta accepts a transfer only when it is signed with the{' '}
+        <b className="text-foreground">main (parent) account's</b> API key — the main account's own money is never touched. On Delta, sign in
+        to the main account → API keys → create a key with <b className="text-foreground">Trading</b> permission and whitelist this server's IP.
         It is tested, encrypted on the server and never shown again.
       </p>
       {!view.canStore && <p role="alert" className="m-0 mb-2 text-[12px] text-[var(--warn)]">The server has no DESK_SESSION_SECRET, so it cannot keep a key.</p>}
@@ -158,37 +157,43 @@ function MainKeyCard({ view, busy, said, run }: { view: TransferAnswer; busy: st
 }
 
 function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: string | null; said: Said; run: Run }) {
-  const main = view.parties.find((p) => p.party === 'main');
   const accounts = view.parties.filter((p): p is TransferParty & { party: number } => p.party !== 'main');
-  const [dir, setDir] = useState<Dir>('down');
-  const [account, setAccount] = useState<number | null>(null);
+  const [fromId, setFromId] = useState<number | null>(null);
+  const [toId, setToId] = useState<number | null>(null);
   const [amount, setAmount] = useState('');
   /** The confirm step: its request id is made once, so pressing again (or a resend) is the same transfer. */
   const [confirm, setConfirm] = useState<{ requestId: string } | null>(null);
   const [code, setCode] = useState('');
-  const acc = accounts.find((a) => a.party === account) ?? null;
-  useEffect(() => { if (account === null && accounts[0]) setAccount(accounts[0].party); }, [account, accounts]);
+  // First open: from the first account to the second.
+  useEffect(() => {
+    if (fromId === null && accounts[0]) setFromId(accounts[0].party);
+    if (toId === null && accounts[1]) setToId(accounts[1].party);
+  }, [fromId, toId, accounts]);
+  const from = accounts.find((a) => a.party === fromId) ?? null;
+  const to = accounts.find((a) => a.party === toId) ?? null;
 
-  const from = dir === 'down' ? main : acc, to = dir === 'down' ? acc : main;
   const free = from?.wallet?.available ?? null;
   const cap = free === null ? null : Math.max(0, Math.min(free, view.maxUsd));
   const n = Number(amount);
   const typed = /^\d+(\.\d{1,2})?$/.test(amount.trim()) && n > 0;
   const problem = useMemo(() => {
     if (!view.key.set) return 'Save the main account\'s key first (above).';
-    if (!acc) return 'Choose an account.';
-    if (!from?.wallet || !to?.wallet) return `${(!from?.wallet ? from : to)?.name ?? 'A wallet'} could not be read: ${(!from?.wallet ? from : to)?.note ?? ''}`;
+    if (accounts.length < 2) return 'Money moves between two accounts: add another under Accounts.';
+    if (!from || !to) return 'Choose From and To.';
+    if (from.party === to.party) return 'From and To are the same account.';
+    if (!from.wallet || !to.wallet) { const bad = !from.wallet ? from : to; return `${bad.name} could not be read: ${bad.note ?? ''}`; }
     if (amount.trim() === '') return null;
     if (!typed) return 'Type dollars, at most two decimals (for example 50 or 12.5).';
     if (n > view.maxUsd) return `At most ${usd(view.maxUsd)} in one transfer.`;
     if (free !== null && n > free + 1e-9) return `${from.name} has ${usd(free)} free: at most that can move now.`;
     return null;
-  }, [view, acc, from, to, amount, typed, n, free]);
-  const ready = problem === null && typed && amount.trim() !== '';
-  const warnOpen = dir === 'up' && acc && (acc.open ?? 0) > 0;
+  }, [view, accounts.length, from, to, amount, typed, n, free]);
+  const ready = problem === null && typed;
+  const warnOpen = from && (from.open ?? 0) > 0;
   const waiting = busy !== null;
   const reset = () => { setConfirm(null); setCode(''); };
-  const pick = (d: Dir) => { setDir(d); reset(); };
+  const swap = () => { setFromId(toId); setToId(fromId); reset(); };
+  const pick = 'h-8 rounded-md border border-input bg-background px-2 text-[13px] text-foreground';
 
   return (
     <CollapsibleCard id="logs-transfer-move" title="Move money" ariaLabel="move money">
@@ -199,41 +204,42 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
             <th className="py-1 pr-3 font-medium">Free to move</th><th className="py-1 font-medium">Open sales</th>
           </tr></thead>
           <tbody>
-            {view.parties.map((p) => (
-              <tr key={String(p.party)} className={cn('border-t border-border', (p === from || p === to) && 'bg-muted/40')}>
-                <td className="py-1 pr-3">{p.name}{p.party !== 'main' && !p.active && <span className="text-muted-foreground"> · off</span>}</td>
+            {accounts.map((p) => (
+              <tr key={p.party} className={cn('border-t border-border', (p === from || p === to) && 'bg-muted/40')}>
+                <td className="py-1 pr-3">{p.name}{p === from ? <span className="text-muted-foreground"> · from</span> : p === to ? <span className="text-muted-foreground"> · to</span> : null}{!p.active && <span className="text-muted-foreground"> · off</span>}</td>
                 <td className="py-1 pr-3 tabular-nums">{p.wallet ? money(p.wallet.balance) : <span className="text-[var(--warn)]">{p.note}</span>}</td>
                 <td className="py-1 pr-3 tabular-nums">{p.wallet ? money(p.wallet.available) : '—'}</td>
-                <td className="py-1 tabular-nums">{p.party === 'main' ? '—' : p.open ?? '—'}</td>
+                <td className="py-1 tabular-nums">{p.open ?? '—'}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
 
-      <form className="mt-3 grid max-w-[520px] gap-2.5" onSubmit={(e) => {
+      <form className="mt-3 grid max-w-[560px] gap-2.5" onSubmit={(e) => {
         e.preventDefault();
-        if (!ready || !acc) return;
+        if (!ready || !from || !to) return;
         if (!confirm) { setConfirm({ requestId: newRequestId() }); return; }
-        const t = { from: dir === 'down' ? 'main' as const : acc.party, to: dir === 'down' ? acc.party : 'main' as const, amount: n.toFixed(2), requestId: confirm.requestId, code };
+        const t = { from: from.party, to: to.party, amount: n.toFixed(2), requestId: confirm.requestId, code };
         void run('move', 'move', () => sendTransfer(t), (a) => {
           const r = a.transfer;
           if (!r) return { ok: true, text: 'Sent.' };
           return { ok: r.status === 'done', text: r.detail || STATUS[r.status].label };
         }).then((ok) => { if (ok) { setAmount(''); reset(); } else setCode(''); });
       }}>
-        <div role="radiogroup" aria-label="direction" className={segGroup('md', 'w-fit')}>
-          <button type="button" role="radio" aria-checked={dir === 'down'} className={segItem(dir === 'down')} onClick={() => pick('down')}>
-            <ArrowDown size={13} aria-hidden /> Main → account
-          </button>
-          <button type="button" role="radio" aria-checked={dir === 'up'} className={segItem(dir === 'up')} onClick={() => pick('up')}>
-            <ArrowUp size={13} aria-hidden /> Account → main
-          </button>
-        </div>
         <div className="flex flex-wrap items-end gap-2">
-          <label className={field}>Account
-            <select aria-label="account" className="h-8 rounded-md border border-input bg-background px-2 text-[13px] text-foreground"
-              value={account ?? ''} disabled={!!confirm} onChange={(e) => { setAccount(Number(e.target.value)); reset(); }}>
+          <label className={field}>From
+            <select aria-label="from account" className={pick} value={fromId ?? ''} disabled={!!confirm}
+              onChange={(e) => { const v = Number(e.target.value); if (v === toId) setToId(fromId); setFromId(v); reset(); }}>
+              {accounts.map((a) => <option key={a.party} value={a.party}>{a.name}</option>)}
+            </select>
+          </label>
+          <Button type="button" size="sm" variant="ghost" aria-label="swap from and to" title="Swap From and To" disabled={!!confirm} onClick={swap}>
+            <ArrowLeftRight size={14} aria-hidden />
+          </Button>
+          <label className={field}>To
+            <select aria-label="to account" className={pick} value={toId ?? ''} disabled={!!confirm}
+              onChange={(e) => { const v = Number(e.target.value); if (v === fromId) setFromId(toId); setToId(v); reset(); }}>
               {accounts.map((a) => <option key={a.party} value={a.party}>{a.name}</option>)}
             </select>
           </label>
@@ -252,11 +258,12 @@ function MoveCard({ view, busy, said, run }: { view: TransferAnswer; busy: strin
         )}
         {warnOpen && (
           <p role="note" className="m-0 text-[12px] text-[var(--warn)]">
-            {acc.name} has {acc.open} open sale{acc.open === 1 ? '' : 's'}. Only free money can move, but less left over means less room for new sales and burst lots.
+            {from.name} has {from.open} open sale{from.open === 1 ? '' : 's'}. Only free money can move, but less left over means less room for new sales and burst lots.
           </p>
         )}
-        {problem && amount.trim() !== '' && <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{problem}</p>}
-        {!view.key.set && <p className="m-0 text-[12px] text-muted-foreground">{problem}</p>}
+        {problem && (amount.trim() !== '' || !view.key.set || accounts.length < 2 || from?.party === to?.party) && (
+          <p role="alert" className="m-0 text-[12px] text-[var(--down)]">{problem}</p>
+        )}
         {confirm ? (
           <div className="grid gap-2 rounded-md border border-border p-2.5">
             <p className="m-0 text-[12.5px]">Move <b>{usd(n)}</b> ({inr(usdToInr(n))}) from <b>{from?.name}</b> to <b>{to?.name}</b>? Enter your authenticator code to confirm.</p>
