@@ -205,3 +205,62 @@ test('keepSeries: looks every SERIES_EVERY_MS; a failed fill pauses the next tri
     assert.equal(await W.keepSeries(t + W.SERIES_RETRY_MS + W.SERIES_EVERY_MS, async () => []), 'nothing');
   } finally { console.error = err; }
 });
+
+// Replay speed D (owner, 23 Dec 2026): a value made only from kept reads -- a replayed day's finished board -- kept too.
+test('[critical] speed D: a value is kept only with the switch on and only when every read behind it was a kept read', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dv-'));
+  process.env.REPLAY_CACHE_DIR = dir;
+  const parts = ['2026-12-20', 1, 2, 'x'];
+  const value = { series: new Map([['P80000', { at: Float64Array.from([1, 2]), bid: Float64Array.from([Number.NaN, 0.1 + 0.2]) }]]), n: 3 };
+  try {
+    await reset([[1, 1]]);
+    const until = NOW - DC.SETTLED_MS;
+    // Switch off (the default): nothing kept, nothing read.
+    delete process.env.REPLAY_BOARD_CACHE;
+    const t0 = DC.newReadTrail();
+    await DC.marketRows(SQL, [0, 10], until, NOW, t0);
+    DC.keepDayValue('v', parts, value, t0);
+    assert.equal(DC.keptDayValue('v', parts), null);
+    assert.equal(files(dir).length, 1);
+    process.env.REPLAY_BOARD_CACHE = '1';
+    // A read of a running span behind it: never kept.
+    const t1 = DC.newReadTrail();
+    await DC.marketRows(SQL, [0, 10], until, NOW, t1);
+    await DC.marketRows(SQL, [0, 11], NOW, NOW, t1);
+    assert.equal(t1.kept, false);
+    DC.keepDayValue('v', parts, value, t1);
+    assert.equal(DC.keptDayValue('v', parts), null);
+    // Every read kept: kept, and given back exactly (maps, number columns, NaN, the last bit).
+    const t2 = DC.newReadTrail();
+    await DC.marketRows(SQL, [0, 10], until, NOW, t2);
+    assert.equal(t2.kept, true);
+    assert.ok(Number.isFinite(t2.oldest));
+    DC.keepDayValue('v', parts, value, t2);
+    const got = DC.keptDayValue<typeof value>('v', parts);
+    assert.ok(got);
+    assert.deepEqual(got, value);
+    assert.ok(Number.isNaN(got!.series.get('P80000')!.bid[0]!));
+    assert.equal(got!.series.get('P80000')!.bid[1], 0.1 + 0.2);
+    // Other parts (another day, changed code) or another name: a miss.
+    assert.equal(DC.keptDayValue('v', [...parts.slice(0, 3), 'y']), null);
+    assert.equal(DC.keptDayValue('w', parts), null);
+    // As old as its oldest read may be: past the cache's age, made again.
+    assert.equal(DC.keptDayValue('v', parts, Date.now() + 15 * DAY), null);
+    // The switch off again: not read.
+    delete process.env.REPLAY_BOARD_CACHE;
+    assert.equal(DC.keptDayValue('v', parts), null);
+  } finally { delete process.env.REPLAY_CACHE_DIR; delete process.env.REPLAY_BOARD_CACHE; }
+});
+
+test('[critical] speed D: without REPLAY_CACHE_DIR nothing is kept even with the switch on (the live API)', async () => {
+  delete process.env.REPLAY_CACHE_DIR;
+  process.env.REPLAY_BOARD_CACHE = '1';
+  try {
+    const t = DC.newReadTrail();
+    await DC.marketRows(SQL, [0, 10], NOW - DC.SETTLED_MS, NOW, t);
+    assert.equal(t.kept, false);
+    assert.equal(DC.dayValueOn(), false);
+    DC.keepDayValue('v', [1], { a: 1 }, t);
+    assert.equal(DC.keptDayValue('v', [1]), null);
+  } finally { delete process.env.REPLAY_BOARD_CACHE; }
+});

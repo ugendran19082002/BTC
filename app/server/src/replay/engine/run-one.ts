@@ -1,5 +1,5 @@
 import { rows, closePool } from '../../db/pool.js';
-import { dayCacheStats, marketRows } from './day-cache.js';
+import { dayCacheStats, dayValueStats, marketRows } from './day-cache.js';
 import { seriesRows } from './series.js';
 import { USDINR } from '../../domain/score.js';
 import { flowSkipWhy, volumeRatio, FLOW_FUNDING_MAX_AGE_MS, FLOW_LONG_MIN, type FlowReading } from '../../strategy/flow-skip.js';
@@ -140,7 +140,7 @@ async function run(job: Job): Promise<Answer> {
   });
   // The engine's own rules, how often each held a sale back or closed one (the last pass).
   // The day cache's reads (day-cache.ts): served from a file, read and kept, read live.
-  Object.assign(counts, { cacheHit: dayCacheStats.hit, cacheMiss: dayCacheStats.miss, cacheLive: dayCacheStats.live, cacheFailed: dayCacheStats.failed });
+  Object.assign(counts, { cacheHit: dayCacheStats.hit, cacheMiss: dayCacheStats.miss, cacheLive: dayCacheStats.live, cacheFailed: dayCacheStats.failed, cacheBoardHit: dayValueStats.hit, cacheBoardKept: dayValueStats.kept });
   Object.assign(counts, { moveExitOiSkip: eng.studyMvSkipHits.n, slowExit: eng.studySlowHits.n, trendGuard: eng.studyNsHits.trend, distanceSkip: eng.studyDskipStats.n, btcLevel: eng.studyLevelHits.n, btcLevelMoved: eng.studyLevelHits.moved });
   const skips: ReplaySkips = { taken: trades.length, swaps: trades.filter((t) => t.reason === 'swap-cap' || t.reason === 'swap-every').length, byReason };
   return { ok: true, trades, book: q10 ? '10s' : '1m', notes: r.notes, ms: Date.now() - t0, counts, skips };

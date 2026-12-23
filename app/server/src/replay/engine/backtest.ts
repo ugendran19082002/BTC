@@ -1,5 +1,6 @@
 import { rows } from '../../db/pool.js';
-import { marketRows } from './day-cache.js';
+import { createHash } from 'node:crypto';
+import { dayValueOn, keepDayValue, keptDayValue, marketRows, newReadTrail } from './day-cache.js';
 import { flowSchema } from '../../market/flow.js';
 import { optionSnapshotsSchema } from '../../market/option-snapshots.js';
 import { forgetOwnMinutes, marksFetchedBy, marksWanted, optionMarksSchema } from '../../market/option-marks.js';
@@ -1503,6 +1504,17 @@ const RAW_DAYS = 45;
 // the place of the recorded ones of their timeframes (`tfs`) -- recorded setups on other timeframes kept as they are.
 let studyExtra: { tfs: readonly string[]; rows: Record<string, string | number | null>[] } | null = null;
 export function setStudyExtraSetups(x: { tfs: readonly string[]; rows: Record<string, string | number | null>[] } | null): void { studyExtra = x; raw.clear(); }
+/** A settled day's finished board as kept in the day cache (replay speed D): `rawDay`'s answer, with its 10-second row count. */
+type BoardFile = { signals: BtSignal[]; minutes: MinuteBar[]; times: Float64Array; series: Map<string, Series>; grain: BoardGrain; q10Rows: number };
+/**
+ * What a kept board is made with, as its key: the day and its switches, the constants the making reads, and the making
+ * code's own text -- a change to `rawDay`, `minuteBoard` or `prepareBoard` (or to this list) is another key, so a board made
+ * by older code is never read by newer.
+ */
+function boardFileParts(day: string, from: number, to: number, code: string, marksSeen: number): unknown[] {
+  return [1, day, from, to, code, marksSeen, !!process.env.Q10, BOARD_NEAR_MS, VOL_CANDLES, SPREAD_KEEP_MS, MINUTE_SHARE,
+    createHash('sha256').update(rawDay.toString() + minuteBoard.toString() + prepareBoard.toString() + boardFileParts.toString()).digest('hex')];
+}
 async function rawDay(day: string, now: number, marksSeen: number): Promise<RawDay> {
   // With how many of its contracts' minutes have been fetched: a day read on the five-minute record is read again when they arrive.
   const id = `${day}|marks:${marksSeen}`;
@@ -1511,25 +1523,41 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
   if (h && (h.at >= to + SETTLED_MS || now - h.at < FRESH_MS)) return h;
   type Reading = { at: string; cp: 'C' | 'P'; strike: number; spot: number | null; bid: number | null; ask: number | null; mark: number | null; delta: number | null; oi: number | null; gamma?: number | null; mark_iv?: number | null; bid_size?: number | null };
   const code = expiryCodeOf(day);
+  // Delta's minutes are used for a day only once every contract of it has been fetched: half a board would pick other strikes.
+  const wantedP = to <= now ? marksWanted(day, { from, to }) : Promise.resolve(['still running']);
+  // Replay speed D (day-cache.ts `keptDayValue`): a settled day's finished board, kept once made -- only a day whose every
+  // contract's minutes are in (`wanted` empty) and that no study setup changes; the key holds the code that makes it.
+  const keyParts = dayValueOn() && !studyExtra && to + SETTLED_MS <= Date.now() ? boardFileParts(day, from, to, code, marksSeen) : null;
+  if (keyParts && !(await wantedP).length) {
+    const got = keptDayValue<BoardFile>('replay-day-board', keyParts);
+    if (got) {
+      studyQ10Stats.rows += got.q10Rows;
+      const out: RawDay = { at: now, signals: got.signals, minutes: got.minutes, board: { times: got.times, series: got.series, all: [...got.series.values()] }, grain: got.grain };
+      for (const k of [...raw.keys()]) if (k.startsWith(`${day}|`)) raw.delete(k);
+      raw.set(id, out);
+      while (raw.size > RAW_DAYS) raw.delete(raw.keys().next().value!);
+      return out;
+    }
+  }
+  const trail = newReadTrail();
   const [sig, bars, five, own, wanted] = await Promise.all([
     // `marketRows`: in the replay's day process, kept in its day cache once settled (day-cache.ts); elsewhere a plain read.
     marketRows<Record<string, string | number | null>>(
       `SELECT method, mode, tf, dir, trigger_at, filled_at, fill_price, stop, tp1, tp2, tp3 FROM entry_setups
         WHERE filled_at IS NOT NULL AND filled_at >= $1 AND filled_at < $2 AND first_seen >= $3 AND fill_price IS NOT NULL
-        ORDER BY filled_at`, [Math.floor(from / 1_000), Math.floor(to / 1_000), from - 5 * 86_400_000], to),
+        ORDER BY filled_at`, [Math.floor(from / 1_000), Math.floor(to / 1_000), from - 5 * 86_400_000], to, undefined, trail),
     marketRows<{ at: string; high: number; low: number; vwap: number }>(
       // From two hours before the day: the volatility at its first signals is read from the candles behind them.
-      'SELECT at, high, low, vwap FROM trade_flow_1m WHERE at >= $1 AND at < $2 AND high IS NOT NULL AND low IS NOT NULL AND vwap IS NOT NULL ORDER BY at', [from - VOL_CANDLES * 900_000, to], to),
-    marketRows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi, gamma, mark_iv, bid_size, ask_size FROM option_snapshots WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to], to),
-    marketRows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi, gamma, mark_iv, bid_size, ask_size FROM option_snapshots_1m WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to], to),
-    // Delta's minutes are used for a day only once every contract of it has been fetched: half a board would pick other strikes.
-    to <= now ? marksWanted(day, { from, to }) : Promise.resolve(['still running']),
+      'SELECT at, high, low, vwap FROM trade_flow_1m WHERE at >= $1 AND at < $2 AND high IS NOT NULL AND low IS NOT NULL AND vwap IS NOT NULL ORDER BY at', [from - VOL_CANDLES * 900_000, to], to, undefined, trail),
+    marketRows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi, gamma, mark_iv, bid_size, ask_size FROM option_snapshots WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to], to, undefined, trail),
+    marketRows<Reading>('SELECT at, cp, strike, spot, bid, ask, mark, delta, oi, gamma, mark_iv, bid_size, ask_size FROM option_snapshots_1m WHERE expiry = $1 AND at >= $2 AND at <= $3 ORDER BY at', [code, from - BOARD_NEAR_MS, to], to, undefined, trail),
+    wantedP,
   ]);
   // A contract's minutes as one line of text each -- "time:mark,time:mark" -- not a row a minute: a hundred thousand rows a day is mostly the cost of carrying them.
   const marks = wanted.length ? [] : await marketRows<{ symbol: string; xs: string }>(
     `SELECT m.symbol, string_agg(m.at::text || ':' || m.open::text, ',' ORDER BY m.at) AS xs
        FROM option_marks_fetched f JOIN option_marks_1m m ON m.symbol = f.symbol
-      WHERE f.expiry = $1 AND m.at >= $2 AND m.at <= $3 GROUP BY m.symbol`, [code, from - BOARD_NEAR_MS, to], to);
+      WHERE f.expiry = $1 AND m.at >= $2 AND m.at <= $3 GROUP BY m.symbol`, [code, from - BOARD_NEAR_MS, to], to, undefined, trail);
   const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
   const sigAll = !studyExtra ? sig : [
     ...sig.filter((x) => !(x.mode === 'single' && studyExtra!.tfs.includes(String(x.tf))) && !(x.mode === 'mtf' && studyExtra!.tfs.includes('mtf'))),
@@ -1552,10 +1580,11 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
   }
   // STUDY (9 Dec): Q10=1 adds the desk's 10-second book (option_quotes_10s) for this expiry; the 1-minute row at the same time gives way.
   let ownRows = own.map(reading);
+  let q10Rows = 0;
   if (process.env.Q10) {
     const q = await marketRows<{ symbol: string; xs: string }>(
       `SELECT symbol, string_agg(concat_ws(':', at, coalesce(bid::text,''), coalesce(ask::text,''), coalesce(mark::text,''), coalesce(delta::text,''), coalesce(spot::text,''), coalesce(bid_size::text,'')), ',' ORDER BY at) AS xs
-         FROM option_quotes_10s WHERE symbol LIKE $1 AND at >= $2 AND at <= $3 GROUP BY symbol`, ['%-' + code, from - BOARD_NEAR_MS, to], to);
+         FROM option_quotes_10s WHERE symbol LIKE $1 AND at >= $2 AND at <= $3 GROUP BY symbol`, ['%-' + code, from - BOARD_NEAR_MS, to], to, undefined, trail);
     const nf = (s: string | undefined) => (s === undefined || s === '' ? null : Number(s));
     const ownBy = new Map<string, BoardRow[]>();
     for (const r of ownRows) { const k = `${r.cp}${r.strike}`; const xs = ownBy.get(k); if (xs) xs.push(r); else ownBy.set(k, [r]); }
@@ -1574,9 +1603,14 @@ async function rawDay(day: string, now: number, marksSeen: number): Promise<RawD
     }
     ownRows = [...ownRows.filter((r) => !tenKeys.has(`${r.cp}${r.strike}|${r.at}`)), ...ten];
     studyQ10Stats.rows += ten.length;
+    q10Rows = ten.length;
   }
   const priced = minuteBoard({ five: five.map(reading), own: ownRows, marks: minuteMarks });
   const out: RawDay = { at: now, signals, minutes, board: prepareBoard(priced.board), grain: priced.grain };
+  if (keyParts && !wanted.length) {
+    const file: BoardFile = { signals, minutes, times: out.board.times, series: out.board.series, grain: out.grain, q10Rows };
+    keepDayValue('replay-day-board', keyParts, file, trail);
+  }
   for (const k of [...raw.keys()]) if (k.startsWith(`${day}|`)) raw.delete(k);
   raw.set(id, out);
   while (raw.size > RAW_DAYS) raw.delete(raw.keys().next().value!);

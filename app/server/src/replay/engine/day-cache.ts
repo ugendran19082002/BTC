@@ -44,17 +44,21 @@ const fileOf = (dir: string, key: string) => join(dir, key.slice(0, 2), `${key}.
  * The rows of one market read: from the cache folder when kept and fresh, else from the database (and kept, when the span
  * is settled). `until`: the latest moment (epoch ms) the read covers.
  */
-export async function marketRows<R extends Record<string, unknown>>(sql: string, params: readonly Param[], until: number, now = Date.now()): Promise<R[]> {
+export async function marketRows<R extends Record<string, unknown>>(sql: string, params: readonly Param[], until: number, now = Date.now(), trail?: ReadTrail): Promise<R[]> {
   const dir = dirOf();
-  if (!dir) return rows<R>(sql, params);
-  if (!(Number.isFinite(until) && until + SETTLED_MS <= now)) { dayCacheStats.live++; return rows<R>(sql, params); }
+  if (!dir) { if (trail) trail.kept = false; return rows<R>(sql, params); }
+  if (!(Number.isFinite(until) && until + SETTLED_MS <= now)) { dayCacheStats.live++; if (trail) trail.kept = false; return rows<R>(sql, params); }
   const t0 = Date.now();
   const key = cacheKey(sql, params), file = fileOf(dir, key);
   try {
     const st = statSync(file);
     if (now - st.mtimeMs <= maxAgeMs()) {
       const got = deserialize(zstdDecompressSync(readFileSync(file))) as { sql: string; rows: R[] };
-      if (got && got.sql === sql && Array.isArray(got.rows)) { dayCacheStats.hit++; dayCacheStats.ms += Date.now() - t0; return got.rows; }
+      if (got && got.sql === sql && Array.isArray(got.rows)) {
+        dayCacheStats.hit++; dayCacheStats.ms += Date.now() - t0;
+        if (trail) trail.oldest = Math.min(trail.oldest, st.mtimeMs);
+        return got.rows;
+      }
     }
   } catch { /* not kept yet, or unreadable: read it */ }
   const out = await rows<R>(sql, params);
@@ -64,8 +68,54 @@ export async function marketRows<R extends Record<string, unknown>>(sql: string,
     const tmp = `${file}.${process.pid}.tmp`;
     writeFileSync(tmp, zstdCompressSync(serialize({ sql, rows: out }), { params: { [zc.ZSTD_c_compressionLevel]: 3 } }));
     renameSync(tmp, file);
-  } catch { dayCacheStats.failed++; }
+    if (trail) trail.oldest = Math.min(trail.oldest, statSync(file).mtimeMs);
+  } catch { dayCacheStats.failed++; if (trail) trail.kept = false; }
   return out;
+}
+
+/**
+ * Replay speed D (owner, 23 Dec 2026): a value made only from kept reads -- a replayed day's finished board -- kept too, so
+ * the next account and every later run of that day skip the unpacking as well as the reads. The rules make it the same
+ * value the reads would make again:
+ *  - `ReadTrail`: what the reads behind it were served from. Kept only when every one of them was a kept, settled read
+ *    (`kept`), and only as long as the oldest of them would itself be (`oldest`, its file's time): when a read's file
+ *    expires and is read again, the value made from it is made again too.
+ *  - The key is the value's name and everything it was made with (the caller's `parts`: the day, the switches, and the
+ *    code that makes it), so another day, another switch or changed code is another key.
+ *  - Off unless `REPLAY_BOARD_CACHE=1` (and `REPLAY_CACHE_DIR` set). Any trouble with a file is the value made as before.
+ */
+export type ReadTrail = { oldest: number; kept: boolean };
+export const newReadTrail = (): ReadTrail => ({ oldest: Number.POSITIVE_INFINITY, kept: true });
+export const dayValueOn = (): boolean => !!dirOf() && process.env.REPLAY_BOARD_CACHE === '1';
+export const dayValueStats = { hit: 0, kept: 0, failed: 0 };
+
+const valueKeyOf = (name: string, parts: unknown): string =>
+  createHash('sha256').update(JSON.stringify(['value', DAY_CACHE_VERSION, name, parts])).digest('hex');
+
+/** A kept value, or null: not kept, too old (its oldest read would be read again), or unreadable. */
+export function keptDayValue<T>(name: string, parts: unknown, now = Date.now()): T | null {
+  const dir = dirOf();
+  if (!dir || !dayValueOn()) return null;
+  const key = valueKeyOf(name, parts), file = fileOf(dir, key), want = JSON.stringify(parts);
+  try {
+    const got = deserialize(zstdDecompressSync(readFileSync(file))) as { name: string; parts: string; born: number; value: T };
+    if (got && got.name === name && got.parts === want && Number.isFinite(got.born) && now - got.born <= maxAgeMs()) { dayValueStats.hit++; return got.value; }
+  } catch { /* not kept yet, or unreadable */ }
+  return null;
+}
+
+/** Keeps a value made from `trail`'s reads -- only when every one of them was a kept read. */
+export function keepDayValue(name: string, parts: unknown, value: unknown, trail: ReadTrail): void {
+  const dir = dirOf();
+  if (!dir || !dayValueOn() || !trail.kept || !Number.isFinite(trail.oldest)) return;
+  const key = valueKeyOf(name, parts), file = fileOf(dir, key);
+  try {
+    mkdirSync(join(dir, key.slice(0, 2)), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    writeFileSync(tmp, zstdCompressSync(serialize({ name, parts: JSON.stringify(parts), born: trail.oldest, value }), { params: { [zc.ZSTD_c_compressionLevel]: 3 } }));
+    renameSync(tmp, file);
+    dayValueStats.kept++;
+  } catch { dayValueStats.failed++; }
 }
 
 /** The cache folder kept to its size and age: expired files and, past the size, the oldest; also any half-written file. */
