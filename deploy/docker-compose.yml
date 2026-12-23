@@ -257,6 +257,12 @@ services:
       DB_READONLY_PASSWORD: ${DB_READONLY_PASSWORD:-}
       NODE_OPTIONS: --max-old-space-size=512
       REPLAY_CHILD_HEAP_MB: "4300"
+      # The day cache (23 Dec 2026, "replay speed"): each settled day's market reads kept in a file, so the next account
+      # and the next run read the file and not the desk's database (engine/day-cache.ts). Kept under 12 GB, 14 days a file.
+      REPLAY_CACHE_DIR: /srv/replay-cache
+      REPLAY_CACHE_MAX_GB: "12"
+    volumes:
+      - replay-cache:/srv/replay-cache
     read_only: true
     tmpfs:
       - /tmp:size=64m
@@ -301,3 +307,5 @@ volumes:
   logs:
   # PostgreSQL's data directory
   pgdata:
+  # the replay worker's day cache (rebuilt from the database if lost)
+  replay-cache:

@@ -187,6 +187,13 @@ for i in $(seq 1 30); do
     echo
     say "front end: http://${DESK_HOST}:${WEB_PORT}/"
     tag_latest "$TAG"
+    # The replay worker, as deploy.sh does it (23 Dec 2026: the fast deploy left it on the old build): restarted on the
+    # new build only if it is running now, before the prune. It never trades; a run it was in is queued again.
+    if [[ -n "$($COMPOSE --profile replay ps -q replay-worker 2>/dev/null)" ]]; then
+      say "restarting the replay worker on ${TAG}"
+      $COMPOSE --profile replay up -d --no-deps --no-build replay-worker \
+        || printf '\033[33m==>\033[0m the replay worker did not restart; the desk is fine -- restart it by hand\n' >&2
+    fi
     if [[ $PRUNE -eq 1 ]]; then prune_images; fi
     say "fast deployment complete!"
     exit 0

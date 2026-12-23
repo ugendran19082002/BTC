@@ -131,12 +131,15 @@ export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => 
   await finishRun(run.id, errors.length ? `${errors.length} of ${run.work.length} account-days failed: ${errors.slice(0, 3).join('; ')}` : null, now());
 }
 
-/** After a failed fill, the next try waits this long: a day too slow to fill is not read again every 15 seconds. */
+/** How often the worker looks for a series day to fill; after a failed fill, the longer wait, so a day too slow to fill
+ *  is not read again and again. */
+export const SERIES_EVERY_MS = 5 * 60_000;
 export const SERIES_RETRY_MS = 10 * 60_000;
 let seriesPausedUntil = 0;
 /** The replay's daily series kept up to date (engine/series.ts); a failure is logged and tried again after a pause. */
 export async function keepSeries(t = Date.now(), fill = fillSeries): Promise<'filled' | 'nothing' | 'paused' | 'failed'> {
   if (t < seriesPausedUntil) return 'paused';
+  seriesPausedUntil = t + SERIES_EVERY_MS;
   try {
     await replaySchema();
     const done = await fill(t);

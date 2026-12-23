@@ -190,7 +190,7 @@ test('fillSeries: the day just over at any hour (after 15 minutes), older days o
   assert.ok(d20.every((r) => r.rows > 0));
 });
 
-test('keepSeries: a failed fill pauses the next tries for SERIES_RETRY_MS, then tries again', async () => {
+test('keepSeries: looks every SERIES_EVERY_MS; a failed fill pauses the next tries for SERIES_RETRY_MS, then tries again', async () => {
   let calls = 0;
   const boom = async () => { calls++; throw new Error('statement timeout'); };
   const t = Date.parse('2026-12-23T13:00:00Z');
@@ -201,5 +201,7 @@ test('keepSeries: a failed fill pauses the next tries for SERIES_RETRY_MS, then 
     assert.equal(await W.keepSeries(t + W.SERIES_RETRY_MS - 1, boom), 'paused');
     assert.equal(calls, 1);
     assert.equal(await W.keepSeries(t + W.SERIES_RETRY_MS, async () => []), 'nothing');
+    assert.equal(await W.keepSeries(t + W.SERIES_RETRY_MS + W.SERIES_EVERY_MS - 1, async () => []), 'paused');
+    assert.equal(await W.keepSeries(t + W.SERIES_RETRY_MS + W.SERIES_EVERY_MS, async () => []), 'nothing');
   } finally { console.error = err; }
 });
