@@ -3,7 +3,7 @@ import { ErrorLogPanel } from '@/components/layout/ErrorLogPanel';
 import { TelegramLogCard } from '@/components/desk/TelegramLogCard';
 import { DeskMetricsCard } from '@/components/desk/DeskMetricsCard';
 import { AccountsPanel } from '@/components/accounts/AccountsPanel';
-import { AccountTransferPanel, TransferKeyCard } from '@/components/accounts/AccountTransferPanel';
+import { AccountTransferPanel } from '@/components/accounts/AccountTransferPanel';
 import { MethodUpdatesLog } from '@/components/strategy/MethodUpdatesLog';
 import { usePersisted } from '@/hooks/usePersisted';
 import { segGroup, segItem } from '@/components/ui/segment';
@@ -14,7 +14,7 @@ import { segGroup, segItem } from '@/components/ui/segment';
  * and two cards at the foot of Settings -- and Settings itself went on 4 Oct
  * 2026, so they are tabs here. Beside them since 5 Oct 2026, the broker accounts:
  * whose API key the desk trades with. Since 16 Oct 2026, every change to the signal strategies' methods.
- * Since 23 Dec 2026, Account transfer: money between the main Delta account and one account, either way.
+ * Since 23 Dec 2026, Account transfer: money from one account to another.
  */
 const LOG_TABS = [
   { id: 'errors', label: 'Errors', Icon: AlertTriangle },
@@ -41,9 +41,7 @@ export function LogsPanel() {
           </button>
         ))}
       </div>
-      {tab === 'errors' ? <ErrorLogPanel /> : tab === 'telegram' ? <TelegramLogCard /> : tab === 'methods' ? <MethodUpdatesLog /> : tab === 'speed' ? <DeskMetricsCard /> : tab === 'transfer' ? <AccountTransferPanel /> : (
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3"><AccountsPanel /><TransferKeyCard /></div>
-      )}
+      {tab === 'errors' ? <ErrorLogPanel /> : tab === 'telegram' ? <TelegramLogCard /> : tab === 'methods' ? <MethodUpdatesLog /> : tab === 'speed' ? <DeskMetricsCard /> : tab === 'transfer' ? <AccountTransferPanel /> : <AccountsPanel />}
     </div>
   );
 }
