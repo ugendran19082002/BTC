@@ -129,21 +129,3 @@ export type BurstReplay = {
   days: BurstDay[]; totals: BurstSum;
 };
 export const getReplayBurst = (r: Range, account: number | null, w: With = 'now') => json<BurstReplay>(`/api/replay/burst?${q(r, account, { with: w })}`);
-
-/**
- * Burst sells in the replay (17 Dec 2026): from the same replayed stops, with today's burst-sell setting (switched on for
- * the desk or not). One record per account sold (`open`: not bought back yet), or one with no account for a burst not sold.
- */
-export type BurstSellReplayRow = {
-  account: number | null; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; sellAt: number; hits: number;
-  flow: number; blow: number | null; move4h: number | null; vol: number | null; move15?: number | null; iv?: number | null;
-  status: 'sold' | 'open' | 'skipped'; skipWhy: string | null;
-  strike: number | null; delta: number | null; lots: number; leverage: number; marginInr: number;
-  entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null; netInr: number; chargesInr: number;
-};
-export type BurstSellSum = { net: number; loss: number; bursts: number; sales: number; wins: number; open: number; skipped: number };
-export type BurstSellReplay = {
-  from: string; to: string; account: number | null; with: With; accounts: number[]; setting: { on: boolean; delta: number; leverage: number; lots: number };
-  days: (BurstSellSum & { day: string; counted: number[]; book: '10s' | '1m' | null; rows: BurstSellReplayRow[] })[]; totals: BurstSellSum;
-};
-export const getReplayBurstSell = (r: Range, account: number | null, w: With = 'now') => json<BurstSellReplay>(`/api/replay/burst-sell?${q(r, account, { with: w })}`);

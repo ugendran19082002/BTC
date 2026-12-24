@@ -5,7 +5,7 @@ import { clock, signedInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 /**
- * What the burst buy's and the burst sell's screens share (17 Dec 2026, owner: "burst buy and sell menu screen upgrade,
+ * The burst buy screen's parts (built 17 Dec 2026 for the buy and the sell; the sell was removed 24 Dec 2026; owner: "burst buy and sell menu screen upgrade,
  * responsive, user friendly"): a section with its heading, the figures at the top, the hits as bars, a figure's box, the
  * accounts, lots by time, the days and the save bar. On a narrow screen the wide tables are cards (`useNarrow`).
  */

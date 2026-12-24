@@ -1,4 +1,4 @@
-import { Activity, MoveHorizontal, ArrowDownUp, Bell, BookOpen, Bot, Calculator, CalendarRange, Gauge, Landmark, LineChart, ListChecks, ListOrdered, Settings, TrendingDown, Zap } from 'lucide-react';
+import { Activity, MoveHorizontal, ArrowDownUp, Bell, BookOpen, Bot, Calculator, CalendarRange, Gauge, Landmark, LineChart, ListChecks, ListOrdered, Settings, Zap } from 'lucide-react';
 import { usePhone, type Sub } from '@/components/mobile/phone-context';
 import { Panel, ListButton } from '@/components/mobile/parts';
 import { phoneAlerts } from '@/lib/phone-alerts';
@@ -18,7 +18,6 @@ const ITEMS: { sub: Sub; label: string; hint: string; icon: typeof Bell }[] = [
   { sub: 'market', label: 'Market', hint: 'BTC perp, funding, the next expiry', icon: LineChart },
   { sub: 'strategies', label: 'Strategies', hint: 'Today\'s runs and signals', icon: Bot },
   { sub: 'burst', label: 'Burst buy', hint: 'Hits now and every account\'s buys (to read; set on the desktop)', icon: Zap },
-  { sub: 'burst-sell', label: 'Burst sell', hint: 'Sales at a burst, and the margin each account needs (to read; set on the desktop)', icon: TrendingDown },
   { sub: 'lots', label: 'Calculator', hint: 'Margin, buffer and loss days at 1 to 5 lots (nothing is changed)', icon: Calculator },
   { sub: 'method-log', label: 'Method updates', hint: 'Each change to a strategy\'s methods: daily or by hand', icon: ListChecks },
   { sub: 'alerts', label: 'Alerts', hint: 'What needs a look, Telegram\'s log', icon: Bell },
@@ -26,7 +25,7 @@ const ITEMS: { sub: Sub; label: string; hint: string; icon: typeof Bell }[] = [
 ];
 
 export const SUB_TITLE: Record<Sub, string> = {
-  orders: 'Orders', history: 'Trade history', pairs: 'Signal pairs', report: 'Market report', price: 'Price change', distance: 'Distance change', pressure: 'Pressure', account: 'Account', market: 'Market', strategies: 'Strategies', 'method-log': 'Method updates', ledger: 'Ledger', alerts: 'Alerts', settings: 'Status', burst: 'Burst buy', 'burst-sell': 'Burst sell', lots: 'Calculator',
+  orders: 'Orders', history: 'Trade history', pairs: 'Signal pairs', report: 'Market report', price: 'Price change', distance: 'Distance change', pressure: 'Pressure', account: 'Account', market: 'Market', strategies: 'Strategies', 'method-log': 'Method updates', ledger: 'Ledger', alerts: 'Alerts', settings: 'Status', burst: 'Burst buy', lots: 'Calculator',
 };
 
 /** `orders`: today's count, as it stood under the Orders tab before the screen moved here. */

@@ -12,11 +12,11 @@ import type { TradeStatus } from '@/types/trade';
 
 /** The bottom bar's screens. Orders is the first line of More since 19 Dec 2026 (owner: "orders menu into the More menu"). */
 export type Tab = 'home' | 'pnl' | 'positions' | 'history' | 'more';
-export type Sub = 'orders' | 'history' | 'pairs' | 'report' | 'price' | 'distance' | 'pressure' | 'account' | 'market' | 'strategies' | 'method-log' | 'ledger' | 'alerts' | 'settings' | 'burst' | 'burst-sell' | 'lots';
+export type Sub = 'orders' | 'history' | 'pairs' | 'report' | 'price' | 'distance' | 'pressure' | 'account' | 'market' | 'strategies' | 'method-log' | 'ledger' | 'alerts' | 'settings' | 'burst' | 'lots';
 export type Route = { tab: Tab; sub: Sub | null; trade: string | null };
 
 export const TABS: readonly Tab[] = ['home', 'pnl', 'positions', 'history', 'more'];
-export const SUBS: readonly Sub[] = ['orders', 'history', 'pairs', 'report', 'price', 'distance', 'pressure', 'account', 'market', 'strategies', 'method-log', 'ledger', 'alerts', 'settings', 'burst', 'burst-sell', 'lots'];
+export const SUBS: readonly Sub[] = ['orders', 'history', 'pairs', 'report', 'price', 'distance', 'pressure', 'account', 'market', 'strategies', 'method-log', 'ledger', 'alerts', 'settings', 'burst', 'lots'];
 
 /** The route in a URL's query: `?tab=history`, `?tab=more&sub=account`, `?trade=<id>` (the Telegram link). */
 export function routeOf(search: string): Route {

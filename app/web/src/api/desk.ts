@@ -482,37 +482,3 @@ export type BurstBuyView = {
 export const getBurstBuy = (days = 1) => json<BurstBuyView>(`/api/desk/burst-buy?days=${days}`);
 /** `applied`: the open buys that took the new exits (24 Dec 2026); missing from an older server. */
 export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting; applied?: number }>('/api/desk/burst-buy', setting);
-
-/**
- * The burst sell (17 Dec 2026, server strategy/burst-sell.ts and trading/burst-sell.ts): at a burst of its own trigger
- * (`hits` on one side within `windowMin` minutes) and checks, the OTHER side's deep option is sold, on every account, at
- * the leverage given -- paper or live. `accounts` in the answer: each running account's free balance as its desk last read it.
- */
-export type BurstSellSetting = {
-  on: boolean; mode: 'paper' | 'live'; hits: number; windowMin: number; rearmMin: number;
-  /** Its own checks, as the burst buy's; each null: off. */
-  flowMax: number | null; blowMax: number | null; volMax: number | null; moveMax: number | null; move15Max: number | null; ivMax: number | null; delta: number; deltaElse?: number | null; deltaElse2?: number | null; leverage: number; lots: number; accounts?: number[] | null;
-  /** The most sales an account holds at once, and makes a day; missing or null: no limit. */
-  maxOpen?: number | null; maxPerDay?: number | null;
-  stopPct: number; costAfterPct: number | null; trail: { afterPct: number; overLowPct: number } | null; targetPct: number | null;
-  sizeByTime?: { until: string | null; pct: number }[] | null; firstEntry?: string | null; lastEntry: string;
-};
-export type BurstSellRow = {
-  /** 0: its own trigger (17 Dec 2026 on); 1 or 2: the burst buy's rule it followed before. */
-  id: number; mode: 'paper' | 'live'; tradeId: string | null; account: number | null; ruleNo: number; burst: 'CE' | 'PE'; side: 'CE' | 'PE'; triggerAt: number; hits: number;
-  flow: number | null; blow: number | null; move4h: number | null; vol: number | null; move15?: number | null; iv?: number | null;
-  status: 'open' | 'closing' | 'closed' | 'skipped'; skipWhy: string | null; symbol: string | null; strike: number | null; delta: number | null; lots: number | null;
-  leverage: number | null; marginInr: number | null; entryAt: number | null; entry: number | null; liq: number | null; low: number | null; stopNow: number | null;
-  exitAt: number | null; exit: number | null; exitWhy: string | null; grossInr: number | null; chargesInr: number | null; netInr: number | null;
-  askNow: number | null; openNetInr: number | null;
-};
-export type BurstSellView = {
-  setting: BurstSellSetting;
-  /** `trigger`: the hits now on its own trigger; null when not watching. */
-  reading: { at: number; spot: number | null; watching: boolean; trigger: { need: number; windowMin: number; hits: { CE: number; PE: number }; lastTrigger: { CE: number | null; PE: number | null } } | null };
-  accounts: { id: number; freeUsd: number | null }[]; usdInr: number;
-  days: number; sales: BurstSellRow[];
-  totals: { bursts: number; sales: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number; marginInr: number };
-};
-export const getBurstSell = (days = 1) => json<BurstSellView>(`/api/desk/burst-sell?days=${days}`);
-export const saveBurstSell = (setting: BurstSellSetting) => post<{ ok: true; setting: BurstSellSetting }>('/api/desk/burst-sell', setting);

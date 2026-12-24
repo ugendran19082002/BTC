@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { History, Maximize2, Minimize2, Play, RotateCcw, Square } from 'lucide-react';
 import {
-  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCalendar, getCompare, getReplayBurst, getReplayBurstSell, getRuns, getSaved, getTimeline, getTrades, labelSaved,
-  type BurstReplay, type BurstSellReplay, type CalendarMarks, type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
+  EXIT_KINDS, EXIT_LABEL, askRun, cancelRun, getCalendar, getCompare, getReplayBurst, getRuns, getSaved, getTimeline, getTrades, labelSaved,
+  type BurstReplay, type CalendarMarks, type Compare, type CompareDay, type DayState, type DaySummary, type ExitKind, type Range, type ReplayRun, type ReplayTrade, type Runs as RunsAnswer,
   type SavedReplay, type SettingChange, type SettingDiff, type With,
 } from '@/api/replay';
 import { DateRangePicker, describeRange, istToday, presetOf, presetRange } from '@/components/ui/date-range-picker';
 import { usePersisted } from '@/hooks/usePersisted';
 import { SignalsTable } from './ReplaySignals';
-import { BurstRows, BurstSummary, SellRows, SellSummary } from './ReplayBurst';
+import { BurstRows, BurstSummary } from './ReplayBurst';
 import { TradeCard, useNarrow } from '@/components/trade/burst-parts';
 import { ALL_OPEN, Empty, FoldAll, Panel, PanelFolds, When, type FoldState } from '@/components/mobile/parts';
 import { clock, inr, signedInr } from '@/lib/format';
@@ -22,7 +22,7 @@ import { segGroup, segItem } from '@/components/ui/segment';
  * else the 1-minute" -- and the same day "more user friendly": the totals as tiles, each kind of exit a card that opens
  * its trades, the two sides' trades matched (in both / real only / replay only), the setting changes grouped and in
  * words, and the replay button always on top. Since 17 Dec 2026 (owner: "replay menu screen upgrade user friendly, window
- * responsive") the parts fold and have quick links, the burst buys and burst sells each have a switch, and on a narrow
+ * responsive") the parts fold and have quick links, the burst buys have a switch (the burst sell was removed 24 Dec 2026), and on a narrow
  * window every wide table is a list of cards.
  *
  * The replay side is worked out by the replay worker -- each night after the session, by the button here, or the
@@ -1012,10 +1012,6 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const [burstOn, setBurstOn] = usePersisted<boolean>('replay-burst', false);
   const [burst, setBurst] = useState<BurstReplay | null>(null);
   const [burstError, setBurstError] = useState<string | null>(null);
-  // Burst sells (owner, 17 Dec 2026: "replay screen add sell burst enable button"): the same, with today's burst-sell setting.
-  const [sellOn, setSellOn] = usePersisted<boolean>('replay-burst-sell', false);
-  const [sell, setSell] = useState<BurstSellReplay | null>(null);
-  const [sellError, setSellError] = useState<string | null>(null);
   const narrow = useNarrow();
   const [folds, setFolds] = usePersisted<FoldState>('replay-folds', ALL_OPEN);
   /** The part of the screen last jumped to: marked in the pill bar. */
@@ -1044,10 +1040,8 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
     getCalendar(account, w).then((x) => { if (live) setMarks(x.marks); }, () => undefined);
     setBurst(null); setBurstError(null);
     if (burstOn) getReplayBurst(range, account, w).then((x) => { if (live) setBurst(x); }, (e: Error) => { if (live) setBurstError(e.message); });
-    setSell(null); setSellError(null);
-    if (sellOn) getReplayBurstSell(range, account, w).then((x) => { if (live) setSell(x); }, (e: Error) => { if (live) setSellError(e.message); });
     return () => { live = false; };
-  }, [range.from, range.to, account, w, burstOn, sellOn]);
+  }, [range.from, range.to, account, w, burstOn]);
   useEffect(() => load(), [load]);
   /** A quick link: the part opened if it is folded, and brought to the top. */
   const jump = (id: string, key: string) => {
@@ -1094,10 +1088,8 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
   const dayRow = day ? data?.days.find((d) => d.day === day) ?? null : null;
   const burstOf = (d: string) => (burstOn ? burst?.days.find((x) => x.day === d) ?? null : null);
   const burstDay = dayRow ? burstOf(dayRow.day) : null;
-  const sellOf = (d: string) => (sellOn ? sell?.days.find((x) => x.day === d) ?? null : null);
-  const sellDay = dayRow ? sellOf(dayRow.day) : null;
-  const addedOn = (d: string) => (burstOf(d)?.net ?? 0) + (sellOf(d)?.net ?? 0);
-  const adds = [burstOn && 'burst buys', sellOn && 'burst sells'].filter(Boolean).join(' and ');
+  const addedOn = (d: string) => burstOf(d)?.net ?? 0;
+  const adds = burstOn ? 'burst buys' : '';
   const t = data?.totals;
   const plan = data?.plan;
   // Every account-day of the range up to today: what "Replay all again" runs.
@@ -1156,7 +1148,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
           <div className="grid gap-1 text-[11.5px] text-muted-foreground">
             <span className="flex items-center gap-1.5 text-[12px] font-medium text-foreground"><span aria-hidden="true" className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-muted text-[10.5px] font-semibold text-muted-foreground">3</span>Add to the replay</span>
             <div className="flex flex-wrap gap-2">
-              {([['Burst buys', burstOn, setBurstOn, "Add the burst buys (today's burst-buy settings) to the replay"], ['Burst sells', sellOn, setSellOn, "Add the burst sells (today's burst-sell setting, on or off on the desk) to the replay"]] as const).map(([name, on, set, title]) => (
+              {([['Burst buys', burstOn, setBurstOn, "Add the burst buys (today's burst-buy settings) to the replay"]] as const).map(([name, on, set, title]) => (
                 <label key={name} title={title} className={cn('inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-[12.5px] max-[760px]:flex-1 max-[760px]:justify-center', on ? 'border-[var(--accent)] bg-[var(--accent)]/10 text-foreground' : 'border-border')}>
                   <input type="checkbox" role="switch" aria-label={name} checked={on} onChange={(e) => set(e.target.checked)} />
                   {name}
@@ -1194,7 +1186,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
       </div>
       <nav aria-label="Parts of the Replay screen" className="flex flex-wrap items-center gap-2 text-[12.5px]">
         <span className={cn(segGroup('md'), 'max-w-full')}>
-        {([['result', 'Result', 'result'], ['days', 'Day by day', 'Day by day'], ['signals', 'Signals', 'signals'], ...(burstOn ? [['buys', 'Burst buys list', 'burst-buys']] : []), ...(sellOn ? [['sells', 'Burst sells list', 'burst-sells']] : []),
+        {([['result', 'Result', 'result'], ['days', 'Day by day', 'Day by day'], ['signals', 'Signals', 'signals'], ...(burstOn ? [['buys', 'Burst buys list', 'burst-buys']] : []),
           ['runs', busy ? 'Runs (running)' : 'Runs', 'Replay runs'], ['log', 'Saved replays', 'Replay log · saved by settings'], ['changes', 'Setting changes', 'changes']] as [string, string, string][]).map(([id, name, key]) => (
           <a key={id} href={`#replay-${id}`} aria-current={part === id ? 'true' : undefined} onClick={(e) => { e.preventDefault(); setPart(id); jump(id, key); }}
              className={cn(segItem(part === id), 'no-underline')}>{name}</a>
@@ -1223,12 +1215,6 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
             )}
             <Figures real={t.replayedDays > 0 ? t.realOnReplayed : t.real} replay={t.replayedDays > 0 ? t.replay : null} onOpen={openRange} />
             {burstOn && <BurstSummary burst={burst} error={burstError} replayNet={t.replayedDays > 0 ? t.replay.net : null} realNet={t.replayedDays > 0 ? t.realOnReplayed.net : null} />}
-            {sellOn && <SellSummary sell={sell} error={sellError} replayNet={t.replayedDays > 0 ? t.replay.net : null} realNet={t.replayedDays > 0 ? t.realOnReplayed.net : null} />}
-            {burstOn && sellOn && burst && sell && t.replayedDays > 0 && (
-              <p aria-label="Replay with both bursts" className="m-0 mt-2 text-[13px]">
-                Replay + burst buys + burst sells: <b className={toneCls(t.replay.net + burst.totals.net + sell.totals.net)}>{signedInr(t.replay.net + burst.totals.net + sell.totals.net)}</b> <span className="text-muted-foreground">(real {signedInr(t.realOnReplayed.net)})</span>
-              </p>
-            )}
             {t.replayedAccountDays > 0 && t.replayedAccountDays < t.accountDays && (
               <p className="m-0 mt-2 text-[12px] text-muted-foreground">
                 Like for like: both sides cover the <b className="text-foreground">{t.replayedAccountDays} of {t.accountDays}</b> account-days replayed. Real over the whole range: {signedInr(t.real.net)} on {count(t.real.trades)} trades.
@@ -1250,7 +1236,7 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
             <ul aria-label="Day by day" className="m-0 grid list-none gap-2 p-0">
               {[...data.days].reverse().map((d) => {
                 const st = STATE_BADGE[dayState(d)];
-                const b = burstOf(d.day), x = sellOf(d.day);
+                const b = burstOf(d.day);
                 return (
                   <li key={d.day}>
                     <button type="button" aria-expanded={day === d.day} onClick={() => { setDay(day === d.day ? null : d.day); setOpened(null); }}
@@ -1260,7 +1246,6 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                         <span className="flex items-center justify-between gap-1"><span className="flex items-center gap-1.5 text-muted-foreground"><Dot c={REAL_C} />Real</span><span className={toneCls(d.real.net)}>{signedInr(d.real.net)}</span></span>
                         <span className="flex items-center justify-between gap-1"><span className="flex items-center gap-1.5 text-muted-foreground"><Dot c={REPLAY_C} />Replay</span>{d.replay ? <span className={toneCls(d.replay.net)}>{signedInr(d.replay.net)}</span> : <span className="text-muted-foreground">—</span>}</span>
                         {b && d.replay && b.buys > 0 && <span className="flex justify-between gap-1"><span className="text-muted-foreground">Burst buys</span><span className={toneCls(b.net)}>{signedInr(b.net)}</span></span>}
-                        {x && d.replay && x.sales > 0 && <span className="flex justify-between gap-1"><span className="text-muted-foreground">Burst sells</span><span className={toneCls(x.net)}>{signedInr(x.net)}</span></span>}
                         <span className="flex justify-between gap-1"><span className="text-muted-foreground">Trades</span><span>{d.real.trades} / {d.replay?.trades ?? '—'}</span></span>
                         <span className="flex justify-between gap-1"><span className="text-muted-foreground">SL hits</span><span>{(d.realOnReplayed ?? d.real).byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</span></span>
                       </span>
@@ -1282,7 +1267,6 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                   <th className="py-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><Dot c={REAL_C} />Real</span></th>
                   <th className="py-2 text-right font-semibold"><span className="inline-flex items-center gap-1.5"><Dot c={REPLAY_C} />Replay</span></th>
                   {burstOn && <th className="py-2 text-right font-semibold">Burst buys</th>}
-                  {sellOn && <th className="py-2 text-right font-semibold">Burst sells</th>}
                   <th className="py-2 text-right font-semibold">Difference</th>
                   <th className="py-2 text-right font-semibold">SL real / replay</th>
                   <th className="py-2 text-left font-semibold">Notes</th>
@@ -1301,11 +1285,6 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                         const b = burstOf(d.day);
                         if (!b || !d.replay) return <span className="text-muted-foreground">—</span>;
                         return b.buys ? <><span className={toneCls(b.net)}>{signedInr(b.net)}</span> <span className="text-[11px] text-muted-foreground">{b.buys}</span></> : <span className="text-muted-foreground">0</span>;
-                      })()}</td>}
-                      {sellOn && <td className="py-2 text-right">{(() => {
-                        const b = sellOf(d.day);
-                        if (!b || !d.replay) return <span className="text-muted-foreground">—</span>;
-                        return b.sales ? <><span className={toneCls(b.net)}>{signedInr(b.net)}</span> <span className="text-[11px] text-muted-foreground">{b.sales}</span></> : <span className="text-muted-foreground">0</span>;
                       })()}</td>}
                       <td className="py-2 text-right"><DiffBadge real={(d.realOnReplayed ?? d.real).net} replay={d.replay ? d.replay.net + addedOn(d.day) : null} /></td>
                       <td className="py-2 text-right">{(d.realOnReplayed ?? d.real).byExit.sl.n} / {d.replay ? d.replay.byExit.sl.n : '—'}</td>
@@ -1345,15 +1324,6 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
                 : <BurstRows rows={burstDay.rows} names={names} />}
             </div>
           )}
-          {sellOn && (
-            <div className="mt-3">
-              <b className="mb-1.5 block text-[12.5px]">Burst sells{sellDay?.sales ? ` · ${signedInr(sellDay.net)}` : ''}</b>
-              {sellError ? <p className="m-0 text-[12.5px]">Could not work out the burst sells: {sellError}</p>
-                : !sell ? <p className="m-0 text-[12.5px] text-muted-foreground">Working out the burst sells…</p>
-                : !sellDay?.counted.length ? <p className="m-0 text-[12.5px] text-muted-foreground">Not replayed yet: no burst sells to work out.</p>
-                : <SellRows rows={sellDay.rows} names={names} />}
-            </div>
-          )}
           <div className="mt-3">
             <b className="mb-1.5 block text-[12.5px]">Signals · taken and not taken, by reason</b>
             <SignalsTable s={dayRow.signals} what={dayName(dayRow.day)} />
@@ -1365,14 +1335,6 @@ export function ReplayScreen({ account, accounts = [] }: { account: number | nul
         <div id="replay-buys" className="min-w-0 scroll-mt-2">
         <Panel foldKey="burst-buys" title={`Burst buys · ${describeRange(range)}`}>
           <BurstRows rows={burst.days.flatMap((d) => d.rows)} names={names} showDay />
-        </Panel>
-        </div>
-      )}
-
-      {sellOn && sell && sell.totals.sales + sell.totals.skipped > 0 && (
-        <div id="replay-sells" className="min-w-0 scroll-mt-2">
-        <Panel foldKey="burst-sells" title={`Burst sells · ${describeRange(range)}`}>
-          <SellRows rows={sell.days.flatMap((d) => d.rows)} names={names} showDay />
         </Panel>
         </div>
       )}

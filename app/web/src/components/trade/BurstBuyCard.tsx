@@ -19,8 +19,8 @@ export { sizeWords };
  * Every account the desk runs follows it, each buying the rows' lots; the buys of all of them are listed, by account.
  *
  * Since 17 Dec 2026 (owner: "burst buy and sell menu screen upgrade, responsive, user friendly") the figures and the hits
- * are at the top, the setting is in groups, and on a narrow screen the exit rows and the buys are cards; the parts it
- * shares with the burst sell are in burst-parts.tsx.
+ * are at the top, the setting is in groups, and on a narrow screen the exit rows and the buys are cards; its shared
+ * parts are in burst-parts.tsx (the burst sell that also used them was removed 24 Dec 2026).
  */
 type TrailUnit = BurstTrail['unit'];
 /** `accounts`: the row's accounts; null: every account. */
