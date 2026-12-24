@@ -49,7 +49,14 @@
  * or, `peak`, from `move`% over the price bought the stop `by`% under the best bid; or, `entry`, from `move`% over the price
  * bought the stop at the price bought + `by`%.
  */
-export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' | 'peak' | 'entry' };
+/**
+ * `more` (24 Dec 2026, owner: "at +60% -> stop +30% + at +80% -> stop at entry ... ui backend db"): stop to entry's further
+ * steps, each from its own `move`% over the price bought to the price bought + its `by`%. The stop is the highest any step
+ * reached gives -- a stop never comes down -- so a later step with a lower lock never moves it.
+ */
+export type BurstTrailStep = { move: number; by: number };
+export const BURST_TRAIL_STEPS_MAX = 4;
+export type BurstTrail = { move: number; by: number; unit: 'pt' | 'pct' | 'peak' | 'entry'; more?: BurstTrailStep[] };
 export type BurstLeg = {
   lots: number;
   /** +% over the price bought; null: no target. */
@@ -205,6 +212,21 @@ function legProblems(l: unknown, n: number): string[] {
     if (x.unit !== 'pt' && x.unit !== 'pct' && x.unit !== 'peak' && x.unit !== 'entry') bad.push(`Row ${n}: the trail is in points, %, % from peak or stop to entry.`);
     else if (x.unit === 'entry') {
       if (!num(x.move, 1, 1_000) || !num(x.by, 0, 1_000) || (x.by as number) >= (x.move as number)) bad.push(`Row ${n}: stop to entry starts 1% to 1,000% over the price bought, and locks 0% or more over it, less than the start.`);
+      const more = (x as { more?: unknown }).more;
+      if (more !== undefined && more !== null) {
+        if (!Array.isArray(more) || more.length > BURST_TRAIL_STEPS_MAX) bad.push(`Row ${n}: stop to entry has at most ${BURST_TRAIL_STEPS_MAX} more steps.`);
+        else {
+          let last = x.move as number;
+          for (const [k, st] of more.entries()) {
+            const m = (st as Partial<BurstTrailStep> | null)?.move, b = (st as Partial<BurstTrailStep> | null)?.by;
+            if (!num(m, 1, 1_000) || !num(b, 0, 1_000) || (b as number) >= (m as number) || (m as number) <= last) {
+              bad.push(`Row ${n}: step ${k + 2} starts higher than the step before it, 1% to 1,000% over the price bought, and locks 0% or more over it, less than its start.`);
+              break;
+            }
+            last = m as number;
+          }
+        }
+      }
     } else if (x.unit === 'peak') {
       if (!num(x.move, 1, 1_000) || !num(x.by, 1, 95)) bad.push(`Row ${n}: % from peak starts 1% to 1,000% over the price bought, and stays 1% to 95% under the best bid.`);
     } else if (!num(x.move, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000) || !num(x.by, x.unit === 'pct' ? 1 : 0.1, x.unit === 'pct' ? 1_000 : 100_000)) {
@@ -289,7 +311,7 @@ export const keptBurstBuy = (raw: BurstBuy): BurstBuy => {
     ...(Array.isArray(v.sizeByTime) ? { sizeByTime: v.sizeByTime.map((b) => ({ until: b.until, pct: b.pct })) } : {}), delta: v.delta,
     legs: v.legs.map((l) => ({
       lots: l.lots, targetPct: l.targetPct, stopPct: l.stopPct, holdMin: l.holdMin,
-      trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit } : null,
+      trail: l.trail ? { move: l.trail.move, by: l.trail.by, unit: l.trail.unit, ...(l.trail.unit === 'entry' && l.trail.more?.length ? { more: l.trail.more.map((x) => ({ move: x.move, by: x.by })) } : {}) } : null,
       ...(Array.isArray(l.accounts) ? { accounts: [...l.accounts].sort((x, y) => x - y) } : {}),
     })),
     lastEntry: v.lastEntry,
@@ -480,7 +502,12 @@ export function burstStopAt(s: Pick<BurstLeg, 'stopPct' | 'trail'>, entry: numbe
   // % from peak: from `move`% over the price bought, `by`% under the best bid -- never under the row's own stop.
   if (t.unit === 'peak') return peak >= entry * (1 + t.move / 100) - 1e-9 ? Math.max(base, peak * (1 - t.by / 100)) : base;
   // Stop to entry: from `move`% over the price bought, the price bought + `by`% -- never under the row's own stop.
-  if (t.unit === 'entry') return peak >= entry * (1 + t.move / 100) - 1e-9 ? Math.max(base, entry * (1 + t.by / 100)) : base;
+  // With more steps (24 Dec 2026): the highest lock among the steps reached.
+  if (t.unit === 'entry') {
+    let stop = base;
+    for (const st of [{ move: t.move, by: t.by }, ...(t.more ?? [])]) if (peak >= entry * (1 + st.move / 100) - 1e-9) stop = Math.max(stop, entry * (1 + st.by / 100));
+    return stop;
+  }
   const abs = (v: number) => (t.unit === 'pct' ? entry * v / 100 : v);
   const steps = Math.floor((peak - entry) / abs(t.move) + 1e-9);
   return steps > 0 ? base + steps * abs(t.by) : base;

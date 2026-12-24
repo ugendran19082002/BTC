@@ -24,7 +24,8 @@ export { sizeWords };
  */
 type TrailUnit = BurstTrail['unit'];
 /** `accounts`: the row's accounts; null: every account. */
-type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: TrailUnit; accounts: number[] | null };
+/** `move2` / `by2` (24 Dec 2026): stop to entry's second step; `rest`: any further steps the setting has, kept as they are. */
+type LegDraft = { lots: string; targetPct: string; stopPct: string; holdMin: string; move: string; by: string; unit: TrailUnit; accounts: number[] | null; move2?: string; by2?: string; rest?: { move: number; by: number }[] };
 type Draft = Record<'hits' | 'windowMin' | 'rearmMin' | 'flowMax' | 'blowMax' | 'moveMax' | 'volMax' | 'delta' | 'lastEntry', string> & { on: boolean; mode: 'paper' | 'live'; legs: LegDraft[];
   /** The 15-minute move and IV lines (17 Dec 2026); blank: not checked. Optional: a draft from before them reads as blank. */
   move15Max?: string; ivMax?: string;
@@ -44,6 +45,7 @@ const str = (n: number | null) => (n === null ? '' : String(n));
 const toLeg = (l: BurstLeg): LegDraft => ({
   lots: String(l.lots), targetPct: str(l.targetPct), stopPct: str(l.stopPct), holdMin: str(l.holdMin),
   move: str(l.trail?.move ?? null), by: str(l.trail?.by ?? null), unit: l.trail?.unit ?? 'pt', accounts: l.accounts?.length ? [...l.accounts] : null,
+  move2: str(l.trail?.more?.[0]?.move ?? null), by2: str(l.trail?.more?.[0]?.by ?? null), ...(l.trail?.more && l.trail.more.length > 1 ? { rest: l.trail.more.slice(1) } : {}),
 });
 const toDraft = (s: BurstBuySetting): Draft => ({
   on: s.on, mode: s.mode, hits: String(s.hits), windowMin: String(s.windowMin), rearmMin: String(s.rearmMin), flowMax: str(s.flowMax), blowMax: str(s.blowMax ?? null), moveMax: str(s.moveMax ?? null), volMax: str(s.volMax ?? null),
@@ -57,7 +59,7 @@ const toDraft = (s: BurstBuySetting): Draft => ({
 const LATE_AT = '16:30';
 const LATE_PCT = 30;
 const sameDraft = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
-export const NEW_ROW: LegDraft = { lots: '4', targetPct: '100', stopPct: '50', holdMin: '', move: '', by: '', unit: 'pt', accounts: null };
+export const NEW_ROW: LegDraft = { lots: '4', targetPct: '100', stopPct: '50', holdMin: '', move: '', by: '', unit: 'pt', accounts: null, move2: '', by2: '' };
 const ROWS_MAX = 6;
 
 /** The draft as a setting; null while a figure will not read (said in `why`). Blank: none (flow not checked, no target / stop / time / trail). */
@@ -103,6 +105,11 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
         // Stop to entry (22 Dec 2026): from `move`% over the price bought, the stop to that price + `by`% (blank: 0).
         const by = blank(l.by) ? 0 : n(l.by);
         if (!within(l.move, 1, 1_000) || !Number.isFinite(by) || by < 0 || by >= n(l.move)) return { setting: null, why: `${row}stop to entry starts 1% to 1,000% over the price bought and locks 0% or more over it, less than the start (blank: 0), or both blank.` };
+        // Its second step (24 Dec 2026): from a higher `move2`%, the stop to the price bought + `by2`% (blank: 0); the highest lock reached holds.
+        if (!blank(l.move2 ?? '') || !blank(l.by2 ?? '')) {
+          const by2 = blank(l.by2 ?? '') ? 0 : n(l.by2!);
+          if (!within(l.move2 ?? '', 1, 1_000) || n(l.move2!) <= n(l.move) || !Number.isFinite(by2) || by2 < 0 || by2 >= n(l.move2!)) return { setting: null, why: `${row}the second step starts higher than the first (1% to 1,000%) and locks 0% or more, less than its start (blank: 0), or both blank.` };
+        }
       } else if (l.unit === 'peak') {
         // % from peak (16 Dec 2026): starts `move`% over the price bought, then `by`% under the best bid.
         if (!within(l.move, 1, 1_000) || !within(l.by, 1, 95)) return { setting: null, why: `${row}% from peak starts 1% to 1,000% over the price bought and stays 1% to 95% under the best bid, or both blank.` };
@@ -114,7 +121,7 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
     }
     legs.push({
       lots: n(l.lots), targetPct: blank(l.targetPct) ? null : n(l.targetPct), stopPct: blank(l.stopPct) ? null : n(l.stopPct),
-      holdMin: blank(l.holdMin) ? null : n(l.holdMin), trail: trailOn ? { move: n(l.move), by: l.unit === 'entry' && blank(l.by) ? 0 : n(l.by), unit: l.unit } : null,
+      holdMin: blank(l.holdMin) ? null : n(l.holdMin), trail: trailOn ? { move: n(l.move), by: l.unit === 'entry' && blank(l.by) ? 0 : n(l.by), unit: l.unit, ...moreOf(l) } : null,
       ...(l.accounts?.length ? { accounts: [...l.accounts].sort((x, y) => x - y) } : {}),
     });
   }
@@ -133,10 +140,18 @@ export function fromDraft(d: Draft): { setting: BurstBuySetting | null; why: str
   };
 }
 
+/** Stop to entry's further steps from a row's draft: the second step, then any it had already; none for another kind of trail. */
+const moreOf = (l: LegDraft): { more?: { move: number; by: number }[] } => {
+  if (l.unit !== 'entry') return {};
+  const blank = (v: string) => v.trim() === '', n = (v: string) => Number(v);
+  const second = !blank(l.move2 ?? '') || !blank(l.by2 ?? '') ? [{ move: n(l.move2!), by: blank(l.by2 ?? '') ? 0 : n(l.by2!) }] : [];
+  const more = [...second, ...(second.length ? l.rest ?? [] : [])];
+  return more.length ? { more } : {};
+};
 const unitWord = (u: TrailUnit, v: number) => (u === 'pt' ? `${v} pt` : `${v}%`);
 /** A row's trail in words: a step trail, or % from peak. */
 const trailWords = (t: BurstTrail) =>
-  t.unit === 'entry' ? ` stop to entry${t.by ? ` +${t.by}%` : ''} from +${t.move}%` :
+  t.unit === 'entry' ? ` stop to entry${t.by ? ` +${t.by}%` : ''} from +${t.move}%${(t.more ?? []).map((s) => `, to entry${s.by ? ` +${s.by}%` : ''} from +${s.move}%`).join('')}` :
   t.unit === 'peak' ? ` trailing ${t.by}% under the best from +${t.move}%` : ` trailing ${unitWord(t.unit, t.by)} per ${unitWord(t.unit, t.move)}`;
 /** One row's exit in words; with the accounts' names, its accounts when it has its own. */
 export const legWords = (l: BurstLeg, accounts: Names = []) => {
@@ -168,10 +183,10 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
   // Each account's lots: the rows it is on (All, or chosen).
   const perAccount = accounts.map((a) => ({ name: a.name, lots: legs.filter((l) => !l.accounts || l.accounts.includes(a.id)).reduce((t, l) => t + (Number(l.lots) || 0), 0) }));
   const cell = 'px-1 py-1 text-left font-normal align-top';
-  const box = (i: number, k: Exclude<keyof LegDraft, 'unit' | 'accounts'>, label: string, hint: string, step = 1) => (
+  const box = (i: number, k: Exclude<keyof LegDraft, 'unit' | 'accounts' | 'rest'>, label: string, hint: string, step = 1, disabled = false) => (
     <input
-      type="number" inputMode="decimal" step={step} aria-label={`Row ${i + 1} ${label}`} placeholder={hint}
-      value={legs[i]![k]} onChange={(e) => set(i, { [k]: e.target.value } as Partial<LegDraft>)} className={cn(inputClass, 'min-w-[60px]')}
+      type="number" inputMode="decimal" step={step} aria-label={`Row ${i + 1} ${label}`} placeholder={hint} disabled={disabled}
+      value={legs[i]![k] ?? ''} onChange={(e) => set(i, { [k]: e.target.value } as Partial<LegDraft>)} className={cn(inputClass, 'min-w-[60px] disabled:opacity-40')}
     />
   );
   const trailIn = (i: number) => (
@@ -187,6 +202,8 @@ function Rows({ legs, accounts, onChange }: { legs: LegDraft[]; accounts: Names;
     return [
       ['Lots', box(i, 'lots', 'lots', '')], ['Target %', box(i, 'targetPct', 'target %', 'none', 5)], ['Stop %', box(i, 'stopPct', 'stop %', 'none', 5)], ['Hold min', box(i, 'holdMin', 'hold min', 'to end')],
       ['Trail in', trailIn(i)], ['Move', box(i, 'move', 'trail move', 'off', step)], ['Trail SL by', box(i, 'by', 'trail by', 'off', step)],
+      // Stop to entry's second step (24 Dec 2026); only for that kind of trail.
+      ['Then at %', box(i, 'move2', 'second step at', 'off', 5, legs[i]!.unit !== 'entry')], ['Then SL to +%', box(i, 'by2', 'second step lock', '0', 5, legs[i]!.unit !== 'entry')],
     ] as const;
   };
   const remove = (i: number) => (

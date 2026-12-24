@@ -159,6 +159,18 @@ describe('Burst buy', () => {
     expect(legWords({ lots: 5, targetPct: 100, stopPct: 50, holdMin: null, trail: null, accounts: [1, 7] }, [{ id: 1, name: 'High' }])).toBe('5 lots: +100%, −50%, to the end · on High, #7');
   });
 
+  it('[critical] stop to entry with a second step (24 Dec 2026): saved with its steps, said in words, refused when it is not higher', () => {
+    const leg = { lots: '20', targetPct: '', stopPct: '60', holdMin: '', move: '60', by: '30', unit: 'entry' as const, accounts: null, move2: '80', by2: '' };
+    const out = fromDraft({ ...draftOf(), legs: [leg] });
+    expect(out.why).toBeNull();
+    expect(out.setting!.legs[0]!.trail).toEqual({ move: 60, by: 30, unit: 'entry', more: [{ move: 80, by: 0 }] });
+    expect(legWords(out.setting!.legs[0]!)).toBe('20 lots: no target, −60% stop to entry +30% from +60%, to entry from +80%, to the end');
+    expect(fromDraft({ ...draftOf(), legs: [{ ...leg, move2: '50' }] }).why).toMatch(/second step starts higher than the first/);
+    expect(fromDraft({ ...draftOf(), legs: [{ ...leg, move2: '', by2: '' }] }).setting!.legs[0]!.trail).toEqual({ move: 60, by: 30, unit: 'entry' });
+    // Another kind of trail keeps no second step.
+    expect(fromDraft({ ...draftOf(), legs: [{ ...leg, unit: 'peak' as const, move: '100', by: '20' }] }).setting!.legs[0]!.trail).toEqual({ move: 100, by: 20, unit: 'peak' });
+  });
+
   it('[critical] the phone\'s glance: live or off, the hits now (all accounts together), the buys by account; nothing to set', async () => {
     getBurstBuy.mockResolvedValue(view({ ...OFF, on: true, mode: 'live', hits: 125, legs: [{ lots: 25, targetPct: 100, stopPct: 50, holdMin: null, trail: null }] }, [row({ account: 2 })]));
     render(<BurstBuyStatus accounts={[{ id: 2, name: 'Medium' }]} />);

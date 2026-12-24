@@ -158,6 +158,28 @@ test('[critical] stop to entry (22 Dec 2026: "price 60% reach entry level move S
   assert.deepEqual(B.keptBurstBuy({ ...rule, legs: [be], lateTrail: { at: '15:00', pct: 30 } }).legs[0].trail, { move: 60, by: 0, unit: 'entry' }, 'kept as chosen');
 });
 
+test('[critical] stop to entry with more steps (24 Dec 2026: "+60% -> stop +30% + +80% -> stop at entry"): the highest lock of the steps reached; a stop never comes down', () => {
+  const two = { lots: 20, targetPct: null, stopPct: 60, holdMin: null, trail: { move: 60, by: 30, unit: 'entry' as const, more: [{ move: 80, by: 0 }] } };
+  const near = (a: number | null, b: number) => a !== null && Math.abs(a - b) < 1e-9;
+  // Today's buy: 501.3.
+  assert.ok(near(B.burstStopAt(two, 501.3, 519), 501.3 * 0.4), 'below +60%: the 60% stop');
+  assert.ok(near(B.burstStopAt(two, 501.3, 501.3 * 1.6), 501.3 * 1.3), 'at +60%: +30% locked');
+  assert.ok(near(B.burstStopAt(two, 501.3, 501.3 * 1.8), 501.3 * 1.3), 'at +80%: the entry step is lower -- the stop stays at +30%');
+  // A ladder that does lock more: +60 -> +30, then +80 -> +50, +100 -> +70.
+  const ladder = { ...two, trail: { move: 60, by: 30, unit: 'entry' as const, more: [{ move: 80, by: 50 }, { move: 100, by: 70 }] } };
+  assert.ok(near(B.burstStopAt(ladder, 100, 179), 130));
+  assert.ok(near(B.burstStopAt(ladder, 100, 180), 150));
+  assert.ok(near(B.burstStopAt(ladder, 100, 250), 170));
+  assert.deepEqual(B.burstBuyProblems({ ...rule, legs: [two] }), []);
+  assert.deepEqual(B.burstBuyProblems({ ...rule, legs: [ladder] }), []);
+  assert.deepEqual(B.keptBurstBuy({ ...rule, legs: [two] }).legs[0].trail, { move: 60, by: 30, unit: 'entry', more: [{ move: 80, by: 0 }] }, 'kept with its steps');
+  for (const more of [[{ move: 50, by: 0 }], [{ move: 80, by: 80 }], [{ move: 80, by: 0 }, { move: 70, by: 0 }], Array.from({ length: 5 }, (_, i) => ({ move: 70 + i * 10, by: 0 }))]) {
+    assert.ok(B.burstBuyProblems({ ...rule, legs: [{ ...two, trail: { ...two.trail, more } }] }).length > 0, JSON.stringify(more));
+  }
+  // Another kind of trail keeps no steps.
+  assert.deepEqual(B.keptBurstBuy({ ...rule, legs: [{ ...two, trail: { move: 100, by: 20, unit: 'peak' as const, more: [{ move: 150, by: 10 }] } }] }).legs[0].trail, { move: 100, by: 20, unit: 'peak' });
+});
+
 test('[critical] the late trail (16 Dec 2026: "EXPIRY varikum hold pana danger"): from its time, a row still held is sold `pct`% under its best bid since then; it works beside the target, the step trail and % from peak; off by default', () => {
   const day = '2026-12-15', end = B.sessionEndOf('151226'), t = IST(day, '10:03');
   const lt = { at: '16:30', pct: 30 };
