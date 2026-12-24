@@ -336,22 +336,58 @@ export function refDistance(rowsOfSide: readonly { strike: number; delta: number
   return (Math.abs(k - lo.spot) / lo.spot) * 100;
 }
 /** Each half hour's distance (the mean of the call's and the put's), the nearest expiry still to come, keyed by the half hour's start (ms). */
-/** The first day the desk recorded the bid/ask, and each day's recorded minutes (the desk's day: 17:30 to the 17:30 expiry). */
-async function readCoverage(from: string, to: string): Promise<ReplayCoverage> {
-  const first = (await rows<{ at: string | null }>('SELECT min(at) AS at FROM option_snapshots_1m'))[0]?.at ?? null;
-  // A minute's moment placed in its desk day: 17:30 IST is the next day's start (+5:30 to IST, +6:30 to roll at 17:30).
-  const per = await marketRows<{ d: string; n: string }>(
-    `SELECT ((at + 19800000 + 23400000) / 86400000) AS d, count(DISTINCT at) AS n FROM option_snapshots_1m WHERE at >= $1 AND at < $2 GROUP BY 1`,
-    [atIst(from, '17:30') - 86_400_000, atIst(to, '17:30')], atIst(to, '17:30'));
+/**
+ * Each desk day's recorded minutes, remembered once the day is over (24 Dec 2026, server audit: the count ran over the whole
+ * range on every replay, 20,744 times by then, and spilled ~400 GB to temp files). A finished day's minutes never change, so
+ * only the days not yet remembered -- in practice today and yesterday -- are counted again. A remembered day is asked again
+ * after COVERAGE_KEEP_MS (a backfill shows by then), and a day the 90-day keep has cleared since reads 0 at once.
+ */
+const COVERAGE_KEEP_MS = 6 * 3_600_000;
+/** A day counts as over this long after its 17:30 close: the recorder's last minute is in by then. */
+const COVERAGE_SETTLED_MS = 15 * 60_000;
+const DAY_MS = 86_400_000;
+const coverageMemo = new Map<number, { n: number; at: number }>();
+export function resetCoverageMemoForTest(): void { coverageMemo.clear(); }
+/** `count(bucket, from, to)`: each day bucket's distinct minutes in [from, to); `first`: the oldest recorded minute (ms) or null. */
+export type CoverageRead = { first: () => Promise<number | null>; count: (from: number, to: number) => Promise<{ d: number; n: number }[]> };
+const bucketOf = (t: number) => Math.floor((t + IST + 23_400_000) / DAY_MS);
+
+export async function coverageDays(from: string, to: string, read: CoverageRead, now = Date.now()): Promise<ReplayCoverage> {
+  const first = await read.first();
+  const lo = atIst(from, '17:30') - DAY_MS, hi = atIst(to, '17:30');
+  const starts: number[] = [];
+  for (let t = lo; t < hi; t += DAY_MS) starts.push(t);
+  const over = (t: number) => t + DAY_MS + COVERAGE_SETTLED_MS <= now;
+  const known = (t: number) => { const m = coverageMemo.get(bucketOf(t)); return m !== undefined && over(t) && now - m.at < COVERAGE_KEEP_MS; };
+  // Before the oldest minute still kept: nothing to count (the keep cleared it, or the desk had not started).
+  const gone = (t: number) => first === null || t + DAY_MS <= first;
+  const ask = starts.filter((t) => !gone(t) && !known(t));
+  const counted = new Map<number, number>();
+  if (ask.length) {
+    // One read over the span of the days to ask -- usually the last one or two.
+    for (const x of await read.count(ask[0]!, ask[ask.length - 1]! + DAY_MS)) counted.set(Number(x.d), Number(x.n));
+    for (const t of ask) if (over(t)) coverageMemo.set(bucketOf(t), { n: counted.get(bucketOf(t)) ?? 0, at: now });
+  }
   const days: ReplayCoverage['days'] = {};
-  const by = new Map(per.map((x) => [Number(x.d), Number(x.n)]));
-  for (let t = atIst(from, '17:30') - 86_400_000; t < atIst(to, '17:30'); t += 86_400_000) {
+  for (const t of starts) {
     const day = new Date(t + IST + 23_400_000).toISOString().slice(0, 10);
-    const n = by.get(Math.floor((t + IST + 23_400_000) / 86_400_000)) ?? 0;
+    const b = bucketOf(t);
+    const n = gone(t) ? 0 : counted.has(b) ? counted.get(b)! : ask.includes(t) ? 0 : coverageMemo.get(b)?.n ?? 0;
     days[day] = { minutes: n, of: 1_440, source: sourceOf(n, 1_440) };
   }
-  const firstDay = first === null ? null : new Date(Number(first) + IST + 23_400_000).toISOString().slice(0, 10);
+  const firstDay = first === null ? null : new Date(first + IST + 23_400_000).toISOString().slice(0, 10);
   return { firstRecorded: firstDay, days };
+}
+
+/** The first day the desk recorded the bid/ask, and each day's recorded minutes (the desk's day: 17:30 to the 17:30 expiry). */
+async function readCoverage(from: string, to: string): Promise<ReplayCoverage> {
+  return coverageDays(from, to, {
+    first: async () => { const a = (await rows<{ at: string | null }>('SELECT min(at) AS at FROM option_snapshots_1m'))[0]?.at ?? null; return a === null ? null : Number(a); },
+    // A minute's moment placed in its desk day: 17:30 IST is the next day's start (+5:30 to IST, +6:30 to roll at 17:30).
+    count: async (a, b) => (await marketRows<{ d: string; n: string }>(
+      `SELECT ((at + 19800000 + 23400000) / 86400000) AS d, count(DISTINCT at) AS n FROM option_snapshots_1m WHERE at >= $1 AND at < $2 GROUP BY 1`,
+      [a, b], b)).map((x) => ({ d: Number(x.d), n: Number(x.n) })),
+  });
 }
 // STUDY (9 Dec): each side's own reference-delta distance a minute at a time, for the live distance skip (DSKIP).
 export const studySideDist = new Map<number, { c?: number; p?: number }>();
