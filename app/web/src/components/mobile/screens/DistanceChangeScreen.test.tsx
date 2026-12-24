@@ -35,6 +35,6 @@ describe('DistanceChangeScreen', () => {
     expect(within(list.getByLabelText('12h')).getByText('day before')).toBeInTheDocument();
     expect(within(list.getByLabelText('1m')).queryByText('day before')).toBeNull();
     expect(within(screen.getByLabelText('Last settlement')).getByLabelText('CE: no record')).toBeInTheDocument();
-    expect(getDistanceChange).toHaveBeenCalledWith(null, expect.any(Number));
+    expect(getDistanceChange).toHaveBeenCalledWith(null, expect.any(Number), 0.14);
   });
 });

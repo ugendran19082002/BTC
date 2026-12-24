@@ -3017,3 +3017,35 @@ test('[critical] the burst sell (17 Dec 2026): off until set, paper only, checke
     await api('POST', '/api/desk/burst-sell', BURST_SELL_DEFAULT);
   }
 });
+test('[critical] the distance reading of another delta, to look at only (24 Dec 2026, phone Home): 0.05 to 0.15; the rule\'s zone is said only on its own delta', async () => {
+  await freshAccount();
+  const { optionSnapshotsSchema } = await import('../../src/market/option-snapshots.js');
+  const { resetDistanceCacheForTest } = await import('../../src/strategy/distance-delta.js');
+  await optionSnapshotsSchema();
+  const at = Date.now() - 1_000;
+  const e = new Date(at + 2 * 86_400_000 + 330 * 60_000);
+  const exp = `${String(e.getUTCDate()).padStart(2, '0')}${String(e.getUTCMonth() + 1).padStart(2, '0')}${String(e.getUTCFullYear()).slice(2)}`;
+  // BTC 85,000: the 0.14 strikes 84,450 / 85,550 (0.65% out, in the 0.5-0.8 zone); the 0.10 strikes 84,200 / 85,800 (0.94%).
+  for (const [cp, strike, delta] of [['P', 84_500, -0.16], ['P', 84_400, -0.12], ['P', 84_000, -0.08], ['C', 85_500, 0.16], ['C', 85_600, 0.12], ['C', 86_000, 0.08]] as const) {
+    await query(`INSERT INTO option_snapshots_1m (at, symbol, expiry, cp, strike, spot, mark, bid, ask, delta) VALUES ($1, $2, $3, $4, $5, 85000, 10, 9, 11, $6)`,
+      [at, `${cp}-BTC-${strike}-${exp}`, exp, cp, strike, delta]);
+  }
+  resetDistanceCacheForTest();
+  try {
+    const own = (await api('GET', '/api/desk/distance-delta')).body.reading;
+    assert.equal(own.ref, 0.14);
+    assert.equal(own.now.toFixed(2), '0.65');
+    assert.equal(own.by, 'zone');
+    const look = (await api('GET', '/api/desk/distance-delta?ref=0.10')).body.reading;
+    assert.equal(look.ref, 0.1);
+    assert.equal(look.now.toFixed(2), '0.94');
+    assert.equal(look.ce.toFixed(2), '0.94');
+    assert.equal(look.by, null);
+    assert.equal(look.delta, null);
+    // Outside 0.05-0.15, or not a delta: the rule's own.
+    for (const q of ['0.30', '0.01', 'abc', '0.123']) assert.equal((await api('GET', `/api/desk/distance-delta?ref=${q}`)).body.reading.ref, 0.14, q);
+  } finally {
+    await query('DELETE FROM option_snapshots_1m WHERE at = $1', [at]);
+    resetDistanceCacheForTest();
+  }
+});

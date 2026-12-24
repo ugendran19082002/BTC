@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { usePhoneData } from '@/components/mobile/phone-context';
 import { nextSettlement } from '@/components/mobile/settlement';
 import { Empty, Loading, Panel } from '@/components/mobile/parts';
+import { useDistanceRef } from '@/components/mobile/distance-ref';
 
 /**
  * Distance changes (owner, 23 Dec 2026: "price changes mobile side irukalaa, athu maari 0.14 delta changes CE side PE side
@@ -29,7 +30,9 @@ export function DistanceChangeScreen() {
   const fills = (p.status?.open ?? []).filter((t) => t.position !== 0).flatMap((t) => t.fills.map((f) => f.ts)).filter((v) => v > 0);
   const entryMs = fills.length ? Math.min(...fills) : null;
   const expiryTs = Math.round(nextSettlement(p.now) / 1000);
-  const res = usePoll(() => getDistanceChange(entryMs, expiryTs), 30_000, { deps: [entryMs, expiryTs] });
+  // The delta chosen on Home's distance card (24 Dec 2026), 0.14 unless changed there.
+  const [ref] = useDistanceRef();
+  const res = usePoll(() => getDistanceChange(entryMs, expiryTs, ref), 30_000, { deps: [entryMs, expiryTs, ref] });
   const d = res.data && Array.isArray(res.data.rows) ? res.data : null;
   const marks = d?.rows.filter((r) => r.mark !== null) ?? [];
   const windows = d?.rows.filter((r) => r.mark === null) ?? [];
@@ -38,7 +41,7 @@ export function DistanceChangeScreen() {
     <>
       <Panel>
         <span className="flex items-baseline justify-between gap-2 text-[13px] text-muted-foreground">
-          <span>{d ? d.ref : 0.14} delta strike from BTC now</span>
+          <span>{d ? d.ref : ref} delta strike from BTC now</span>
           {d?.now.at != null && <span className="tabular-nums text-[var(--time)]">{clock(d.now.at)}</span>}
         </span>
         {!d ? <Loading error={res.error} what="the distances" /> : (

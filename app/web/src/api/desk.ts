@@ -225,8 +225,9 @@ export const getPriceChange = (entryMs: number | null = null, expiryTs: number |
 export type DistanceSide = { ce: number | null; pe: number | null; cePts: number | null; pePts: number | null; spot: number | null };
 export type DistanceChangeRow = DistanceSide & { minutes: number | null; mark: 'entry' | 'dayStart' | null; asked: number; at: number | null; expiry: string | null };
 export type DistanceChangeResponse = { at: number; ref: number; expiry: string | null; now: DistanceSide & { at: number | null }; rows: DistanceChangeRow[] };
-export const getDistanceChange = (entryMs: number | null = null, expiryTs: number | null = null) => {
+export const getDistanceChange = (entryMs: number | null = null, expiryTs: number | null = null, ref: number | null = null) => {
   const q = new URLSearchParams();
+  if (ref !== null) q.set('ref', ref.toFixed(2));
   if (entryMs !== null) q.set('entry', String(entryMs));
   if (expiryTs !== null) q.set('expiry', String(expiryTs));
   const qs = q.toString();
@@ -294,10 +295,13 @@ export type DistanceDeltaSetting = { on: boolean; ref: number; zoneLo: number; z
  * the rule reads `now`, the two averaged). Missing from a server older than that.
  */
 export type DistanceReading = {
+  /** The delta read (24 Dec 2026 on): the rule's own, or the one the phone's card asked for to look at. */
+  ref?: number;
   at: number; now: number | null; hourAgo: number | null; pts: number | null; by: 'zone' | 'fall' | null; delta: number | null;
   ce?: number | null; pe?: number | null; cePts?: number | null; pePts?: number | null;
 };
-export const getDistanceDelta = () => json<{ setting: DistanceDeltaSetting; reading?: DistanceReading }>(withAccount('/api/desk/distance-delta'));
+export const getDistanceDelta = (ref?: number) =>
+  json<{ setting: DistanceDeltaSetting; reading?: DistanceReading }>(withAccount(`/api/desk/distance-delta${ref !== undefined ? `?ref=${ref.toFixed(2)}` : ''}`));
 export const saveDistanceDelta = (setting: DistanceDeltaSetting) => post<{ ok: true; setting: DistanceDeltaSetting }>(withAccount('/api/desk/distance-delta'), setting);
 /** The distance skip (7 Dec 2026, server strategy/distance-skip.ts): no new sale while its own side sits at or over the session's line from BTC. */
 /** `under` (13 Dec 2026): the too-close line, null for none -- no sale while the side is nearer BTC than it. */

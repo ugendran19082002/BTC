@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils';
 import { usePhone } from '@/components/mobile/phone-context';
 import { AreaChart, Bar, ContractName, Empty, ListButton, Panel, Rupees, SidePill } from '@/components/mobile/parts';
 import { orderStatusWord } from '@/components/mobile/order-status';
+import { DISTANCE_REFS, useDistanceRef } from '@/components/mobile/distance-ref';
 import { usePressure, usePressureWindow } from '@/components/mobile/usePressure';
 import { usePriceMoves } from '@/components/mobile/usePriceMoves';
 import { PressureStrip } from '@/components/mobile/PressureStrip';
@@ -59,7 +60,9 @@ export function HomeScreen() {
   const samples = mtm.data?.samples ?? [];
   // The 0.14 delta strike's distance from BTC and what the distance rule does with it (owner, 30 Nov 2026: "margin used,
   // available, delta distance of 0.14 now, user-friendly"). The distance is the market's; the rule is each account's own.
-  const distance = usePoll(getDistanceDelta, 60_000, { deps: [p.accountParam] });
+  // Another delta's distance, to look at only (owner, 24 Dec 2026): chosen on the card, kept in this phone's browser.
+  const [distanceRef, setDistanceRef] = useDistanceRef();
+  const distance = usePoll(() => getDistanceDelta(distanceRef), 60_000, { deps: [p.accountParam, distanceRef] });
   // The BTC-level delta's line (owner, 13 Dec 2026: "31.1% below → row 25% → 0.11 morning / 0.09 afternoon, phone home, small,
   // user-friendly"), only while the rule is on (owner, 19 Dec 2026: "only when the BTC level is on, else hide it"): the chosen
   // account's, or with every account shown the first that has it on.
@@ -160,7 +163,10 @@ export function HomeScreen() {
           <span className="block text-[12px] text-muted-foreground">Available</span>
           {s?.balanceUsd != null ? <Rupees usd={s.balanceUsd} size="md" /> : <span className="block text-[18px] font-semibold">—</span>}
         </button>
-        {distance.data?.reading && <DistanceTile d={distance.data} oneAccount={p.accountParam !== null} />}
+        {distance.data?.reading && (
+          <DistanceTile d={distance.data} oneAccount={p.accountParam !== null} refShown={distanceRef}
+                        onRef={setDistanceRef} onOpen={() => p.go({ tab: 'more', sub: 'distance' })} />
+        )}
       </div>
       {btcLevel.data?.reading && <BtcLevelTile setting={btcLevel.data.setting} r={btcLevel.data.reading} onOpen={() => p.go({ tab: 'more', sub: 'account' })} />}
 
@@ -296,27 +302,44 @@ function Tile({ label, value, tone }: { label: string; value: string; tone?: 'up
  * Under it the call's and the put's own distance (owner, 7 Dec 2026: "CE distance, PE distance separately, mobile friendly"),
  * amber when that side is inside the danger zone. The big number stays the average, which is what the rule reads.
  */
-export function DistanceTile({ d, oneAccount }: { d: { setting: import('@/api/desk').DistanceDeltaSetting; reading?: import('@/api/desk').DistanceReading }; oneAccount: boolean }) {
+export function DistanceTile({ d, oneAccount, refShown, onRef, onOpen }: {
+  d: { setting: import('@/api/desk').DistanceDeltaSetting; reading?: import('@/api/desk').DistanceReading }; oneAccount: boolean;
+  /** 24 Dec 2026: the delta picked in the card's corner (look only), the picker, and a tap opening Distance changes. */
+  refShown?: number; onRef?: (v: number) => void; onOpen?: () => void;
+}) {
   const r = d.reading!;
   const s = d.setting;
-  const danger = r.by !== null;
-  const state = r.now === null ? '—' : r.by === 'zone' ? `Zone · Δ${r.delta!.toFixed(2)}` : r.by === 'fall' ? `Fall · Δ${r.delta!.toFixed(2)}` : 'Safe';
-  const tone = r.now === null ? 'var(--muted)' : danger ? 'var(--warn)' : 'var(--up)';
+  const ref = r.ref ?? s.ref;
+  // Another delta than the rule's own: its distance only -- the rule's Safe / Zone / Fall is about its own delta.
+  const own = Math.abs(ref - s.ref) < 1e-9;
+  const danger = own && r.by !== null;
+  const state = r.now === null ? '—' : !own ? `Look only · rule on ${s.ref.toFixed(2)}` : r.by === 'zone' ? `Zone · Δ${r.delta!.toFixed(2)}` : r.by === 'fall' ? `Fall · Δ${r.delta!.toFixed(2)}` : 'Safe';
+  const tone = r.now === null ? 'var(--muted)' : !own ? 'var(--accent)' : danger ? 'var(--warn)' : 'var(--up)';
   const rule = !oneAccount ? 'the rule is each account\'s own' : s.on ? 'rule on' : 'rule off';
   const sideText = (name: string, v: number | null | undefined, pts: number | null | undefined) =>
     `${name} ${v == null ? 'no reading' : `${v.toFixed(2)}% from BTC`}${pts != null ? `, ${pts.toLocaleString('en-IN')} pts` : ''}`;
   // Sides only from a server that sends them (7 Dec 2026 on).
   const sides = r.ce !== undefined || r.pe !== undefined
     ? ([['CE', r.ce ?? null, r.cePts ?? null], ['PE', r.pe ?? null, r.pePts ?? null]] as const) : null;
-  const title = `0.14 delta strike ${r.now === null ? 'no reading' : `${r.now.toFixed(2)}% from BTC`}${r.pts !== null ? `, ${r.pts.toLocaleString('en-IN')} pts` : ''}${r.hourAgo !== null ? `, ${r.hourAgo.toFixed(2)}% an hour ago` : ''}${sides ? `; ${sides.map(([n, v, p]) => sideText(n, v, p)).join('; ')}` : ''}. Danger zone ${s.zoneLo.toFixed(2)}–${s.zoneHi.toFixed(2)}%; ${rule}.`;
+  const title = `${ref.toFixed(2)} delta strike ${r.now === null ? 'no reading' : `${r.now.toFixed(2)}% from BTC`}${r.pts !== null ? `, ${r.pts.toLocaleString('en-IN')} pts` : ''}${r.hourAgo !== null ? `, ${r.hourAgo.toFixed(2)}% an hour ago` : ''}${sides ? `; ${sides.map(([n, v, p]) => sideText(n, v, p)).join('; ')}` : ''}. ${own ? `Danger zone ${s.zoneLo.toFixed(2)}–${s.zoneHi.toFixed(2)}%; ${rule}.` : `Look only: the rule reads ${s.ref.toFixed(2)}.`}`;
   return (
-    <div className="min-w-0 rounded-lg border bg-background px-3 py-3" style={{ borderColor: `color-mix(in srgb, ${tone} 40%, transparent)` }} title={title} aria-label={`0.14 delta distance: ${title}`}>
-      <span className="block text-[12px] text-muted-foreground">0.14 Δ distance</span>
+    <div className="min-w-0 rounded-lg border bg-background px-3 py-3" style={{ borderColor: `color-mix(in srgb, ${tone} 40%, transparent)` }} title={title}>
+      <span className="flex items-center justify-between gap-1">
+        <span className="truncate text-[12px] text-muted-foreground">{onRef ? 'Δ distance' : `${ref.toFixed(2)} Δ distance`}</span>
+        {onRef && (
+          <select aria-label="Delta shown" value={(refShown ?? ref).toFixed(2)} onChange={(e) => onRef(Number(e.target.value))}
+                  className="-my-1 h-7 shrink-0 cursor-pointer rounded-md border border-solid border-border bg-background px-1 font-[inherit] text-[12px] font-semibold tabular-nums text-foreground">
+            {DISTANCE_REFS.map((v) => <option key={v} value={v.toFixed(2)}>{v.toFixed(2)}</option>)}
+          </select>
+        )}
+      </span>
+      <button type="button" onClick={onOpen} disabled={!onOpen} aria-label={`${ref.toFixed(2)} delta distance: ${title}${onOpen ? ' Opens Distance changes.' : ''}`}
+              className="m-0 block w-full appearance-none border-0 bg-transparent p-0 text-left font-[inherit] text-foreground disabled:cursor-default">
       <span className="block text-[18px] font-semibold tabular-nums" style={{ color: tone }}>{r.now === null ? '—' : `${r.now.toFixed(2)}%`}</span>
       {sides && (
         <span className="mt-1 block space-y-0.5">
           {sides.map(([name, v]) => {
-            const near = v !== null && v < s.zoneHi;
+            const near = own && v !== null && v < s.zoneHi;
             return (
               <span key={name} data-side={name} className="flex items-baseline justify-between gap-1.5 text-[13px] leading-tight">
                 <span className="text-[11px] font-medium text-muted-foreground">{name}</span>
@@ -327,6 +350,7 @@ export function DistanceTile({ d, oneAccount }: { d: { setting: import('@/api/de
         </span>
       )}
       <span className="mt-1 block truncate text-[12px] font-semibold" style={{ color: tone }}>{state}</span>
+      </button>
     </div>
   );
 }

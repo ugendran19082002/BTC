@@ -309,7 +309,7 @@ describe('signed in', () => {
       render(<MobileApp />);
       const chips = await screen.findByRole('group', { name: 'Accounts' });
       fireEvent.click(within(chips).getByRole('button', { name: 'BUY' }));
-      await waitFor(() => expect(asked('/api/desk/distance-delta')).toContain('/api/desk/distance-delta?account=2'));
+      await waitFor(() => expect(asked('/api/desk/distance-delta')).toContain('/api/desk/distance-delta?ref=0.14&account=2'));
     });
   });
 

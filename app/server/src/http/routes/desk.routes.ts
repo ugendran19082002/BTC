@@ -670,18 +670,23 @@ export function registerDeskRoutes(app: FastifyInstance) {
    */
   // With the reading now (30 Nov 2026, the strategy screen's chip): the reference strike's distance, an hour before, in points
   // of BTC, and which of the rule's two would hold -- said whether the rule is on or not, so the screen can show it either way.
-  app.get('/api/desk/distance-delta', async () => {
+  // `?ref=` (24 Dec 2026, owner: phone Home's distance card, "0.15 to 0.05 change pandra ... only show purpose"): the reading of
+  // another delta, 0.05 to 0.15, to look at only -- the rule keeps its own delta, and by / delta are said only on that one.
+  app.get('/api/desk/distance-delta', async (req) => {
     const setting = tradingService().distanceDeltaSetting;
     const at = Date.now();
+    const asked = Number((req.query as { ref?: string }).ref);
+    const ref = /^0\.\d{1,2}$/.test(String((req.query as { ref?: string }).ref ?? '')) && asked >= 0.05 && asked <= 0.15 ? asked : setting.ref;
+    const own = ref === setting.ref;
     const [rd, sides] = await Promise.all([
-      distanceReadings(at, setting.ref).catch(() => ({ now: null, hourAgo: null })),
-      sideReadings(at, setting.ref),
+      distanceReadings(at, ref).catch(() => ({ now: null, hourAgo: null })),
+      sideReadings(at, ref),
     ]);
-    const r = distanceRuleOn({ ...setting, on: true }, rd.now, rd.hourAgo);
+    const r = own ? distanceRuleOn({ ...setting, on: true }, rd.now, rd.hourAgo) : { by: null, delta: null };
     const spot = lastPerp()?.price ?? null;
     const pts = (d: number | null) => (d !== null && spot ? Math.round((d / 100) * spot) : null);
     // 7 Dec 2026 (owner: "CE distance, PE distance separately"): each side's own too, for the screens; the rule reads `now`.
-    return { setting, reading: { at, now: rd.now, hourAgo: rd.hourAgo, pts: pts(rd.now), by: r.by, delta: r.delta,
+    return { setting, reading: { at, ref, now: rd.now, hourAgo: rd.hourAgo, pts: pts(rd.now), by: r.by, delta: r.delta,
       ce: sides.ce, pe: sides.pe, cePts: pts(sides.ce), pePts: pts(sides.pe) } };
   });
   app.post('/api/desk/distance-delta', async (req, reply) => {

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, renderHook, act, screen } from '@testing-library/react';
+import { useDistanceRef } from '@/components/mobile/distance-ref';
 import { DistanceTile } from '@/components/mobile/screens/HomeScreen';
 
 /** Home's 0.14 distance tile (owner, 30 Nov 2026: one row of three, simple): the per cent and Safe / Zone / Fall; the rest in its title. */
@@ -39,5 +40,33 @@ describe('the 0.14 distance tile', () => {
     const old = render(<DistanceTile d={{ setting: S, reading: R(1.77, null, null) }} oneAccount />);
     expect(old.container.querySelector('[data-side]')).toBeNull();
     expect(screen.getByText('Safe')).toBeInTheDocument();
+  });
+  it('[critical] 24 Dec 2026: the corner picker shows another delta to look at; its Safe / Zone is not said; a tap opens Distance changes', () => {
+    const onRef = vi.fn(), onOpen = vi.fn();
+    const { unmount } = render(<DistanceTile d={{ setting: S, reading: R(1.36, null, null) }} oneAccount refShown={0.14} onRef={onRef} onOpen={onOpen} />);
+    const pick = screen.getByRole('combobox', { name: 'Delta shown' }) as HTMLSelectElement;
+    expect(pick.value).toBe('0.14');
+    expect([...pick.options].map((o) => o.value)).toEqual(['0.15', '0.14', '0.13', '0.12', '0.11', '0.10', '0.09', '0.08', '0.07', '0.06', '0.05']);
+    fireEvent.change(pick, { target: { value: '0.10' } });
+    expect(onRef).toHaveBeenCalledWith(0.1);
+    fireEvent.click(screen.getByRole('button', { name: /Opens Distance changes/ }));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(screen.getByText('Safe')).toBeInTheDocument();
+    unmount();
+    // The 0.10 delta's reading: its distance only, no Safe / Zone, and no amber from the 0.14 rule's zone.
+    const { container } = render(<DistanceTile d={{ setting: S, reading: { ...R(0.7, 'zone', 0.08), ref: 0.1, ce: 0.7, pe: 0.7 } }} oneAccount refShown={0.1} onRef={onRef} onOpen={onOpen} />);
+    expect(screen.getByText('Look only · rule on 0.14')).toBeInTheDocument();
+    expect(screen.queryByText(/Zone/)).toBeNull();
+    expect(((container.querySelector('[data-side="CE"]')!).lastElementChild as HTMLElement).style.color).toBe('');
+  });
+  it('the choice is kept in this browser, and anything else read back is 0.14', () => {
+    localStorage.clear();
+    const a = renderHook(() => useDistanceRef());
+    expect(a.result.current[0]).toBe(0.14);
+    act(() => a.result.current[1](0.07));
+    a.unmount();
+    expect(renderHook(() => useDistanceRef()).result.current[0]).toBe(0.07);
+    localStorage.setItem('btc-desk:phone:distance-ref', '0.3');
+    expect(renderHook(() => useDistanceRef()).result.current[0]).toBe(0.14);
   });
 });
