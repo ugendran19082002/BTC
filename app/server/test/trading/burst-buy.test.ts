@@ -851,6 +851,45 @@ test('[critical] live, closed on the desk by anything else (a square off): read 
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] live sale charged on BTC at the sale (24 Dec 2026, owner: "not tally amount"): the exit\'s BTC saved, else the book\'s BTC now, else BTC at the buy -- never the fee cap', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  const trades = new Map([['T1', { position: 0, entrySize: 0, entryAvgPrice: null as number | null, exitSize: 0, exitAvgPrice: null as number | null, done: false, note: null }]]);
+  const desk = { place: async () => ({ ok: true as const, tradeId: 'T1' }), close: async () => undefined, trade: async (id: string) => trades.get(id) ?? null };
+  let quotes: { at: number; bid: number | null; spot: number | null }[] = [];
+  const w = W.startBurstWatch({
+    now: () => e + 60_000, accounts: () => [{ id: 1, rule: { ...rule, mode: 'live' as const } }], desk: () => desk, inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => quotes,
+  });
+  await w.buy('CE', e - 30_000, 130, e);
+  type R = { spot_in: number | null; spot_out: number | null; gross_inr: number; charges_inr: number; net_inr: number };
+  const read = async () => (await rows<R>('SELECT spot_in, spot_out, gross_inr, charges_inr, net_inr FROM burst_buys'))[0]!;
+  const spotIn = (await read()).spot_in;
+  // 1) Sold by its own exit: BTC saved when the exit was reached.
+  await query("UPDATE burst_buys SET status = 'closing', exit_why = 'trail', spot_out = 48130");
+  trades.set('T1', { position: 0, entrySize: 20, entryAvgPrice: 501.3, exitSize: 20, exitAvgPrice: 750, done: true, note: null });
+  assert.equal(await w.look(), 1);
+  let x = await read();
+  const want = W.burstMoney(501.3, 750, 20, spotIn, 48130);
+  assert.deepEqual([x.spot_out, +x.charges_inr.toFixed(4), +x.net_inr.toFixed(4)], [48130, +want.charges.toFixed(4), +want.net.toFixed(4)]);
+  assert.ok(x.charges_inr < W.burstMoney(501.3, 750, 20, spotIn, null).charges / 2, 'not the 3.5%-of-premium cap');
+  // 2) Closed by the desk (a square off): BTC on the book now, kept on the row.
+  await query("UPDATE burst_buys SET status = 'open', exit_why = NULL, exit_at = NULL, spot_out = NULL");
+  quotes = [{ at: e + 30_000, bid: 740, spot: 48100 }, { at: e + 50_000, bid: 745, spot: null }];
+  assert.equal(await w.look(), 1);
+  x = await read();
+  assert.deepEqual([x.spot_out, +x.charges_inr.toFixed(4)], [48100, +W.burstMoney(501.3, 750, 20, spotIn, 48100).charges.toFixed(4)], 'the latest quote with a BTC price');
+  // 3) No BTC on the book either: BTC at the buy.
+  await query("UPDATE burst_buys SET status = 'open', exit_why = NULL, exit_at = NULL, spot_out = NULL");
+  quotes = [];
+  assert.equal(await w.look(), 1);
+  x = await read();
+  assert.deepEqual([x.spot_out, +x.charges_inr.toFixed(4)], [spotIn, +W.burstMoney(501.3, 750, 20, spotIn, spotIn).charges.toFixed(4)]);
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
 test('[critical] buy at once (owner, 22 Dec 2026: "jump aaka thaduka ... buy edukama poria kudathu"): on, the buy goes out the moment the burst is counted, at the offer + 5%, chased to the first offer + 15%; off, at the next minute at + 2% / 10% as before; kept only when on, checked', async () => {
   assert.equal(B.keptBurstBuy({ ...rule, fast: true }).fast, true);
   assert.equal('fast' in B.keptBurstBuy({ ...rule, fast: false }), false, 'off: not kept');

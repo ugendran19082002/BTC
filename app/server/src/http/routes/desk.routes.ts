@@ -22,6 +22,7 @@ import { distanceSkipWhy, skipRowAt } from '../../strategy/distance-skip.js';
 import { btcHighAt, btcLevelPick } from '../../strategy/btc-level-delta.js';
 import { isWeekendIst, weekendDeltaAt } from '../../strategy/weekend-delta.js';
 import { lotDayAt, weekdayLotsAt } from '../../strategy/weekday-lots.js';
+import { keptBurstBuy } from '../../strategy/burst-buy.js';
 import { clusterDayOn, clusterHours } from '../../strategy/cluster-lots.js';
 import { burstRows, burstTotals, burstWatch } from '../../trading/burst-buy.js';
 import { burstSellRows, burstSellTotals, burstSellWatch, spotNow } from '../../trading/burst-sell.js';
@@ -883,7 +884,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
     const at = Date.now();
     const days = Math.min(31, Math.max(1, Number((req.query as { days?: string } | null)?.days ?? 1) || 1));
     const sessionStart = Date.parse(`${new Date(at + 12 * 3_600_000).toISOString().slice(0, 10)}T12:00:00Z`) - 86_400_000;
-    const buys = await burstRows(null, sessionStart - (days - 1) * 86_400_000, at + 1);
+    const buys = await burstRows(null, sessionStart - (days - 1) * 86_400_000, at + 1, keptBurstBuy(setting).lateTrail ?? null, at);
     const w = burstWatch();
     const c = w?.counter;
     return {
@@ -902,7 +903,7 @@ export function registerDeskRoutes(app: FastifyInstance) {
     if ((req.query as { rule?: string } | null)?.rule !== undefined) return refuse(reply, 400, { error: 'There is one burst buy rule now (rule 2 was removed on 17 Dec 2026): reload the page.' });
     const res = await tradingService().setBurstBuy(req.body ?? null);
     if (!res.ok) return refuse(reply, 400, { error: res.reason });
-    return { ok: true, setting: res.burstBuy };
+    return { ok: true, setting: res.burstBuy, applied: res.applied };
   });
 
   /*

@@ -13,6 +13,9 @@ import { Input } from '@/components/ui/input';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { CloseAllButton } from '@/components/trade/CloseAllButton';
 import { OriginTag } from '@/components/trade/OriginTag';
+import { BurstExitPlan } from '@/components/trade/BurstExitPlan';
+import { useOpenBurstBuys } from '@/hooks/useOpenBurstBuys';
+import type { BurstBuyRow } from '@/api/desk';
 import { ActionTag } from '@/components/trade/ActionTag';
 import { AccountTag } from '@/components/trade/AccountTag';
 import { SignalTag } from '@/components/trade/SignalTag';
@@ -76,6 +79,8 @@ export function PositionsCard({ trades, onChanged }: { trades: Trade[]; onChange
 
   const working = trades.filter(isWorking);
   const held = trades.filter((t) => t.position !== 0);
+  // A burst buy's SL and trail live with the burst watcher, not on the trade (24 Dec 2026): read only while one is held.
+  const bursts = useOpenBurstBuys(held.some((t) => t.position > 0));
 
   // Tab counts for running positions
   const counts = useMemo(() => {
@@ -301,7 +306,7 @@ export function PositionsCard({ trades, onChanged }: { trades: Trade[]; onChange
 
           {filteredHeld.length > 0 ? (
             <div className="flex flex-col gap-2">
-              <Growing items={filteredHeld} resetKey={`${activeTab}|${search}`} render={(t) => <PositionRow key={t.tradeId} trade={t} onChanged={onChanged} />} />
+              <Growing items={filteredHeld} resetKey={`${activeTab}|${search}`} render={(t) => <PositionRow key={t.tradeId} trade={t} onChanged={onChanged} burst={bursts.get(t.tradeId) ?? null} />} />
             </div>
           ) : (
             <div className="rounded-md border border-dashed border-border py-5 text-center text-[12.5px] text-muted-foreground">
@@ -394,7 +399,7 @@ function WorkingRow({ trade, onChanged }: { trade: Trade; onChanged?: () => void
   );
 }
 
-function PositionRow({ trade, onChanged }: { trade: Trade; onChanged?: () => void }) {
+function PositionRow({ trade, onChanged, burst = null }: { trade: Trade; onChanged?: () => void; burst?: BurstBuyRow | null }) {
   const [closing, setClosing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -592,7 +597,7 @@ function PositionRow({ trade, onChanged }: { trade: Trade; onChanged?: () => voi
           -- then what it leaves. The order resting at Delta is the backstop, further out (engine.ts `backstopFor`), said
           after it. Until 8 Oct 2026 only the backstop was shown, as "Stop": 425.40 over a 300% stop at 243.20.
         */}
-        {(() => {
+        {!(long && burst) && (() => {
           // A short's stop is said only while it is resting at Delta as well: with nothing resting, "none" and the warning below say so.
           const own = !long ? (trade.onBook?.stop != null ? (trade.plan?.stopPrice ?? trade.onBook.stop) : null) : deskStop;
           const pct = !long && own !== null && trade.entryAvgPrice ? Math.round((own / trade.entryAvgPrice - 1) * 100) : null;
@@ -684,6 +689,8 @@ function PositionRow({ trade, onChanged }: { trade: Trade; onChanged?: () => voi
           </span>
         )}
       </div>
+
+      {long && burst && <BurstExitPlan row={burst} bid={trade.live?.bid ?? null} now={Date.now()} className="mt-2 bg-background" />}
 
       {/*
         The exchange holds more than this record sold. A reconcile read the

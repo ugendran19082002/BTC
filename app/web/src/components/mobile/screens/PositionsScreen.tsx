@@ -8,6 +8,7 @@ import { positionRisk } from '@/lib/position-risk';
 import { MARGIN_WARN } from '@/lib/phone-alerts';
 import { isRunning, isWaiting } from '@/lib/trade-events';
 import { isLongTrade } from '@/lib/long-exits';
+import { useOpenBurstBuys } from '@/hooks/useOpenBurstBuys';
 import { usePersisted } from '@/hooks/usePersisted';
 import { pct, signedInr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -171,6 +172,8 @@ export function PositionsScreen() {
   const sideOn: SideShow = side === 'CE' || side === 'PE' ? side : 'all';
   // Buy / Sell: offered only while a bought position is open; otherwise every entry is a sale and the choice reads as All.
   const buys = items.filter((x) => isLongTrade(x.t)).length;
+  // A burst buy's SL and trail live with the burst watcher (24 Dec 2026): read only while a bought position is open.
+  const bursts = useOpenBurstBuys(buys > 0);
   const actOn: ActShow = buys > 0 && (act === 'buy' || act === 'sell') ? act : 'all';
   const sided = useMemo(() => items.filter((x) =>
     (sideOn === 'all' || x.t.optionSide === sideOn) && (actOn === 'all' || isLongTrade(x.t) === (actOn === 'buy'))), [items, sideOn, actOn]);
@@ -301,7 +304,7 @@ export function PositionsScreen() {
         <Growing items={shown} resetKey={`${showing}|${sideOn}|${actOn}|${sorting}|${p.shown}`} render={({ t }) => (
           <PositionCard
             key={`${t.account?.id ?? ''}-${t.tradeId}`} trade={t} alarms={s.alarms} perpMark={perpMark} perpLive={p.perpLive}
-            now={p.now} showAccount={p.shown === 'all'} onOpen={() => p.openTrade(t.tradeId)}
+            now={p.now} showAccount={p.shown === 'all'} onOpen={() => p.openTrade(t.tradeId)} burst={bursts.get(t.tradeId) ?? null}
           />
         )} />
       )}

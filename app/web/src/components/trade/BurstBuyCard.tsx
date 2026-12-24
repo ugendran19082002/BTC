@@ -404,6 +404,8 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  // What the last save did to the buys still open (24 Dec 2026): they take the new exits at once.
+  const [appliedNote, setAppliedNote] = useState<string | null>(null);
   useEffect(() => { if (data && !draft) setDraft(toDraft(data.setting)); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!data || !draft) return <p className="m-0 text-[12px] text-muted-foreground">{error ? `Burst buy: ${error.message}` : 'Reading the burst buy…'}</p>;
@@ -414,10 +416,13 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
   const goingLive = draft.on && draft.mode === 'live' && !(kept.on && kept.mode === 'live');
   const save = async () => {
     if (!read.setting) return;
-    setBusy(true); setRefusal(null);
+    setBusy(true); setRefusal(null); setAppliedNote(null);
     try {
       const r = await saveBurstBuy(read.setting);
       setDraft(toDraft(r.setting));
+      setAppliedNote(r.applied === undefined ? null
+        : r.applied > 0 ? `Saved. ${r.applied} open burst buy${r.applied === 1 ? '' : 's'} took the new SL, target and trail now.`
+          : 'Saved. No open burst buy to change: the next buy uses it.');
       await refresh();
     } catch (e) {
       setRefusal((e as Error).message);
@@ -520,6 +525,11 @@ export function BurstBuyCard({ accounts = [] }: { accounts?: Names }) {
         why={read.why} refusal={refusal} dirty={!sameDraft(draft, kept)} busy={busy} can={read.setting !== null} danger={goingLive} saveLabel={goingLive ? 'Save — live orders' : 'Save'}
         onSave={() => void save()} onCancel={() => { setDraft(kept); setRefusal(null); }}
       />
+      {(data.totals.open > 0 || appliedNote) && (
+        <p role="status" aria-label="Open burst buys and this save" className="m-0 rounded-md bg-[var(--line-soft)] px-2.5 py-1.5 text-[11.5px] text-muted-foreground">
+          {appliedNote ?? `${data.totals.open} burst buy${data.totals.open === 1 ? ' is' : 's are'} open: Save changes ${data.totals.open === 1 ? 'its' : 'their'} SL, target and trail at once (lots stay as bought).`}
+        </p>
+      )}
       <ListHead title="Buys, every account" label="Burst buys over" days={days} onDays={setDays} />
       <Buys v={data} accounts={accounts} />
     </section>

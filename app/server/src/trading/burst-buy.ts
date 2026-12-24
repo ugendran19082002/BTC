@@ -6,7 +6,7 @@ import { fillChargesUsd } from './charges.js';
 import { kindOfTrade } from '../replay/real.js';
 import {
   BurstCounter, burstCheckFail, burstExitAt, burstStopAt, flowRising, keptBurstBuy, lateAt, lateFromOf, pickBurstStrike, sessionContract, sessionEndOf, sizePctAt, sizedLots,
-  type BookRow, type BurstBuy, type BurstLeg,
+  type BookRow, type BurstBuy, type BurstLeg, type BurstLateTrail,
   legOnAccount, blowFromOf, blowUpPct, BURST_MOVE_MIN, BURST_MOVE15_MIN, moveTowardPct, spotOf, BURST_VOL_BASE_MIN, volumeSurge,
   type BurstRuleNo,
 } from '../strategy/burst-buy.js';
@@ -168,6 +168,16 @@ export type BurstRow = {
   peak: number | null; stopNow: number | null;
   /** An open row's bid now and its money at it (after both fills' charges); null when closed or no quote. */
   bidNow?: number | null; openNetInr?: number | null;
+  /** An open row's money if sold at its stop now (after both fills' charges); null when closed, no stop, or no quote. */
+  stopNetInr?: number | null;
+  /**
+   * An open row's late trail (24 Dec 2026, owner: "position buy card la SL and trailing etc elam theriyanum"): when it
+   * starts (epoch ms), its % under the best bid since then, that best bid (null: not started or not seen yet), and the
+   * stop it makes now (null: not started). Null: no late trail, or not open.
+   */
+  late?: { from: number; pct: number; peak: number | null; stop: number | null } | null;
+  /** When the row is sold at the latest (the session's end, epoch ms); null on a skipped trigger. */
+  endAt?: number | null;
 };
 
 /** What the watcher needs of an account's desk for a live row. */
@@ -354,7 +364,7 @@ export class BurstWatch {
       await burstSchema();
       const open = await rows<Working>(
         `SELECT id, broker_account_id, mode, status, symbol, lots, entry_at, entry, spot_in, end_at, checked_at, setting, leg, rule, peak, trade_id, exit_why, exit_at, closing_at,
-                side, strike, rule_no, legs, chases, late_peak
+                side, strike, rule_no, legs, chases, late_peak, spot_out
            FROM burst_buys WHERE status IN ('open', 'closing')`);
       for (const o of open) closed += o.trade_id ? await this.lookLive(o) : await this.lookPaper(o);
     } finally {
@@ -421,6 +431,13 @@ export class BurstWatch {
     return 0;
   }
 
+  /** BTC on the row's contract's latest quote in the last 2 minutes, or null. */
+  private async spotNow(symbol: string, at: number): Promise<number | null> {
+    const qs = await this.d.quotes(symbol, at - 120_000, at).catch(() => []);
+    for (let i = qs.length - 1; i >= 0; i--) if (qs[i]!.spot !== null) return qs[i]!.spot;
+    return null;
+  }
+
   /** A live row: read off its trade -- not filled, filled (its price), closed (its price) -- and closed by the desk at its exit. */
   private async lookLive(o: Working): Promise<number> {
     const desk = this.d.desk?.(Number(o.broker_account_id)) ?? null;
@@ -443,10 +460,15 @@ export class BurstWatch {
     // Flat: closed -- by its own exit, or by anything else on the desk (a square off, by hand).
     if (t.position === 0 && t.done) {
       const exit = t.exitAvgPrice ?? o.entry, at = this.d.now();
-      const m = money(entry, exit, lots, o.spot_in, null);
+      // The sale's charge is priced on BTC at the sale (24 Dec 2026): with no BTC price Delta's fee falls back to its cap
+      // (3.5% of the premium), which booked ~3x the real charge (₹62 for ₹19 a row) and showed less than History.
+      // BTC saved when the exit was reached, else the book's BTC now (a sale by the desk or by hand), else BTC at the buy.
+      const spotOut = o.spot_out ?? (await this.spotNow(o.symbol, at)) ?? o.spot_in;
+      const m = money(entry, exit, lots, o.spot_in, spotOut);
       await query(
-        `UPDATE burst_buys SET status = 'closed', exit_at = COALESCE(exit_at, $2), exit = $3, exit_why = COALESCE(exit_why, 'desk'), gross_inr = $4, charges_inr = $5, net_inr = $6
-          WHERE id = $1`, [o.id, at, exit, m.gross, m.charges, m.net]);
+        `UPDATE burst_buys SET status = 'closed', exit_at = COALESCE(exit_at, $2), exit = $3, exit_why = COALESCE(exit_why, 'desk'), gross_inr = $4, charges_inr = $5, net_inr = $6,
+                spot_out = COALESCE(spot_out, $7)
+          WHERE id = $1`, [o.id, at, exit, m.gross, m.charges, m.net, spotOut]);
       return 1;
     }
     if (o.status === 'closing') {
@@ -507,7 +529,7 @@ type Working = {
   spot_in: number | null; end_at: string; checked_at: string; setting: BurstBuy; leg: number | null; rule: BurstLeg | null; peak: number | null;
   trade_id: string | null; exit_why: string | null; exit_at: string | null; closing_at: string | null;
   side?: 'CE' | 'PE' | null; strike?: number | null; rule_no?: number | null; legs?: number | null; chases?: number | null;
-  late_peak?: number | null;
+  late_peak?: number | null; spot_out?: number | null;
 };
 const EXIT_WORDS: Record<string, string> = { target: 'target reached', stop: 'stop reached', trail: 'trailed stop reached', late: 'late trail reached', time: 'time held', end: 'session end' };
 /**
@@ -533,7 +555,7 @@ async function insert(x: {
 }
 
 /** The buys of a range (epoch ms of the trigger), newest first; an open one with its bid now and its money at it. */
-export async function burstRows(account: number | null, from: number, to: number): Promise<BurstRow[]> {
+export async function burstRows(account: number | null, from: number, to: number, lateTrail?: BurstLateTrail | null, now = Date.now()): Promise<BurstRow[]> {
   await burstSchema();
   const r = await rows<Record<string, string | number | null>>(
     `SELECT * FROM burst_buys WHERE trigger_at >= $1 AND trigger_at < $2 AND ($3::bigint IS NULL OR broker_account_id = $3) ORDER BY trigger_at DESC, broker_account_id, leg NULLS FIRST, id LIMIT 500`,
@@ -544,6 +566,8 @@ export async function burstRows(account: number | null, from: number, to: number
     flow: n(x.flow), blow: n(x.blow), move4h: n(x.move4h), ruleNo: (Number(x.rule_no ?? 1) === 2 ? 2 : 1) as BurstRuleNo, vol: n(x.vol), move15: n(x.move15), iv: n(x.iv), leg: n(x.leg), legs: n(x.legs), rule: (x.rule as unknown as BurstLeg | null) ?? null, tradeId: (x.trade_id as string | null) ?? null, peak: n(x.peak), stopNow: null, status: x.status as BurstRow['status'], skipWhy: (x.skip_why as string | null) ?? null, symbol: (x.symbol as string | null) ?? null,
     strike: n(x.strike), delta: n(x.delta), lots: n(x.lots), entryAt: n(x.entry_at), entry: n(x.entry), exitAt: n(x.exit_at), exit: n(x.exit),
     exitWhy: (x.exit_why as string | null) ?? null, grossInr: n(x.gross_inr), chargesInr: n(x.charges_inr), netInr: n(x.net_inr),
+    endAt: n(x.end_at),
+    late: lateView(x, lateTrail, now),
   }));
   for (const o of out) {
     if (o.rule && o.entry !== null && o.status !== 'skipped') o.stopNow = burstStopAt(o.rule, o.entry, Math.max(o.peak ?? o.entry, o.entry));
@@ -552,8 +576,44 @@ export async function burstRows(account: number | null, from: number, to: number
     const q = await one<{ bid: number | null; spot: number | null }>('SELECT bid, spot FROM option_quotes_10s WHERE symbol = $1 ORDER BY at DESC LIMIT 1', [o.symbol]);
     o.bidNow = q?.bid ?? null;
     o.openNetInr = q?.bid != null && o.entry !== null && o.lots !== null ? money(o.entry, q.bid, o.lots, null, q.spot ?? null).net : null;
+    // What selling at the stop now would leave, after both fills' charges (BTC now for both: what the screen can know). The
+    // stop that sells is the higher of the row's own (trailed) and its late trail's, as `burstExitAt` reads both.
+    const sl = o.stopNow == null ? null : Math.max(o.stopNow, o.late?.stop ?? o.stopNow);
+    o.stopNetInr = sl !== null && o.entry !== null && o.lots !== null ? money(o.entry, sl, o.lots, q?.spot ?? null, q?.spot ?? null).net : null;
   }
   return out;
+}
+
+/**
+ * A new setting's exits onto the buys still open (24 Dec 2026, owner: "burst buy setting update pana live trading of buy
+ * burst oda trades reflect aakunum udana instant"): each open row of rule 1 takes its row's (`leg`) stop, target, time held
+ * and trail from `s`, keeping its own lots and accounts (what was bought stays bought). The watcher reads `rule` off the
+ * table at its next look (10 s); the late trail is read off the setting already. A row being sold ('closing') is left
+ * alone; a row whose row number the new setting no longer has keeps its own. Returns the rows changed.
+ */
+export async function applyExitsToOpen(s: BurstBuy): Promise<number> {
+  await burstSchema();
+  const open = await rows<{ id: string; leg: number | null; rule: BurstLeg | null; rule_no: number | null }>(
+    "SELECT id, leg, rule, rule_no FROM burst_buys WHERE status = 'open'");
+  let n = 0;
+  for (const o of open) {
+    if (Number(o.rule_no ?? 1) === 2 || o.leg === null || !o.rule) continue;
+    const want = s.legs[Number(o.leg) - 1];
+    if (!want) continue;
+    const next: BurstLeg = { ...o.rule, stopPct: want.stopPct, targetPct: want.targetPct, holdMin: want.holdMin, trail: want.trail };
+    if (JSON.stringify(next) === JSON.stringify(o.rule)) continue;
+    await query("UPDATE burst_buys SET rule = $2 WHERE id = $1 AND status = 'open'", [o.id, JSON.stringify(next)]);
+    n++;
+  }
+  return n;
+}
+
+/** An open row's late trail as the watcher reads it (`lateTrailOf`: the desk's setting; a rule-2 record has none). */
+function lateView(x: Record<string, string | number | null>, lt: BurstLateTrail | null | undefined, now: number): BurstRow['late'] {
+  if (!lt || (x.status !== 'open' && x.status !== 'closing') || x.end_at == null || x.entry_at == null || Number(x.rule_no ?? 1) === 2) return null;
+  const from = lateFromOf(lt.at, Number(x.end_at), Number(x.entry_at));
+  const peak = now >= from && x.late_peak != null ? Number(x.late_peak) : null;
+  return { from, pct: lt.pct, peak, stop: peak === null ? null : peak * (1 - lt.pct / 100) };
 }
 
 /**

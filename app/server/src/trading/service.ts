@@ -39,7 +39,7 @@ import { WEEKEND_DELTA_KEY, keptWeekendDelta, parseWeekendDelta, weekendDeltaPro
 import { CLUSTER_LOTS_KEY, clusterLotsProblems, keptClusterLots, parseClusterLots, type ClusterLots } from '../strategy/cluster-lots.js';
 import { WEEKDAY_LOTS_KEY, keptWeekdayLots, parseWeekdayLots, weekdayLotsAt, weekdayLotsProblems, type WeekdayLots } from '../strategy/weekday-lots.js';
 import { BURST_BUY_KEY, burstBuyProblems, keptBurstBuy, parseBurstBuy, type BurstBuy } from '../strategy/burst-buy.js';
-import { BURST_FILL_MS, BURST_SLIP, burstWatch, type BurstDesk } from './burst-buy.js';
+import { BURST_FILL_MS, BURST_SLIP, applyExitsToOpen, burstWatch, type BurstDesk } from './burst-buy.js';
 import { BURST_SELL_KEY, burstSellProblems, keptBurstSell, parseBurstSell, type BurstSell } from '../strategy/burst-sell.js';
 import { burstSellWatch, type BurstSellDesk } from './burst-sell.js';
 import { BTC_LEVEL_DELTA_KEY, btcLevelDeltaProblems, keptBtcLevelDelta, parseBtcLevelDelta, type BtcLevelDelta } from '../strategy/btc-level-delta.js';
@@ -771,11 +771,13 @@ export class TradingService {
    * Keep a new burst buy setting for the whole desk, after checking it. One rule since 17 Dec 2026 (owner: "rule 1 rul2 remove
    * keep build alone buy burst"): the second rule's key (`signal_burst_buy_2`) is no longer read or written.
    */
-  async setBurstBuy(x: unknown): Promise<{ ok: true; burstBuy: BurstBuy } | { ok: false; reason: string }> {
+  async setBurstBuy(x: unknown): Promise<{ ok: true; burstBuy: BurstBuy; applied: number } | { ok: false; reason: string }> {
     const bad = burstBuyProblems(x);
     if (bad.length) return { ok: false, reason: bad.join(' ') };
     await this.settings.set(BURST_BUY_KEY, JSON.stringify(keptBurstBuy(x as BurstBuy)));
-    return { ok: true, burstBuy: this.burstBuySetting };
+    // The buys still open take the new exits at once (24 Dec 2026): stop, target, time held and trail, by their row.
+    const applied = await applyExitsToOpen(this.burstBuySetting).catch(() => 0);
+    return { ok: true, burstBuy: this.burstBuySetting, applied };
   }
 
   /** The burst sell as kept (strategy/burst-sell.ts, 17 Dec 2026): one setting for the whole desk, paper or live; off until set. */

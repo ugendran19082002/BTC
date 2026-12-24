@@ -466,6 +466,12 @@ export type BurstBuyRow = {
   entryAt: number | null; entry: number | null; exitAt: number | null; exit: number | null; exitWhy: string | null;
   grossInr: number | null; chargesInr: number | null; netInr: number | null;
   tradeId: string | null; peak: number | null; stopNow: number | null; bidNow?: number | null; openNetInr?: number | null;
+  /** An open row's money if sold at its stop now, ₹ after charges (24 Dec 2026); missing from an older server. */
+  stopNetInr?: number | null;
+  /** An open row's late trail: when it starts, its %, the best bid since then and the stop it makes (null: not started). */
+  late?: { from: number; pct: number; peak: number | null; stop: number | null } | null;
+  /** When it is sold at the latest (the session's end). */
+  endAt?: number | null;
 };
 export type BurstBuyView = {
   setting: BurstBuySetting;
@@ -474,7 +480,8 @@ export type BurstBuyView = {
   totals: { bought: number; rows: number; open: number; skipped: number; closed: number; wins: number; net: number; openNet: number };
 };
 export const getBurstBuy = (days = 1) => json<BurstBuyView>(`/api/desk/burst-buy?days=${days}`);
-export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting }>('/api/desk/burst-buy', setting);
+/** `applied`: the open buys that took the new exits (24 Dec 2026); missing from an older server. */
+export const saveBurstBuy = (setting: BurstBuySetting) => post<{ ok: true; setting: BurstBuySetting; applied?: number }>('/api/desk/burst-buy', setting);
 
 /**
  * The burst sell (17 Dec 2026, server strategy/burst-sell.ts and trading/burst-sell.ts): at a burst of its own trigger

@@ -10,6 +10,8 @@ import { positionRisk } from '@/lib/position-risk';
 import { cn } from '@/lib/utils';
 import { ContractName, Rupees, SidePill } from '@/components/mobile/parts';
 import { ExitRail } from '@/components/mobile/ExitRail';
+import { BurstExitPlan } from '@/components/trade/BurstExitPlan';
+import type { BurstBuyRow } from '@/api/desk';
 import { isWaiting } from '@/lib/trade-events';
 import { isLongTrade } from '@/lib/long-exits';
 import { PlacedLine } from '@/components/mobile/StrategyTag';
@@ -22,8 +24,10 @@ import { PlacedLine } from '@/components/mobile/StrategyTag';
  * contract (`StrategyTag`), with the signal and the account beside it. No trading button: the phone's
  * session could not use one, and a screen that offers what it cannot do is lying.
  */
-export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, showAccount, onOpen }: {
+export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, showAccount, onOpen, burst = null }: {
   trade: Trade;
+  /** A burst buy's own exits (its SL, trail steps, late trail), read off the burst watcher (24 Dec 2026). */
+  burst?: BurstBuyRow | null;
   alarms: TradeStatus['alarms'];
   perpMark: number | null;
   /** The perp's price is arriving as it prints. */
@@ -100,7 +104,8 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
             fmt={whole} nowLabel="last" live={perpLive} marker="progress"
           />
         )}
-        {(r.stop || r.target) && (
+        {r.long && burst && <BurstExitPlan row={burst} bid={trade.live?.bid ?? null} now={now} />}
+        {!(r.long && burst) && (r.stop || r.target) && (
           <div>
             <ExitRail
               title="Option" entry={entry} target={r.target?.level ?? null} stop={r.stop?.level ?? null} current={r.exitPx}
@@ -114,7 +119,7 @@ export function PositionCard({ trade, alarms, perpMark, perpLive = false, now, s
             )}
           </div>
         )}
-        {!r.stop && !r.target && !hasPerpRail && (
+        {!r.stop && !r.target && !hasPerpRail && !(r.long && burst) && (
           <p className="m-0 text-[13px] text-muted-foreground">No stop and no target on this position.</p>
         )}
       </div>
