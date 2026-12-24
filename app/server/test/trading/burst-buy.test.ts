@@ -890,6 +890,30 @@ test('[critical] live sale charged on BTC at the sale (24 Dec 2026, owner: "not 
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] a saved setting\'s exits go onto the buys still open (24 Dec 2026, owner: "setting update pana ... trades reflect aakunum udana instant"): stop, target, time held, trail by row; lots kept; a row being sold left alone', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  const live = { ...rule, mode: 'live' as const };
+  const desk = { place: async () => ({ ok: true as const, tradeId: 'T7' }), close: async () => undefined, trade: async () => null };
+  const w = W.startBurstWatch({
+    now: () => e + 60_000, accounts: () => [{ id: 1, rule: live }, { id: 2, rule: live }], desk: () => desk, inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => [],
+  });
+  await w.buy('CE', e - 30_000, 130, e);
+  await query("UPDATE burst_buys SET status = 'closing' WHERE broker_account_id = 2");
+  const lotsBefore = (await rows<{ lots: number }>("SELECT (rule->>'lots')::int AS lots FROM burst_buys WHERE broker_account_id = 1"))[0]!.lots;
+  const trail = { move: 40, by: 20, unit: 'entry' as const, more: [{ move: 60, by: 40 }] };
+  const next = { ...live, legs: [{ ...live.legs[0]!, lots: lotsBefore + 7, stopPct: 55, targetPct: 150, holdMin: 90, trail }] };
+  assert.equal(await W.applyExitsToOpen(next), 1, 'the open row only');
+  const r = await rows<{ acc: string; rule: import('../../src/strategy/burst-buy.js').BurstLeg }>('SELECT broker_account_id AS acc, rule FROM burst_buys ORDER BY broker_account_id');
+  assert.deepEqual([r[0]!.rule.stopPct, r[0]!.rule.targetPct, r[0]!.rule.holdMin, r[0]!.rule.trail, r[0]!.rule.lots], [55, 150, 90, trail, lotsBefore], 'new exits, its own lots');
+  assert.notDeepEqual(r[1]!.rule.trail, trail, 'being sold: left alone');
+  assert.equal(await W.applyExitsToOpen(next), 0, 'already the same: nothing written');
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
 test('[critical] buy at once (owner, 22 Dec 2026: "jump aaka thaduka ... buy edukama poria kudathu"): on, the buy goes out the moment the burst is counted, at the offer + 5%, chased to the first offer + 15%; off, at the next minute at + 2% / 10% as before; kept only when on, checked', async () => {
   assert.equal(B.keptBurstBuy({ ...rule, fast: true }).fast, true);
   assert.equal('fast' in B.keptBurstBuy({ ...rule, fast: false }), false, 'off: not kept');

@@ -591,6 +591,8 @@ export async function burstRows(account: number | null, from: number, to: number
  * table at its next look (10 s); the late trail is read off the setting already. A row being sold ('closing') is left
  * alone; a row whose row number the new setting no longer has keeps its own. Returns the rows changed.
  */
+const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])])) : v;
 export async function applyExitsToOpen(s: BurstBuy): Promise<number> {
   await burstSchema();
   const open = await rows<{ id: string; leg: number | null; rule: BurstLeg | null; rule_no: number | null }>(
@@ -601,7 +603,9 @@ export async function applyExitsToOpen(s: BurstBuy): Promise<number> {
     const want = s.legs[Number(o.leg) - 1];
     if (!want) continue;
     const next: BurstLeg = { ...o.rule, stopPct: want.stopPct, targetPct: want.targetPct, holdMin: want.holdMin, trail: want.trail };
-    if (JSON.stringify(next) === JSON.stringify(o.rule)) continue;
+    // The table keeps JSON in its own key order: compared field by field, the trail with its keys sorted.
+    const same = (a: unknown, b: unknown) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+    if (same(next, o.rule)) continue;
     await query("UPDATE burst_buys SET rule = $2 WHERE id = $1 AND status = 'open'", [o.id, JSON.stringify(next)]);
     n++;
   }
