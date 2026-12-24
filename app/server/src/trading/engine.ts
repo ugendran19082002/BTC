@@ -129,7 +129,7 @@ export function chaseFloor(bid: number, ask: number | null, maxSpreadPct: number
 export type AlarmKind = 'slippage' | 'state' | 'notice';
 
 /** Who placed a trade. `burst`: the burst buy's live row (trading/burst-buy.ts, 15 Dec 2026), the one trade this desk buys to open. */
-/** `burst-sell`: the burst sell's live sale (trading/burst-sell.ts, 17 Dec 2026), sold at a leverage of its own (`heldAtOwnLeverage`). */
+/** `burst-sell`: the burst sell's sale (17 Dec 2026; the burst sell was removed on 24 Dec 2026): kept for its old records only. */
 export type TradeOrigin = 'manual' | 'strategy' | 'best-pick' | 'burst' | 'burst-sell';
 
 export type TradeSignal = {
@@ -1136,8 +1136,6 @@ export class TradeEngine {
    */
   async warm(symbol: string, leverage: number): Promise<boolean> {
     try {
-      // Held at a leverage of its own: the product's leverage is that sale's until it is out (`heldAtOwnLeverage`).
-      if (await this.heldAtOwnLeverage(symbol)) return false;
       const product = await this.exchange.getProduct(symbol);
       if (!product) return false;
       await this.ensureLeverage(product.productId, clampLeverage(leverage));
@@ -1145,33 +1143,6 @@ export class TradeEngine {
     } catch {
       return false;
     }
-  }
-
-  /**
-   * The contracts a burst sale is on (17 Dec 2026, `origin: 'burst-sell'`). It is sold at 20x where the desk sells at
-   * 200x, and leverage is the product's at Delta, not the order's: another sale on its contract would set the product back
-   * to 200x under it, and Delta would net the two into one position with the close-out somewhere between. So while one is
-   * working or open its contract is its own -- no other sale, no warming -- and it is not sold on a contract this account
-   * already has a trade on. Read from the journal once (a restart finds it again), then kept; one looked up only when the
-   * contract asked about is the same, so an ordinary entry pays nothing.
-   */
-  private ownLeverage: Promise<Map<string, string>> | null = null;
-  private ownLeverageTrades(): Promise<Map<string, string>> {
-    this.ownLeverage ??= this.d.store.open().then(
-      (open) => new Map(open.filter((t) => t.plan.origin === 'burst-sell').map((t) => [t.state.tradeId, t.plan.symbol])),
-      (e) => { this.ownLeverage = null; throw e; },
-    );
-    return this.ownLeverage;
-  }
-  private async heldAtOwnLeverage(symbol: string, except?: string): Promise<boolean> {
-    const kept = await this.ownLeverageTrades();
-    for (const [id, sym] of [...kept]) {
-      if (sym !== symbol || id === except) continue;
-      const t = await this.d.store.get(id);
-      if (t && !isDone(t.state)) return true;
-      kept.delete(id);
-    }
-    return false;
   }
 
   /**
@@ -1400,13 +1371,7 @@ export class TradeEngine {
       const failure = { code: 'DUPLICATE_POSITION' as const, message: `This account holds ${held} bought on this contract: a sale would close that position, not open a short.` };
       return judged.ok ? { ok: false, failures: [failure] } : { ok: false, failures: [...judged.failures, failure] };
     }
-    // One contract, one leverage (`heldAtOwnLeverage`): a burst sale's contract is its own, and it takes no other trade's.
-    const ownLev = plan.origin === 'burst-sell'
-      ? (await this.d.store.open()).some((t) => t.plan.symbol === plan.symbol && t.state.tradeId !== plan.tradeId && !isDone(t.state))
-        ? `This account already has a trade on this contract: the burst sale's ${clampLeverage(plan.leverage)}x would change its leverage.` : null
-      : await this.heldAtOwnLeverage(plan.symbol, plan.tradeId)
-        ? 'A burst sale is open on this contract at a leverage of its own: another sale would change it.' : null;
-    const shared = ownLev ?? (add || plan.origin === 'burst-sell' ? null : await this.leverageClash(plan));
+    const shared = add ? null : await this.leverageClash(plan);
     if (shared) {
       const failure = { code: 'DUPLICATE_POSITION' as const, message: shared };
       return judged.ok ? { ok: false, failures: [failure] } : { ok: false, failures: [...judged.failures, failure] };
@@ -1492,8 +1457,6 @@ export class TradeEngine {
     const prior = await this.d.store.get(plan.tradeId);
     if (prior) return { ok: true, state: prior.state };
     await this.d.store.save(rec);
-    // Known as holding its contract from here, before its own gate: a sale judged meanwhile already sees it.
-    if (plan.origin === 'burst-sell') (await this.ownLeverageTrades()).set(plan.tradeId, plan.symbol);
 
     const gate = await this.runPrecheck(plan, product);
     // Taken out here, whichever way the gates answered: a refused entry must not leave its book behind.

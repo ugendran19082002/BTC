@@ -25,7 +25,7 @@ import { lotDayAt, weekdayLotsAt } from '../../strategy/weekday-lots.js';
 import { keptBurstBuy } from '../../strategy/burst-buy.js';
 import { clusterDayOn, clusterHours } from '../../strategy/cluster-lots.js';
 import { burstRows, burstTotals, burstWatch } from '../../trading/burst-buy.js';
-import { burstSellRows, burstSellTotals, burstSellWatch, spotNow } from '../../trading/burst-sell.js';
+import { spotNow } from '../../trading/spot-now.js';
 import { flowReading, flowSkipHours, flowSkipWhy } from '../../strategy/flow-skip.js';
 import { trendGuardHours, trendGuardWhy } from '../../strategy/trend-guard.js';
 import { wipeSkipHours, wipeSkipWhy } from '../../strategy/wipe-skip.js';
@@ -906,32 +906,6 @@ export function registerDeskRoutes(app: FastifyInstance) {
     return { ok: true, setting: res.burstBuy, applied: res.applied };
   });
 
-  /*
-   * The burst sell (17 Dec 2026, strategy/burst-sell.ts, trading/burst-sell.ts): one setting for the whole desk, on
-   * paper or live (a real sale on each account's desk); off until set. `GET` the setting, the hits now on each side on its own
-   * trigger (17 Dec 2026; null when not watching), BTC's spot (for the margin and the close-out at the leverage), each running account with the
-   * free balance its desk last read (no call to Delta here), and the sales of the last `days` session days (1 to 31, default
-   * 1: today's), newest first; the totals are those of the setting's mode alone, so paper money is never added to real.
-   */
-  app.get('/api/desk/burst-sell', async (req) => {
-    const svc = tradingService();
-    const setting = svc.burstSellSetting;
-    const at = Date.now();
-    const days = Math.min(31, Math.max(1, Number((req.query as { days?: string } | null)?.days ?? 1) || 1));
-    const sessionStart = Date.parse(`${new Date(at + 12 * 3_600_000).toISOString().slice(0, 10)}T12:00:00Z`) - 86_400_000;
-    const [sales, spot] = await Promise.all([burstSellRows(sessionStart - (days - 1) * 86_400_000, at + 1), spotNow(at)]);
-    const w = burstSellWatch();
-    return {
-      setting, reading: { at, spot, watching: w !== null, trigger: w?.reading(at) ?? null },
-      accounts: tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => ({ id: d.accountId!, freeUsd: d.lastBalanceUsd })),
-      usdInr: USDINR, days, sales, totals: burstSellTotals(sales.filter((x) => x.mode === setting.mode)),
-    };
-  });
-  app.post('/api/desk/burst-sell', async (req, reply) => {
-    const res = await tradingService().setBurstSell(req.body ?? null);
-    if (!res.ok) return refuse(reply, 400, { error: res.reason });
-    return { ok: true, setting: res.burstSell };
-  });
 
   app.get('/api/desk/btc-level-delta', async () => {
     const setting = tradingService().btcLevelDeltaSetting;

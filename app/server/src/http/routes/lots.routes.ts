@@ -5,7 +5,7 @@ import { settingsNow } from '../../replay/plan.js';
 import { istDate } from '../../strategy/schedule.js';
 import { weekdayLotsAt } from '../../strategy/weekday-lots.js';
 import { CLUSTER_LOTS_DEFAULT } from '../../strategy/cluster-lots.js';
-import { spotNow } from '../../trading/burst-sell.js';
+import { spotNow } from '../../trading/spot-now.js';
 import { fundsRequiredPerContract } from '../../trading/margin.js';
 import { deskOpen, tradingServices, type TradingService } from '../../trading/service.js';
 import { refuse } from '../refuse.js';

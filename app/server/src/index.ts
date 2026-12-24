@@ -17,7 +17,6 @@ import { uiSettings } from './ui/settings.js';
 import { deskLog, hasDeskLog, setDeskLog } from './observability/desk-log.js';
 import { deskLockOk, takeDeskLock } from './db/desk-lock.js';
 import { dbDeps, startBurstWatch } from './trading/burst-buy.js';
-import { sellDbDeps, startBurstSellWatch } from './trading/burst-sell.js';
 import { captureOptionSnapshots, optionSnapshotsSchema } from './market/option-snapshots.js';
 import { QUOTES_10S_EVERY_MS, captureQuotes10s, quotes10sSchema } from './market/quotes-10s.js';
 import { perpSamplesSchema } from './market/perp-samples.js';
@@ -458,15 +457,6 @@ const burst = startBurstWatch(dbDeps(
   (account) => tradingServices().find((d) => d.accountId === account)?.burstDesk ?? null,
 ));
 setInterval(() => { burst.look().catch(warn('burst-buy')); }, 10_000).unref();
-// The burst sell (trading/burst-sell.ts, 17 Dec 2026): the other side's deep option sold at bursts of its own trigger and checks,
-// followed on the same book -- on paper, or live through each account's desk.
-const burstSell = startBurstSellWatch(sellDbDeps({
-  setting: () => desk.burstSellSetting,
-  accounts: () => tradingServices().filter((d) => d.accountId !== null && deskOpen(d.accountId)).map((d) => d.accountId!),
-  // A live sale's desk: its account's, open or not now (one sold before the account was closed is still followed).
-  desk: (account) => tradingServices().find((d) => d.accountId === account)?.burstSellDesk ?? null,
-}));
-setInterval(() => { burstSell.look().catch(warn('burst-sell')); }, 10_000).unref();
 // The paper log on the live tape: fills, stops and targets as they print (entry/live-grade.ts). Four looks a
 // second, and never two at once: a look still writing is not joined by another queued behind it.
 let grading = false;

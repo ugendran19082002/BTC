@@ -530,15 +530,8 @@ test('[critical] the Replay screen\'s burst buys: worked out from every account\
     assert.equal(r.body.rule.hits, 100);
     const still = await P.settingsNow([1]);
     assert.equal(still.get(1), now.get(1), 'turning the burst buy on makes no saved replay old');
-    // The burst sell (17 Dec 2026) from the same closes: worked out though its setting is off, rule 1's burst judged, said why not sold.
-    const sell = await call('GET', `/api/replay/burst-sell?from=${day}&to=${day}&account=1`);
-    assert.equal(sell.status, 200, JSON.stringify(sell.body));
-    assert.equal(sell.body.setting.on, false);
-    const sd = sell.body.days[0];
-    assert.deepEqual([sd.counted, sd.book, sd.sales, sd.skipped], [[1], '1m', 0, sd.rows.length]);
-    assert.ok(sd.rows.length >= 1);
-    assert.deepEqual([sd.rows[0].account, sd.rows[0].burst, sd.rows[0].side, sd.rows[0].skipWhy], [null, 'CE', 'PE', 'no PE strike near delta 0.98 with a bid on the book']);
-    assert.equal((await call('GET', '/api/replay/burst-sell?from=2026-01-01&to=2026-12-31')).status, 400);
+    // The burst sell's replay is gone with it (removed 24 Dec 2026).
+    assert.equal((await call('GET', `/api/replay/burst-sell?from=${day}&to=${day}&account=1`)).status, 404);
     const bad = await call('GET', '/api/replay/burst?from=2026-01-01&to=2026-12-31');
     assert.equal(bad.status, 400);
   } finally {
