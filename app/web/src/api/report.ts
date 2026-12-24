@@ -1,5 +1,5 @@
 import { json } from '@/api/client';
-import type { DaysReport, MtmReport } from '@/types/report';
+import type { DaysReport, DeltaDaysReport, MtmReport } from '@/types/report';
 import { withAccount } from '@/lib/account-scope';
 
 /**
@@ -11,6 +11,10 @@ import { withAccount } from '@/lib/account-scope';
 /** The record as a calendar, and a day as a line. Read-only. */
 export const getDays = (from: string, to: string) =>
   json<DaysReport>(withAccount(`/api/report/days?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`));
+
+/** The same days as Delta's own wallet record has them. Read-only; nothing is asked of Delta. */
+export const getDeltaDays = (from: string, to: string) =>
+  json<DeltaDaysReport>(withAccount(`/api/report/delta-days?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`));
 
 export const getMtm = (day: string | null) =>
   json<MtmReport>(withAccount(day ? `/api/report/mtm?day=${encodeURIComponent(day)}` : '/api/report/mtm'));

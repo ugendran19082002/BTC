@@ -72,6 +72,27 @@ describe('the chart', () => {
     expect(screen.getByRole('table', { name: 'Daily P&L table' })).toBeInTheDocument();
   });
 
+  it('[critical] two tabs: Desk P&L is the desk\'s trades, Delta P&L is Delta\'s wallet; the choice is remembered', () => {
+    const delta = { days: [day('2026-10-02', 10, 2, 1, 40)], syncedAt: Date.UTC(2026, 9, 2, 18, 29), partial: ['2026-10-05'] };
+    const { unmount } = render(<DailyPnlChart rows={ROWS} delta={delta} />);
+    expect(screen.getByRole('tab', { name: 'Desk P&L' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Net +₹451')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Delta P&L' }));
+    // Delta's own day: ₹850 won, ₹170 lost, ₹85 charges = +₹595; its count is fills.
+    expect(screen.getByText('Net +₹595')).toBeInTheDocument();
+    expect(screen.getByLabelText('Delta source note')).toHaveTextContent(/last read 2 Oct.*23:59.*Not complete for 1 day: 2026-10-05/);
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }));
+    expect(within(screen.getByRole('table', { name: 'Daily P&L table' })).getAllByRole('row')[0]).toHaveTextContent('DayProfitLossChargesNetCumulativeFills');
+    unmount();
+    render(<DailyPnlChart rows={ROWS} delta={delta} />);
+    expect(screen.getByRole('tab', { name: 'Delta P&L' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('with no Delta record given there are no tabs', () => {
+    render(<DailyPnlChart rows={ROWS} />);
+    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
+  });
+
   it('before charges it says Gross, and the running total leaves them out', () => {
     render(<DailyPnlChart rows={ROWS} includeCharges={false} />);
     expect(screen.getByText('Gross +₹595')).toBeInTheDocument();

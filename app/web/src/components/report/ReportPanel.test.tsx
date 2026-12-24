@@ -10,6 +10,7 @@ const getMtm = vi.fn();
 vi.mock('@/api/report', () => ({
   getDays: (...a: unknown[]) => getDays(...a),
   getMtm: (...a: unknown[]) => getMtm(...a),
+  getDeltaDays: () => Promise.resolve({ mode: 'live', from: '', to: '', source: 'delta', syncedAt: null, partial: [], days: [], totals: { realisedUsd: 0, chargesUsd: 0, netUsd: 0, trades: 0 } }),
   daysCsvUrl: (from: string, to: string) => `/api/report/days.csv?from=${from}&to=${to}`,
 }));
 

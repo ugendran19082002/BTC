@@ -34,6 +34,22 @@ export type DaysReport = {
   };
 };
 
+/**
+ * The same days from Delta's own wallet record (ledger_days, read nightly at 23:59 and by Logs -> Ledger sync),
+ * not the desk's trades: GET /api/report/delta-days. `trades` there is the day's fill count. `partial`: days an
+ * account had not been read for, or Delta's record was not complete yet.
+ */
+export type DeltaDaysReport = {
+  mode: 'live' | 'paper';
+  from: string;
+  to: string;
+  source: 'delta';
+  syncedAt: number | null;
+  partial: string[];
+  days: DayRow[];
+  totals: { realisedUsd: number; chargesUsd: number; netUsd: number; trades: number };
+};
+
 export type MtmSample = {
   at: number;
   day: string;

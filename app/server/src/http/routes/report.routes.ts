@@ -13,6 +13,8 @@ import { windowOf } from './market.routes.js';
 import { optionReplay } from '../../report/backtest-run.js';
 import { LIVE_RULES, REPLAY_CSV_MAX, REPLAY_DEFAULT_LOTS, REPLAY_DEFAULT_MAX_OPEN, REPLAY_LOTS_MOST, REPLAY_MAX_DAYS, REPLAY_MAX_OPEN_MOST, REPLAY_PAGE_MAX, REPLAY_SHOWS, optionReplayCsv, rulesProblem, type ReplayList, type ReplayRules, type ReplaySource, type ReplayShow } from '../../report/option-replay.js';
 import { sessionDayOf } from '../../report/market-day.js';
+import { ledgerRows } from '../../ledger/ledger.js';
+import { deltaDayRows } from '../../ledger/delta-days.js';
 
 /**
  * The record as a calendar, and a day as a line.
@@ -167,6 +169,24 @@ export function registerReportRoutes(app: FastifyInstance) {
     // closed inside it is inside it, and it is fills that decide, not rows.
     // From the whole journal, by the account named (none: every account's): an account with no desk still has its record.
     return heldFor(r)(req.url, async () => ({ mode: svc.mode, ...await pnlDays(askOf(r, req.query, svc.spot)) }));
+  });
+
+  /**
+   * The same days as Delta booked them (23 Dec 2026, the Daily P&L chart's "Delta P&L" tab): from the ledger's nightly
+   * read of Delta's wallet, every account's added (one with `?account=`). `syncedAt`: the newest read among them;
+   * `partial`: days an account had not been read for. Nothing is asked of Delta.
+   */
+  app.get('/api/report/delta-days', async (req, reply) => {
+    const r = rangeOf((req.query ?? {}) as { from?: unknown; to?: unknown });
+    if (typeof r === 'string') return refuse(reply, 400, { error: r });
+    const kept = await ledgerRows(accountOf(req.query), r.from, r.to);
+    const { days, partial } = deltaDayRows(kept);
+    const syncedAt = kept.reduce<number | null>((m, x) => (x.delta && (m === null || x.checkedAt > m) ? x.checkedAt : m), null);
+    const sum = (k: 'realisedUsd' | 'chargesUsd' | 'netUsd' | 'trades') => days.reduce((n, d) => n + d[k], 0);
+    return {
+      mode: svc.mode, from: r.from, to: r.to, source: 'delta', syncedAt, partial, days,
+      totals: { realisedUsd: sum('realisedUsd'), chargesUsd: sum('chargesUsd'), netUsd: sum('netUsd'), trades: sum('trades') },
+    };
   });
 
   // The P&L calendar as a spreadsheet that opens cleanly in Excel.

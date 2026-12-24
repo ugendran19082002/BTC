@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FoldButton, useFold } from '@/components/ui/fold';
 import { useSynced } from '@/hooks/useSynced';
-import type { DayRow } from '@/types/report';
+import type { DayRow, DeltaDaysReport } from '@/types/report';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { inr, signedInr, usdToInr } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
@@ -124,10 +125,25 @@ export interface DailyPnlChartProps {
   rows: DayRow[];
   /** The running total after charges (the default), or before them -- the page's own switch. */
   includeCharges?: boolean;
+  /**
+   * Delta's own record of the same days (owner, 23 Dec 2026: "desk pnl delta pnl rendu tab venum"). Given, the card
+   * shows two tabs: Desk P&L (the desk's trades, as before) and Delta P&L (Delta's wallet). Left out, no tabs.
+   */
+  delta?: Pick<DeltaDaysReport, 'days' | 'syncedAt' | 'partial'> | null;
 }
 
-export function DailyPnlChart({ rows, includeCharges = true }: DailyPnlChartProps) {
+type Source = 'desk' | 'delta';
+const SOURCES: { id: Source; label: string }[] = [{ id: 'desk', label: 'Desk P&L' }, { id: 'delta', label: 'Delta P&L' }];
+
+const hhmm = (ms: number) => new Date(ms).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false });
+
+export function DailyPnlChart({ rows: deskRows, includeCharges = true, delta }: DailyPnlChartProps) {
   const [open, setOpen] = useFold('pnl-daily');
+  const [savedSource, setSource] = useSynced<Source>('report:daily-source', 'desk');
+  const tabs = delta !== undefined;
+  const source: Source = tabs && savedSource === 'delta' ? 'delta' : 'desk';
+  const rows = source === 'delta' ? (delta?.days ?? []) : deskRows;
+  const count = source === 'delta' ? 'Fills' : 'Trades';
   const [period, setPeriod] = useSynced<Period>('report:daily-period', 'Daily');
   const [asTable, setAsTable] = useSynced<boolean>('report:daily-table', false);
   const [at, setAt] = useState<number | null>(null);
@@ -204,6 +220,15 @@ export function DailyPnlChart({ rows, includeCharges = true }: DailyPnlChartProp
           <span className={cn('pnl-daily-badge', total < 0 && 'text-[var(--down)] bg-[var(--down-tint)] border-[var(--down-line)]')}>
             {includeCharges ? 'Net' : 'Gross'} {signedInr(total)}
           </span>
+          {tabs && (
+            <div role="tablist" aria-label="P&L source" className={segGroup('sm', 'seg-tabs w-fit')}>
+              {SOURCES.map(({ id, label }) => (
+                <button key={id} type="button" role="tab" aria-selected={source === id} onClick={() => setSource(id)} className={segItem(source === id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <button type="button" aria-pressed={asTable} onClick={() => setAsTable(!asTable)}
@@ -218,8 +243,15 @@ export function DailyPnlChart({ rows, includeCharges = true }: DailyPnlChartProp
         </div>
       </div>
 
+      {source === 'delta' && (
+        <p className="m-0 mb-2 text-[11.5px] text-muted-foreground" aria-label="Delta source note">
+          From Delta's own wallet record (fills, fees, funding), not the desk's trades. Read every night at 23:59 and by Logs → Ledger sync
+          {delta?.syncedAt ? `; last read ${hhmm(delta.syncedAt)}` : ''}. Today shows after tonight's read.
+          {delta && delta.partial.length > 0 ? ` Not complete for ${delta.partial.length} day${delta.partial.length > 1 ? 's' : ''}: ${delta.partial.slice(-5).join(', ')}${delta.partial.length > 5 ? ' …' : ''}.` : ''}
+        </p>
+      )}
       {n === 0 ? (
-        <div className="pnl-empty">No trading days in selected date range.</div>
+        <div className="pnl-empty">{source === 'delta' && !delta ? 'Reading Delta’s record…' : 'No trading days in selected date range.'}</div>
       ) : (
         <>
           {/* What each mark is. Text in the page's own ink; the mark beside it carries the colour. */}
@@ -235,7 +267,7 @@ export function DailyPnlChart({ rows, includeCharges = true }: DailyPnlChartProp
               <table aria-label="Daily P&L table" className="w-full border-collapse text-[12px] tabular-nums">
                 <thead className="sticky top-0 bg-[var(--panel)] text-[11px] text-muted-foreground">
                   <tr>
-                    {[period === 'Daily' ? 'Day' : period === 'Weekly' ? 'Week' : 'Month', 'Profit', 'Loss', 'Charges', 'Net', 'Cumulative', 'Trades'].map((h, i) => (
+                    {[period === 'Daily' ? 'Day' : period === 'Weekly' ? 'Week' : 'Month', 'Profit', 'Loss', 'Charges', 'Net', 'Cumulative', count].map((h, i) => (
                       <th key={h} scope="col" className={cn('px-2 py-1.5 font-semibold', i === 0 ? 'text-left' : 'text-right')}>{h}</th>
                     ))}
                   </tr>
@@ -311,12 +343,12 @@ export function DailyPnlChart({ rows, includeCharges = true }: DailyPnlChartProp
               */}
               {narrow ? (
                 <div role="status" aria-live="polite" className="mt-1 min-h-[122px] rounded-md border border-solid border-border bg-[var(--panel)] px-2.5 py-2">
-                  {hovered ? <Readout d={hovered} /> : <p className="m-0 py-7 text-center text-[11.5px] text-muted-foreground">Tap a bar to read that {period === 'Daily' ? 'day' : period === 'Weekly' ? 'week' : 'month'}.</p>}
+                  {hovered ? <Readout d={hovered} count={count} /> : <p className="m-0 py-7 text-center text-[11.5px] text-muted-foreground">Tap a bar to read that {period === 'Daily' ? 'day' : period === 'Weekly' ? 'week' : 'month'}.</p>}
                 </div>
               ) : hovered && at !== null ? (
                 <div role="status" aria-live="polite" className="pnl-tooltip-box absolute top-1 z-10 w-[190px]"
                      style={{ left: cx(at) + 12 + 190 <= width ? cx(at) + 12 : Math.max(0, cx(at) - 12 - 190) }}>
-                  <Readout d={hovered} />
+                  <Readout d={hovered} count={count} />
                 </div>
               ) : null}
             </div>
@@ -328,7 +360,7 @@ export function DailyPnlChart({ rows, includeCharges = true }: DailyPnlChartProp
 }
 
 /** A bucket read out: what was booked, the charges, the net of the two, the running total, the trades. */
-function Readout({ d }: { d: PnlBucket }) {
+function Readout({ d, count = 'Trades' }: { d: PnlBucket; count?: string }) {
   const key = (c: string) => <i className="inline-block h-0.5 w-3 rounded" style={{ background: c }} />;
   return (
     <>
@@ -339,7 +371,7 @@ function Readout({ d }: { d: PnlBucket }) {
       <Row k={<i className="inline-block w-3" />} label="Net" value={signedInr(d.net)} strong />
       <div className="my-1 h-px bg-border" />
       <Row k={key(LINE)} label="Cumulative" value={signedInr(d.cumulative)} />
-      <Row k={<i className="inline-block w-3" />} label="Trades" value={String(d.trades)} />
+      <Row k={<i className="inline-block w-3" />} label={count} value={String(d.trades)} />
     </>
   );
 }

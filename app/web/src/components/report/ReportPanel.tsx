@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { CollapsibleCard } from '@/components/ui/collapsible-card';
 import { Download, RefreshCw } from 'lucide-react';
-import { daysCsvUrl, getDays, getMtm } from '@/api/report';
+import { daysCsvUrl, getDays, getDeltaDays, getMtm } from '@/api/report';
 import { getOrderHistory, getShownStatus } from '@/api/trade';
 import { usePoll } from '@/hooks/usePoll';
 import { useSynced } from '@/hooks/useSynced';
@@ -42,6 +42,8 @@ export function ReportPanel() {
 
   const validRange = DAY_RE.test(from) && DAY_RE.test(to) && from <= to;
   const days = usePoll(() => getDays(from, to), 60_000, { enabled: validRange, deps: [from, to] });
+  // Delta's own record of the same days, for the chart's Delta P&L tab. It changes once a night, so every 5 minutes is plenty.
+  const deltaDays = usePoll(() => getDeltaDays(from, to).catch(() => null), 300_000, { enabled: validRange, deps: [from, to] });
   const mtm = usePoll(() => getMtm(day), 60_000, { deps: [day] });
   // The live figures of the account being shown -- every trading account's added on "All accounts". It asked for
   // the default account's whichever tab was chosen, so the BUY account's page showed the SELL account's open P&L.
@@ -56,6 +58,7 @@ export function ReportPanel() {
     try {
       await Promise.allSettled([
         days.refresh(),
+        deltaDays.refresh(),
         tradeStatus.refresh(),
         history.refresh(),
         mtm.refresh(),
@@ -163,7 +166,7 @@ export function ReportPanel() {
 
       {/* 2. The days, the width of the page: a bar each -- booked and charges -- under the running total (6 Oct 2026). */}
       <div className="pnl-chart-full">
-        <DailyPnlChart rows={rows} includeCharges={includeCharges} />
+        <DailyPnlChart rows={rows} includeCharges={includeCharges} delta={deltaDays.data ?? null} />
       </div>
 
       {/* 3. Performance stats, the width of the page too. */}
