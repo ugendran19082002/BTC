@@ -914,6 +914,29 @@ test('[critical] a saved setting\'s exits go onto the buys still open (24 Dec 20
   await query('DELETE FROM burst_buys');
 });
 
+test('[critical] an open row\'s late trail on the list (24 Dec 2026, position card): when it starts, its %, the best bid since then and the stop it makes', async () => {
+  await W.burstSchema();
+  await query('DELETE FROM burst_buys');
+  const e = IST('2026-12-15', '10:03');
+  const w = W.startBurstWatch({
+    now: () => e + 60_000, accounts: () => [{ id: 1, rule }], desk: () => null, inCharge: () => true,
+    flow: calm, book: async () => BOOK, quotes: async () => [],
+  });
+  await w.buy('CE', e - 30_000, 130, e);
+  const lt = { at: '15:00', pct: 30 };
+  const from = IST('2026-12-15', '15:00');
+  let [r] = await W.burstRows(null, e - 3_600_000, e + 3_600_000, lt, from - 60_000);
+  assert.deepEqual([r!.late!.from, r!.late!.pct, r!.late!.peak, r!.late!.stop], [from, 30, null, null], 'not started: no stop yet');
+  await query('UPDATE burst_buys SET late_peak = 200');
+  [r] = await W.burstRows(null, e - 3_600_000, e + 3_600_000, lt, from + 60_000);
+  assert.deepEqual([r!.late!.peak, +r!.late!.stop!.toFixed(6)], [200, 140], 'started: 30% under 200');
+  assert.ok(typeof r!.endAt === 'number');
+  [r] = await W.burstRows(null, e - 3_600_000, e + 3_600_000, null, from + 60_000);
+  assert.equal(r!.late, null, 'no late trail: none');
+  w.stop();
+  await query('DELETE FROM burst_buys');
+});
+
 test('[critical] buy at once (owner, 22 Dec 2026: "jump aaka thaduka ... buy edukama poria kudathu"): on, the buy goes out the moment the burst is counted, at the offer + 5%, chased to the first offer + 15%; off, at the next minute at + 2% / 10% as before; kept only when on, checked', async () => {
   assert.equal(B.keptBurstBuy({ ...rule, fast: true }).fast, true);
   assert.equal('fast' in B.keptBurstBuy({ ...rule, fast: false }), false, 'off: not kept');

@@ -74,6 +74,16 @@ describe('Burst buy', () => {
     }));
   });
 
+  it('[critical] Save changes the open buys at once (24 Dec 2026, owner: "setting update pana ... trades reflect aakunum udana instant"): said before and after', async () => {
+    getBurstBuy.mockResolvedValue(view({ ...OFF, on: true }, [row({ status: 'open', exit: null, exitWhy: null })], { bought: 1, rows: 1, open: 1, skipped: 0, closed: 0, wins: 0, net: 0, openNet: 0 }));
+    saveBurstBuy.mockImplementation(async (setting) => ({ ok: true, setting, applied: 4 }));
+    render(<BurstBuyCard />);
+    expect(await screen.findByLabelText('Open burst buys and this save')).toHaveTextContent('1 burst buy is open: Save changes its SL, target and trail at once (lots stay as bought).');
+    fireEvent.change(screen.getByLabelText('Row 1 stop %'), { target: { value: '55' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByLabelText('Open burst buys and this save')).toHaveTextContent('Saved. 4 open burst buys took the new SL, target and trail now.'));
+  });
+
   it('a row taken off; the last one cannot be', async () => {
     render(<BurstBuyCard />);
     await turnOn();
