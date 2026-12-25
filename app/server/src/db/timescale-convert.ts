@@ -28,6 +28,31 @@ export const KEEP_MS: Record<TsTable, number> = {
   option_snapshots_1m: OPTION_SNAPSHOT_1M_KEEP_MS,
   option_quotes_10s: QUOTES_10S_KEEP_MS,
 };
+/**
+ * Days this close to the keep cutoff are not compressed by hand (24 Dec 2026): the recorder's clean-up DELETEs there
+ * until it sees the retention job, and compressing a day needs a lock that fights that DELETE ("deadlock detected" on
+ * the first live run). The compression policy takes them later; retention drops them anyway.
+ */
+export const NEAR_CUTOFF_MS = 2 * TS_DAY_MS;
+/** The policies' first run waits this long, so the API (which re-checks every 10 minutes) has stopped its DELETE first. */
+export const POLICY_START_DELAY = '15 minutes';
+/** A day whose compress is refused by a lock is tried this many times, then left to the compression policy. */
+export const COMPRESS_TRIES = 4;
+
+/** Whether a day [start, end) is compressed by hand now: older than the compress age and clear of the keep cutoff. Pure. */
+export function compressNowDay(start: number, end: number, now: number, keepMs: number): boolean {
+  return end <= now - TS_COMPRESS_AFTER_MS && start >= now - keepMs + NEAR_CUTOFF_MS;
+}
+
+/** A lock fight (deadlock, lock timeout) worth another try, not a real fault. Pure. */
+export const isLockFight = (e: unknown): boolean => ['40P01', '55P03'].includes((e as { code?: string })?.code ?? '');
+
+/** The first free name for the hypertable put aside by an undo. */
+export function asideName(t: string, taken: (name: string) => boolean): string {
+  for (let n = 1; n < 100; n++) { const name = n === 1 ? `${t}_hyper` : `${t}_hyper_${n}`; if (!taken(name)) return name; }
+  throw new Error(`${t}: no free name to put the hypertable aside`);
+}
+
 /** Rows newer than this are taken inside the swap: older ones no writer touches any more (the five-minute bucket is the widest). */
 export const SETTLED_MS = 15 * 60_000;
 
@@ -153,30 +178,46 @@ export async function convert(t: TsTable, opts: { compressNow?: boolean } = {}):
     await c.query(`ALTER TABLE ${t} SET (timescaledb.compress, timescaledb.compress_segmentby = 'symbol', timescaledb.compress_orderby = 'at')`);
     // Compressed by hand before the policy exists, so its background job cannot be compressing the same day.
     if (opts.compressNow) await compressNow(c, t);
-    await c.query(`SELECT add_compression_policy('${t}', compress_after => ${TS_COMPRESS_AFTER_MS}::bigint, if_not_exists => true)`);
-    await c.query(`SELECT add_retention_policy('${t}', drop_after => ${KEEP_MS[t]}::bigint, if_not_exists => true)`);
-    say(`${t}: compression after ${TS_COMPRESS_AFTER_MS / TS_DAY_MS} days and retention after ${KEEP_MS[t] / TS_DAY_MS} days set`);
+    const start = `now() + interval '${POLICY_START_DELAY}'`;
+    await c.query(`SELECT add_compression_policy('${t}', compress_after => ${TS_COMPRESS_AFTER_MS}::bigint, if_not_exists => true, initial_start => ${start})`);
+    await c.query(`SELECT add_retention_policy('${t}', drop_after => ${KEEP_MS[t]}::bigint, if_not_exists => true, initial_start => ${start})`);
+    say(`${t}: compression after ${TS_COMPRESS_AFTER_MS / TS_DAY_MS} days and retention after ${KEEP_MS[t] / TS_DAY_MS} days set (first run in ${POLICY_START_DELAY})`);
   } finally {
     await c.end();
   }
 }
 
-/** Compress every day older than the compress age now, one piece at a time, rather than wait for the policy. */
+/**
+ * Compress the days older than the compress age now, one at a time, rather than wait for the policy -- but not the days
+ * near the keep cutoff (`compressNowDay`), and a day refused by a lock fight is tried again, then left to the policy.
+ */
 async function compressNow(c: pg.Client, t: TsTable): Promise<void> {
   const s = Date.now();
-  const r = await c.query<{ c: string }>(
-    `SELECT format('%I.%I', chunk_schema, chunk_name) AS c FROM timescaledb_information.chunks
-      WHERE hypertable_schema = 'public' AND hypertable_name = $1 AND NOT is_compressed AND range_end_integer <= unix_ms_now() - ${TS_COMPRESS_AFTER_MS}
-      ORDER BY range_start_integer`, [t]);
+  const r = await c.query<{ c: string; a: string; b: string; now: string }>(
+    `SELECT format('%I.%I', chunk_schema, chunk_name) AS c, range_start_integer AS a, range_end_integer AS b, unix_ms_now() AS now
+       FROM timescaledb_information.chunks
+      WHERE hypertable_schema = 'public' AND hypertable_name = $1 AND NOT is_compressed ORDER BY range_start_integer`, [t]);
+  let done = 0, near = 0, left = 0;
   for (const x of r.rows) {
-    try {
-      await c.query(`SELECT compress_chunk($1::regclass)`, [x.c]);
-    } catch (e) {
-      if (!/already compressed/.test((e as Error).message)) throw e;
+    if (!compressNowDay(Number(x.a), Number(x.b), Number(x.now), KEEP_MS[t])) { if (Number(x.b) <= Number(x.now) - TS_COMPRESS_AFTER_MS) near++; continue; }
+    for (let i = 1; ; i++) {
+      try {
+        await c.query(`SET lock_timeout = '5s'`);
+        await c.query(`SELECT compress_chunk($1::regclass)`, [x.c]);
+        done++;
+        break;
+      } catch (e) {
+        if (/already compressed/.test((e as Error).message)) break;
+        if (!isLockFight(e)) throw e;
+        if (i >= COMPRESS_TRIES) { say(`${t}: ${x.c} left to the compression policy (${(e as Error).message})`); left++; break; }
+        await new Promise((ok) => setTimeout(ok, 2000 * i));
+      } finally {
+        await c.query(`SET lock_timeout = '30s'`);
+      }
     }
   }
   const size = await one<{ s: string }>(c, `SELECT pg_size_pretty(hypertable_size('${t}')) AS s`);
-  say(`${t}: ${r.rows.length} days compressed in ${((Date.now() - s) / 1000).toFixed(0)}s; size now ${size.s}`);
+  say(`${t}: ${done} days compressed in ${((Date.now() - s) / 1000).toFixed(0)}s (${near} near the keep cutoff and ${left} refused by locks left to the policy); size now ${size.s}`);
 }
 
 /** Put the plain table back: the rows written since the swap go into it first, then the names swap again. */
@@ -185,7 +226,8 @@ export async function undo(t: TsTable): Promise<void> {
   try {
     if (!(await exists(c, `${t}_plain`))) throw new Error(`${t}_plain does not exist: nothing to go back to`);
     if (!(await isHyper(c, t))) throw new Error(`${t} is not a hypertable`);
-    if (await exists(c, `${t}_hyper`)) throw new Error(`${t}_hyper already exists`);
+    const taken = new Set((await c.query<{ n: string }>(`SELECT relname AS n FROM pg_class WHERE relname LIKE $1`, [`${t}_hyper%`])).rows.map((x) => x.n));
+    const aside = asideName(t, (n) => taken.has(n));
     const plainIdx = await indexesOf(c, `${t}_plain`);
     const hyperIdx = await indexesOf(c, t);
     const since = Number((await one<{ m: string | null }>(c, `SELECT max(at) AS m FROM ${t}_plain`)).m ?? 0);
@@ -195,10 +237,10 @@ export async function undo(t: TsTable): Promise<void> {
       await c.query(`LOCK TABLE ${t} IN EXCLUSIVE MODE`);
       const back = await c.query(`INSERT INTO ${t}_plain SELECT * FROM ${t} WHERE at > $1 ON CONFLICT DO NOTHING`, [since]);
       for (const i of hyperIdx) {
-        if (i.pk) await c.query(`ALTER TABLE ${t} RENAME CONSTRAINT ${i.name} TO ${i.name}_hyper`);
-        else await c.query(`ALTER INDEX ${i.name} RENAME TO ${i.name}_hyper`);
+        if (i.pk) await c.query(`ALTER TABLE ${t} RENAME CONSTRAINT ${i.name} TO ${i.name}_${aside.slice(t.length + 1)}`);
+        else await c.query(`ALTER INDEX ${i.name} RENAME TO ${i.name}_${aside.slice(t.length + 1)}`);
       }
-      await c.query(`ALTER TABLE ${t} RENAME TO ${t}_hyper`);
+      await c.query(`ALTER TABLE ${t} RENAME TO ${aside}`);
       await c.query(`ALTER TABLE ${t}_plain RENAME TO ${t}`);
       for (const i of plainIdx) {
         const name = i.name.replace(/_plain$/, '');
@@ -206,13 +248,13 @@ export async function undo(t: TsTable): Promise<void> {
         else await c.query(`ALTER INDEX ${i.name} RENAME TO ${name}`);
       }
       await c.query('COMMIT');
-      say(`${t}: plain table back (${back.rowCount} newer rows carried over); the hypertable is kept as ${t}_hyper -- drop it with DROP TABLE ${t}_hyper once checked`);
+      say(`${t}: plain table back (${back.rowCount} newer rows carried over); the hypertable is kept as ${aside} -- drop it with DROP TABLE ${aside} once checked`);
     } catch (e) {
       await c.query('ROLLBACK');
       throw e;
     }
-    await c.query(`SELECT remove_retention_policy('${t}_hyper', if_exists => true)`);
-    await c.query(`SELECT remove_compression_policy('${t}_hyper', if_exists => true)`);
+    await c.query(`SELECT remove_retention_policy('${aside}', if_exists => true)`);
+    await c.query(`SELECT remove_compression_policy('${aside}', if_exists => true)`);
   } finally {
     await c.end();
   }
