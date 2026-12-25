@@ -61,6 +61,30 @@ describe('Sell burst lots', () => {
     await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ on: true, count: 11, minutes: 2, lots: 2, until: '13:00', days: WEEK, pm: { from: '14:00', until: '16:00', count: 20, minutes: 2, lots: 2 } }));
   });
 
+  it('[critical] the strong burst (owner, 25 Dec 2026: "yes build version A"): off unless kept; on at the tested 11 in 2 min, one lot above the morning\'s; saved with the rule; off saved as none', async () => {
+    const ON3 = { on: true, count: 25, minutes: 15, lots: 3, until: '13:00', days: WEEK };
+    getClusterLots.mockResolvedValue({ setting: ON3, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
+    const { unmount } = render(<ClusterLotsCard />);
+    const sw = await screen.findByRole('switch', { name: /^Strong burst \(morning\)/ });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByRole('group', { name: 'Strong sales' })).toBeNull();
+    expect(screen.getByLabelText('Sell burst lots tested')).toHaveTextContent('+₹36,065 net, ₹2,558 more loss');
+    fireEvent.click(sw);
+    expect(row('Strong sales').getByRole('button', { name: '11+' })).toHaveAttribute('aria-pressed', 'true');
+    expect(row('Strong within').getByRole('button', { name: '2 min' })).toHaveAttribute('aria-pressed', 'true');
+    expect(row('Strong lots').getByRole('button', { name: '4' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ ...ON3, strong: { count: 11, minutes: 2, lots: 4 } }));
+    unmount(); saveClusterLots.mockClear();
+    getClusterLots.mockResolvedValue({ setting: { ...ON3, strong: { count: 11, minutes: 2, lots: 4 } }, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
+    render(<ClusterLotsCard />);
+    const kept = await screen.findByRole('switch', { name: /^Strong burst \(morning\)/ });
+    expect(kept).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(kept);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveClusterLots).toHaveBeenCalledWith({ ...ON3, strong: null }));
+  });
+
   it('a kept afternoon window shows on; switched off it is saved as none', async () => {
     getClusterLots.mockResolvedValue({ setting: { ...OFF, on: true, pm: { from: '14:00', until: '16:15', count: 11, minutes: 2, lots: 2 } }, reading: { at: 0, inHours: true, day: 'mon', dayOn: true } });
     render(<ClusterLotsCard />);

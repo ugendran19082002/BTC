@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CLUSTER_LOTS_DEFAULT, ClusterLog, clusterDayOn, clusterHours, clusterLotsFor, clusterLotsProblems, clusterMarginWhy, keptClusterLots, parseClusterLots, type ClusterLots } from '../../src/strategy/cluster-lots.js';
+import { CLUSTER_LOTS_DEFAULT, CLUSTER_STRONG_TESTED, ClusterLog, clusterMinutes, clusterDayOn, clusterHours, clusterLotsFor, clusterLotsProblems, clusterMarginWhy, keptClusterLots, parseClusterLots, type ClusterLots } from '../../src/strategy/cluster-lots.js';
 
 /** The sell burst lots (owner, 21 Dec 2026: "A: 11+ sales in 2 min, before 13:00"): more lots for a sale in a burst of same-side sales. */
 const ON: ClusterLots = { ...CLUSTER_LOTS_DEFAULT, on: true };
@@ -108,4 +108,25 @@ test('[critical] morning and afternoon apart (owner, 22 Dec 2026: "morning vera 
   for (const [k, v, re] of [['count', 1, /afternoon count/], ['minutes', 31, /afternoon minutes/], ['lots', 11, /afternoon lots/]] as const) {
     assert.match(clusterLotsProblems({ ...MED, pm: { ...MED.pm!, [k]: v } }).join(' '), re, k);
   }
+});
+
+test('[critical] the strong burst (owner, 25 Dec 2026: "yes build version A"): kept, read, refused in words; a morning burst sale fast as well goes at its lots; afternoon, never', () => {
+  const A: ClusterLots = { ...ON, count: 25, minutes: 15, lots: 3, pm: { from: '14:00', until: '16:15', count: 10, minutes: 20, lots: 3 }, strong: { ...CLUSTER_STRONG_TESTED } };
+  assert.deepEqual(CLUSTER_STRONG_TESTED, { count: 11, minutes: 2, lots: 4 });
+  assert.deepEqual(clusterLotsProblems(A), []);
+  assert.deepEqual(parseClusterLots(JSON.stringify(A)), A);
+  assert.equal('strong' in keptClusterLots({ ...A, strong: null }), false, 'left out where there is none, so old saves fingerprint the same');
+  assert.equal('strong' in clusterMinutes({ ...A, strong: undefined }), false);
+  for (const g of [{ count: 1, minutes: 2, lots: 4 }, { count: 11, minutes: 0, lots: 4 }, { count: 11, minutes: 2, lots: 11 }, 'x']) assert.ok(clusterLotsProblems({ ...A, strong: g }).some((p) => /strong burst/.test(p)), JSON.stringify(g));
+  assert.match(clusterLotsProblems({ ...A, strong: { count: 11, minutes: 2, lots: 3 } }).join(' '), /more than the burst's 3/);
+  // Counts by minutes: 30 in 15, and in 2 the figure given.
+  const by = (in2: number) => (minutes: number) => (minutes === 2 ? in2 : 30) - 1;
+  const big = clusterLotsFor(A, by(12), ist('09:00:00'), 1)!;
+  assert.equal(big.lots, 4);
+  assert.match(big.why, /30 sales on this side in 15 min \(25\+\) and 12 in 2 min \(11\+\) → 4 lots/);
+  assert.equal(clusterLotsFor(A, by(10), ist('09:00:00'), 1)?.lots, 3, '10 in 2 min: the burst only');
+  assert.equal(clusterLotsFor(A, (m) => (m === 2 ? 20 : 10), ist('09:00:00'), 1), null, 'fast but small: no burst at all');
+  assert.equal(clusterLotsFor(A, by(12), ist('14:30:00'), 1)?.lots, 3, 'the afternoon has no strong burst');
+  assert.equal(clusterLotsFor(A, 40, ist('09:00:00'), 1)?.lots, 3, 'a bare count is the window\'s own minutes: strong not asked');
+  assert.equal(clusterLotsFor(A, by(12), ist('09:00:00'), 4), null, 'already at 4');
 });

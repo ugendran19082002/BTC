@@ -337,7 +337,8 @@ export const saveWeekdayLots = (setting: WeekdayLotsSetting) => post<{ ok: true;
 /** `days`: the weekdays (IST) the rule works on, in week order (sun first); all seven by default. */
 /** `pm` (22 Dec 2026): a second window later in the day, `from` to before `until` (IST), with its own count, minutes and lots. */
 export type ClusterPmSetting = { from: string; until: string; count: number; minutes: number; lots: number };
-export type ClusterLotsSetting = { on: boolean; count: number; minutes: number; lots: number; until: string; days: LotDay[]; pm?: ClusterPmSetting | null };
+export type ClusterStrongSetting = { count: number; minutes: number; lots: number };
+export type ClusterLotsSetting = { on: boolean; count: number; minutes: number; lots: number; until: string; days: LotDay[]; pm?: ClusterPmSetting | null; strong?: ClusterStrongSetting | null };
 export type ClusterLotsReading = { at: number; inHours: boolean; day: LotDay; dayOn: boolean };
 export const getClusterLots = () => json<{ setting: ClusterLotsSetting; reading?: ClusterLotsReading }>(withAccount('/api/desk/cluster-lots'));
 export const saveClusterLots = (setting: ClusterLotsSetting) => post<{ ok: true; setting: ClusterLotsSetting }>(withAccount('/api/desk/cluster-lots'), setting);

@@ -4,7 +4,7 @@ import { leverageAtPrice, type LeverageByPrice } from '../strategy/leverage-pric
 import { replaySchema } from '../replay/store.js';
 import { USDINR } from '../domain/score.js';
 import { istDate, istMinutes } from '../strategy/schedule.js';
-import { clusterMinutes, clusterWindowAt, type ClusterLots, type ClusterMinutes } from '../strategy/cluster-lots.js';
+import { clusterHitAt, clusterMinutes, type ClusterLots, type ClusterMinutes } from '../strategy/cluster-lots.js';
 import { lotDayAt } from '../strategy/weekday-lots.js';
 
 /**
@@ -119,10 +119,9 @@ export function burstLots(trades: readonly ReplayRow[], r: Rule | null): number[
   const seen: Record<string, number[]> = {};
   return trades.map((t) => {
     const at = Number(t.entry_at), list = (seen[t.side] ??= []);
-    const w = clusterWindowAt(r.hours, istMinutes(at));
-    const n = w ? list.filter((x) => x >= at - w.minutes * 60_000 && x <= at).length + 1 : 0;
+    const hit = clusterHitAt(r.hours, istMinutes(at), (minutes) => list.filter((x) => x >= at - minutes * 60_000 && x <= at).length + 1);
     list.push(at);
-    return w && n >= w.count && r.days.includes(lotDayAt(at)) ? w.lots : 0;
+    return hit && r.days.includes(lotDayAt(at)) ? hit.lots : 0;
   });
 }
 

@@ -58,6 +58,8 @@ test('[critical] 22 Dec 2026: the sell burst lots -- the 3rd PE in 2 min before 
   assert.deepEqual(burstSales(tr, { days: rule.days, hours: { count: 3, minutes: 2, lots: 2, until: 780, pm: { from: 780, until: 840, count: 3, minutes: 2, lots: 2 } } }), [false, false, false, true, true, false, false, true]);
   // Its own figures: 2 in 2 min at 3 lots from 13:00 -- the second 13:00 PE and 13:01 at 3; the morning's two at 2.
   assert.deepEqual(burstLots(tr, { days: rule.days, hours: { count: 3, minutes: 2, lots: 2, until: 780, pm: { from: 780, until: 840, count: 2, minutes: 2, lots: 3 } } }), [0, 0, 0, 2, 2, 0, 3, 3]);
+  // The strong burst (25 Dec 2026): 4 in 1 min as well at 3 lots -- only the 4th PE by 10:01 (10:00, 10:01, 10:01, 10:01).
+  assert.deepEqual(burstLots(tr, { days: rule.days, hours: { count: 3, minutes: 2, lots: 2, until: 780, pm: null, strong: { count: 4, minutes: 1, lots: 3 } } }), [0, 0, 0, 2, 3, 0, 0, 0]);
   const d = replayDay(day, lev, tr, { spot: 45_000, burst: rule })!;
   const lot = fundsRequiredPerContract({ spot: 45_000, premium: 20, leverage: 200 });
   assert.equal(d.burst!.sales, 2);

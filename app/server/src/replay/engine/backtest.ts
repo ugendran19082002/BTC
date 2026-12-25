@@ -952,7 +952,7 @@ export type AccountExtras = {
    * the account's same-side sales in the last `minutes`, this one included, before `until` (IST minute), at `lots` lots.
    * The free-margin check the live desk makes is not replayed. Null or absent: off. `pm`: the afternoon window (IST minutes).
    */
-  clusterLots?: { count: number; minutes: number; lots: number; until: number; pm?: { from: number; until: number; count: number; minutes: number; lots: number } | null } | null;
+  clusterLots?: { count: number; minutes: number; lots: number; until: number; pm?: { from: number; until: number; count: number; minutes: number; lots: number } | null; strong?: { count: number; minutes: number; lots: number } | null } | null;
   /** Filled in: what happened. */
   stats?: { capSwaps: number; everySwaps: number; hitAt: number | null; hitLossUsd: number | null; squared: number; softAt?: number | null; softClosed?: number };
 };
@@ -1332,6 +1332,13 @@ export function simulateTogether(o: {
       const count = c.kind === 'd' ? new Set([...prior.map((x) => x.mk), mk]).size : c.kind === 'g' ? prior.length : prior.length + 1;
       // The study's multiplies; the live rule's (`ownCluster`) only raises the lots to its own, as the runner does.
       if (count >= c.n && istMin < c.until) { lots = studyCluster ? lots * c.lots : Math.max(lots, c.lots); studyClusterStats.up++; }
+      // The strong burst (25 Dec 2026): a morning sale the rule raised, with the side's sales in the strong minutes (this
+      // one included) at its count as well, goes at the strong lots -- as strategy/cluster-lots.ts clusterHitAt.
+      const sg = !studyCluster && cl?.strong && ownW === cl ? cl.strong : null;
+      if (sg && count >= c.n && sg.lots > c.lots) {
+        const s2 = clusterLog.filter((x) => x.cp === cp && x.at >= entryAt - sg.minutes * 60_000 && x.at <= entryAt).length + 1;
+        if (s2 >= sg.count) lots = Math.max(lots, sg.lots);
+      }
       if (c.kind !== 'g') clusterLog.push({ at: entryAt, cp, mk });
     }
     const inCharge = fillChargesUsd({ price: entry, contracts: lots, contractValue: CONTRACT_VALUE, spot: pick.spot }).totalUsd;

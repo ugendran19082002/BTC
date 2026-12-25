@@ -24,6 +24,13 @@ const UNTIL = ['11:00', '12:00', '13:00', '14:00'] as const;
 const PM_FROM = ['13:00', '14:00', '15:00'] as const;
 const PM_UNTIL = ['15:00', '16:00', '16:15'] as const;
 const PM_TESTED = { from: '14:00', until: '16:15' } as const;
+/**
+ * The strong burst (owner, 25 Dec 2026: "yes build version A"): a morning burst sale gets more lots again when the side
+ * also had this many sales in these minutes -- big and fast at once. Switched on, it starts at the tested 11 in 2 min at
+ * one lot more than the morning's.
+ */
+const STRONG_LOTS = [3, 4, 5] as const;
+const STRONG_TESTED = { count: 11, minutes: 2 } as const;
 /** "Custom" (owner, 22 Dec 2026: "custom add"): any figure the server keeps (strategy/cluster-lots.ts limits). */
 export const BURST_CUSTOM = {
   count: { min: 2, max: 200, whole: true, unit: 'sales' },
@@ -43,7 +50,7 @@ export function daysWord(days: readonly LotDay[]): string {
   const names = LOT_DAY_ROWS.filter(([d]) => days.includes(d)).map(([, n]) => n);
   return names.length === 1 ? `${names[0]} only` : names.map((n) => n.slice(0, 3)).join(', ');
 }
-const same = (a: ClusterLotsSetting, b: ClusterLotsSetting) => a.on === b.on && a.count === b.count && a.minutes === b.minutes && a.lots === b.lots && a.until === b.until && sameDays(a.days, b.days) && JSON.stringify(a.pm ?? null) === JSON.stringify(b.pm ?? null);
+const same = (a: ClusterLotsSetting, b: ClusterLotsSetting) => a.on === b.on && a.count === b.count && a.minutes === b.minutes && a.lots === b.lots && a.until === b.until && sameDays(a.days, b.days) && JSON.stringify(a.pm ?? null) === JSON.stringify(b.pm ?? null) && JSON.stringify(a.strong ?? null) === JSON.stringify(b.strong ?? null);
 const TESTED = { count: 11, minutes: 2, lots: 2, until: '13:00' };
 const isTested = (s: ClusterLotsSetting) => s.count === TESTED.count && s.minutes === TESTED.minutes && s.lots === TESTED.lots && s.until === TESTED.until && sameDays(s.days, WEEK);
 
@@ -83,7 +90,7 @@ export function ClusterLotsCard({ several = false }: { several?: boolean }) {
       <Switch
         label="Sell burst lots" checked={draft.on} onCheckedChange={(v) => set({ on: v })}
         description={draft.on
-          ? `A sale that comes as the ${draft.count}th or later on the same side (CE or PE) within ${draft.minutes} min, before ${draft.until}, on ${daysWord(draft.days)}, is sold at ${lotsWord(draft.lots)}${draft.pm ? `; from ${draft.pm.from} to ${draft.pm.until}, the ${draft.pm.count}th or later within ${draft.pm.minutes} min at ${lotsWord(draft.pm.lots)}` : ''} -- only where the free margin holds the extra lots; else at its own. Strike, exits and caps stay the same.`
+          ? `A sale that comes as the ${draft.count}th or later on the same side (CE or PE) within ${draft.minutes} min, before ${draft.until}, on ${daysWord(draft.days)}, is sold at ${lotsWord(draft.lots)}${draft.strong ? ` (at ${lotsWord(draft.strong.lots)} when ${draft.strong.count}+ of them came within ${draft.strong.minutes} min)` : ''}${draft.pm ? `; from ${draft.pm.from} to ${draft.pm.until}, the ${draft.pm.count}th or later within ${draft.pm.minutes} min at ${lotsWord(draft.pm.lots)}` : ''} -- only where the free margin holds the extra lots; else at its own. Strike, exits and caps stay the same.`
           : 'Off: every sale at its own lots, burst or not.'}
       />
       {draft.on && (
@@ -92,6 +99,17 @@ export function ClusterLotsCard({ several = false }: { several?: boolean }) {
           <Chips<number> label="Within" value={draft.minutes} choices={MINUTES} word={(c) => `${c} min`} onPick={(minutes) => set({ minutes })} custom={BURST_CUSTOM.minutes} />
           <Chips<number> label="Lots in a burst" value={draft.lots} choices={LOTS} word={(c) => String(c)} onPick={(lots) => set({ lots })} custom={BURST_CUSTOM.lots} />
           <Chips<string> label="Until" value={draft.until} choices={withOwn(UNTIL, draft.until)} word={(c) => c} onPick={(until) => set({ until })} />
+          <Switch
+            label="Strong burst (morning)" checked={!!draft.strong} onCheckedChange={(v) => set({ strong: v ? { ...STRONG_TESTED, lots: Math.min(draft.lots + 1, BURST_CUSTOM.lots.max) } : null })}
+            description={draft.strong ? `A morning burst sale with ${draft.strong.count}+ same-side sales within ${draft.strong.minutes} min as well goes at ${lotsWord(draft.strong.lots)}.` : `Off: every morning burst sale at ${lotsWord(draft.lots)}.`}
+          />
+          {draft.strong && (
+            <>
+              <Chips<number> label="Strong sales" value={draft.strong.count} choices={COUNTS} word={(c) => `${c}+`} onPick={(count) => set({ strong: { ...draft.strong!, count } })} custom={BURST_CUSTOM.count} />
+              <Chips<number> label="Strong within" value={draft.strong.minutes} choices={MINUTES} word={(c) => `${c} min`} onPick={(minutes) => set({ strong: { ...draft.strong!, minutes } })} custom={BURST_CUSTOM.minutes} />
+              <Chips<number> label="Strong lots" value={draft.strong.lots} choices={STRONG_LOTS} word={(c) => String(c)} onPick={(lots) => set({ strong: { ...draft.strong!, lots } })} custom={BURST_CUSTOM.lots} />
+            </>
+          )}
           <Switch
             label="Afternoon window" checked={!!draft.pm} onCheckedChange={(v) => set({ pm: v ? { ...PM_TESTED, count: draft.count, minutes: draft.minutes, lots: draft.lots } : null })}
             description={draft.pm ? `Also from ${draft.pm.from} to ${draft.pm.until}: ${draft.pm.count}+ sales within ${draft.pm.minutes} min at ${lotsWord(draft.pm.lots)}, apart from the morning's.` : `Off: no burst lots after ${draft.until}.`}
@@ -127,6 +145,7 @@ export function ClusterLotsCard({ several = false }: { several?: boolean }) {
       <p aria-label="Sell burst lots tested" className="m-0 text-[12px] text-muted-foreground">
         Tested (11+ in 2 min, 2 lots, until 13:00), 8–20 Dec, all accounts: +₹8,872 net, ₹3,636 more loss, worst day −₹3,341 → −₹2,994.
         {draft.on && !isTested(draft) && <b className="font-semibold text-[var(--warn)]"> These figures are not the tested ones.</b>}
+        {' '}Strong burst 11+ in 2 min at 4 lots on top of 25+ in 15 min at 3 (13 Oct–24 Dec, all 4 accounts): +₹36,065 net, ₹2,558 more loss, worst day −₹2,532 → −₹2,496, 68 days better, none worse.
         {' '}Afternoon 14:00–16:15, same count (slow exit off, 13 Oct–22 Dec): High +₹887, Medium +₹911, no day worse; 13:00–14:00 lost on both.
       </p>
       {draft.on && (

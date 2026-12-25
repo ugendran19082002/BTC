@@ -950,4 +950,12 @@ test('[critical] the replay engine\'s sell burst lots (21 Dec 2026): the count-t
   assert.deepEqual(run({ count: 99, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: allDay, count: 3, minutes: 2, lots: 3 } }), [1, 1, 3, 1]);
   assert.deepEqual(run({ count: 99, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: allDay, count: 4, minutes: 10, lots: 3 } }), [1, 1, 1, 3]);
   assert.deepEqual(run({ count: 3, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: 0, count: 3, minutes: 2, lots: 3 } }), [1, 1, 1, 1], 'outside both');
+  // 25 Dec 2026, the strong burst: 3 in 10 min at 3 lots, and 3 in 2 min as well at 4 -- the third sale (minutes 10, 11,
+  // 11) is both; the one at 20 is the 4th in 10 min but alone in 2, so 3. Morning only: in the afternoon window, never.
+  type R = Parameters<typeof run>[0];
+  const strongRun = (x: R & { strong?: W | null }) => run(x as R);
+  assert.deepEqual(strongRun({ count: 3, minutes: 10, lots: 3, until: allDay, strong: { count: 3, minutes: 2, lots: 4 } }), [1, 1, 4, 3]);
+  assert.deepEqual(strongRun({ count: 3, minutes: 10, lots: 3, until: allDay, strong: { count: 4, minutes: 2, lots: 4 } }), [1, 1, 3, 3], 'short of the strong count');
+  assert.deepEqual(strongRun({ count: 3, minutes: 10, lots: 3, until: allDay, strong: null }), [1, 1, 3, 3]);
+  assert.deepEqual(strongRun({ count: 99, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: allDay, count: 3, minutes: 2, lots: 3 }, strong: { count: 3, minutes: 2, lots: 4 } }), [1, 1, 3, 1], 'afternoon: no strong burst');
 });
