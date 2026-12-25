@@ -267,6 +267,9 @@ services:
       # and the next run read the file and not the desk's database (engine/day-cache.ts). Kept under 12 GB, 14 days a file.
       REPLAY_CACHE_DIR: /srv/replay-cache
       REPLAY_CACHE_MAX_GB: "12"
+      # Replay speed D (live 24 Dec 2026, owner: "proceed best pratice and safe D"): a settled day's finished board kept
+      # in the same cache folder, so later accounts and runs skip rebuilding it (engine/day-cache.ts keptDayValue).
+      REPLAY_BOARD_CACHE: "1"
     volumes:
       - replay-cache:/srv/replay-cache
     read_only: true
