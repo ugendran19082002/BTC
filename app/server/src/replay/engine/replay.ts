@@ -317,6 +317,11 @@ export function perpMinutesBefore(ms: number, minutes: number): number | null {
   while (lo <= hi) { const m = (lo + hi) >> 1; const a = idxMark.at[m]!; if (a === minute) { const x = idxMark.px[m]!; return x > 0 ? x : null; } if (a < minute) lo = m + 1; else hi = m - 1; }
   return null;
 }
+/** For a test: the perp records the guards read, as `readFeeds` would leave them (minute averages stamped at the minute). */
+export function setPerpReadsForTest(o: { samples?: PerpSamples; spot10?: PerpSamples; minutes?: PerpSamples; idxMark?: PerpSamples }): void {
+  perpS = o.samples ?? { at: [], px: [] }; spot10 = o.spot10 ?? { at: [], px: [] }; idxMark = o.idxMark ?? { at: [], px: [] };
+  flowAt = o.minutes?.at ?? []; flowVwap = o.minutes?.px ?? []; flowCumB = flowAt.map(() => 0); flowCumS = flowAt.map(() => 0);
+}
 /** The trend guard (strategy/trend-guard.ts) as the live desk reads it, on the perp: true holds the sale back. */
 export function trendGuardHolds(g: { pct: number; minutes: number; from?: string }, at: number, side: 'CE' | 'PE'): boolean {
   const s = { on: true, pct: g.pct, minutes: g.minutes, ...(g.from ? { from: g.from } : {}) };
