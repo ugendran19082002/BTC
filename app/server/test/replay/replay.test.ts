@@ -344,6 +344,7 @@ test('[critical] the worker: each account-day saved under its settings and reuse
   // A passing cause (26 Dec 2026: the 25 Dec nightly lost account 1 to a timed-out read) is tried once more; 'no book' above was not.
   assert.equal(W.passingFailure('account 1 2026-12-25: canceling statement due to statement timeout'), true);
   assert.equal(W.passingFailure('Connection terminated unexpectedly'), true);
+  assert.equal(W.passingFailure('too many connections for role "desk_ro"'), true);
   assert.equal(W.passingFailure('no book'), false);
   asked.length = 0;
   let cut = 0;

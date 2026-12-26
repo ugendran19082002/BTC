@@ -40,8 +40,8 @@ const DAY_TIMEOUT_MS = Number(process.env.REPLAY_DAY_TIMEOUT_MS ?? 45 * 60_000);
  * limit while the server was busy (the 17:30 expiry, a deploy's build) -- the same read takes ~3 s when it is not.
  */
 const RETRY_PAUSE_MS = Number(process.env.REPLAY_RETRY_PAUSE_MS ?? 30_000);
-/** What a passing cause looks like: a statement cut off by its limit, a connection lost, refused or out of slots. */
-export const passingFailure = (error: string) => /statement timeout|timeout exceeded|Connection terminated|ECONNRESET|ECONNREFUSED|too many clients|remaining connection slots|terminating connection/i.test(error);
+/** What a passing cause looks like: a statement cut off by its limit, a connection lost, refused or out of slots (the read-only account holds 5: on 26 Dec 17:51-18:12 five button runs failed while a check held them). */
+export const passingFailure = (error: string) => /statement timeout|timeout exceeded|Connection terminated|ECONNRESET|ECONNREFUSED|too many clients|too many connections|remaining connection slots|terminating connection/i.test(error);
 /** The child's heap: a 10-second day's book takes a few GB. */
 const CHILD_HEAP_MB = Number(process.env.REPLAY_CHILD_HEAP_MB ?? 4500);
 
