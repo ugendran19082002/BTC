@@ -44,8 +44,12 @@ const options = (): pg.PoolConfig => {
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
     // A statement that runs longer than this is a bug, not a slow query: the
-    // largest table the desk writes has a few thousand rows.
-    statement_timeout: 15_000,
+    // largest table the desk writes has a few thousand rows. The replay's day
+    // process (worker.ts, REPLAY_CHILD) is the exception: it reads a whole day
+    // of the 10-second book at once (~660k rows, ~3 s), which a busy server --
+    // the 17:30 expiry, a deploy's build -- has pushed past 15 s (25 and 26 Dec
+    // 2026). It reads through the read-only account and never the live API's pool.
+    statement_timeout: process.env.REPLAY_CHILD === '1' ? 120_000 : 15_000,
     // An idle connection must not keep the process alive: the server has a
     // listening socket for that, and a test file that forgot to close the pool
     // would otherwise sit for `idleTimeoutMillis` before it could exit.

@@ -34,6 +34,14 @@ const IDLE_MS = 15_000;
 export const NIGHTLY_AT = 17 * 60 + 40;
 /** The longest one account-day may take before it is given up (a stuck read, a lost connection). */
 const DAY_TIMEOUT_MS = Number(process.env.REPLAY_DAY_TIMEOUT_MS ?? 45 * 60_000);
+/**
+ * A day lost to a passing cause is tried once more, after this pause, before it counts as failed (26 Dec 2026): the 25 Dec
+ * nightly run and the 26 Dec 17:26 button run each lost account 1 to a read of the 10-second book cut off by the statement
+ * limit while the server was busy (the 17:30 expiry, a deploy's build) -- the same read takes ~3 s when it is not.
+ */
+const RETRY_PAUSE_MS = Number(process.env.REPLAY_RETRY_PAUSE_MS ?? 30_000);
+/** What a passing cause looks like: a statement cut off by its limit, a connection lost, refused or out of slots. */
+export const passingFailure = (error: string) => /statement timeout|timeout exceeded|Connection terminated|ECONNRESET|ECONNREFUSED|too many clients|remaining connection slots|terminating connection/i.test(error);
 /** The child's heap: a 10-second day's book takes a few GB. */
 const CHILD_HEAP_MB = Number(process.env.REPLAY_CHILD_HEAP_MB ?? 4500);
 
@@ -98,7 +106,7 @@ async function planned(run: ReplayRun): Promise<ReplayRun> {
   return { ...run, hashes, work, totalDays: work.length, reused: cells.length - work.length };
 }
 
-export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => Date.now()): Promise<void> {
+export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => Date.now(), pauseMs = RETRY_PAUSE_MS): Promise<void> {
   const run = await planned(run0);
   const errors: string[] = [];
   let done = 0;
@@ -119,7 +127,11 @@ export async function doRun(run0: ReplayRun, replay = replayOneDay, now = () => 
     // from the start reuses only what it saved itself (picked up again after a stop).
     const have = (await planOf([w.day], [w.account], new Map([[w.account, hash]]), now()))[0];
     if (have?.state === 'fresh' && (!run.fresh || (have.replayedAt ?? 0) >= run.requestedAt)) { done++; continue; }
-    const a = await replay({ account: w.account, day: w.day, value, now: now() });
+    let a = await replay({ account: w.account, day: w.day, value, now: now() });
+    if (!a.ok && passingFailure(a.error) && !stopping) {
+      await new Promise((r) => setTimeout(r, pauseMs));
+      a = await replay({ account: w.account, day: w.day, value, now: now() });
+    }
     if (!a.ok) { errors.push(`account ${w.account} ${w.day}: ${a.error}`); done++; continue; }
     await saveReplayDay({
       account: w.account, day: w.day, settingsHash: hash, own, runId: run.id, book: a.book, settingsAt, replayedAt: now(),

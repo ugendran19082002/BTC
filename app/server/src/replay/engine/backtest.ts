@@ -539,7 +539,14 @@ export type DayPlan = {
   /**
    * The strike and the lots, from one reading of the board (both sides, as it stood at `at`). Null: nothing to sell.
    */
-  pick: (board: readonly BoardRow[], cp: 'C' | 'P', at: number) => { row: BoardRow; lots: number } | null;
+  pick: (board: readonly BoardRow[], cp: 'C' | 'P', at: number, deltaMax?: number | null) => { row: BoardRow; lots: number } | null;
+  /**
+   * The delta the live desk puts in place of the strategy's own at a moment (strategy/runner.ts: the BTC-level table, then
+   * the distance rule, which wins): handed to `pick` as `deltaMax`, so the strike is picked with it -- the strike nearest
+   * the money at or under it, refused under the premium floor -- and the forward past a full strike picks with it too, as
+   * the runner does. Null (or absent): the strategy's own.
+   */
+  deltaAt?: (at: number) => number | null;
   /** The perp level that ends the trade at its target. */
   targetOf: (sig: BtSignal) => number;
   /** The option's own target and stop, as shares of the premium sold; 0 is none. */
@@ -750,7 +757,7 @@ export function planOfStrategy(s: Strategy, span: { from: number; to: number }, 
       if (noteSkip(needSl > 0 && sl < needSl ? 'sl-min' : needTgt > 0 && tgt < needTgt ? 'tgt-min' : mostSl > 0 && sl > mostSl ? 'sl-max' : mostTgt > 0 && tgt > mostTgt ? 'tgt-max' : null)) return 'distance';
       return null;
     },
-    pick: (board, cp, at) => {
+    pick: (board, cp, at, deltaMax) => {
       const spot = board.find((r) => r.spot !== null)?.spot ?? null;
       const nearest = spot === null ? null : board.reduce<number | null>((best, r) => (best === null || Math.abs(r.strike - spot) < Math.abs(best - spot) ? r.strike : best), null);
       const candidates: Candidate[] = board.map((r) => ({
@@ -761,7 +768,9 @@ export function planOfStrategy(s: Strategy, span: { from: number; to: number }, 
       }));
       // The strike rule in force at that minute: the strategy's own, or the block the clock had reached.
       const now = strikePickAt(c, istMinutes(at));
-      const sel = selectLegs({ ...s, config: { ...c, ...now.pick, legs: cp === 'P' ? 'PE' : 'CE' } }, candidates, { spot, hoursToExpiry: (span.to - at) / 3_600_000 });
+      // The live desk's own delta in place of the strategy's (`DayPlan.deltaAt`), on a delta rule only -- as the runner sets `pickNow`.
+      const pk = deltaMax !== null && deltaMax !== undefined && now.pick.strikeRule === 'delta' ? { ...now.pick, delta: { ...(now.pick.delta ?? {}), max: deltaMax } } : now.pick;
+      const sel = selectLegs({ ...s, config: { ...c, ...pk, legs: cp === 'P' ? 'PE' : 'CE' } }, candidates, { spot, hoursToExpiry: (span.to - at) / 3_600_000 });
       const chosen = sel.legs[0];
       const row = chosen ? board.find((r) => r.cp === cp && r.strike === chosen.strike) : undefined;
       if (!chosen || !row || row.bid === null || !(row.bid >= studyFloorOf(at, c.minPremiumUsd ?? MIN_PREMIUM)) || row.ask === null || !(row.ask > 0)) return null;
@@ -972,7 +981,7 @@ export function simulateTogether(o: {
   const board = isPrepared(o.board) ? o.board : prepareBoard(o.board);
   const times = board.times;
   // A strike rule's pick depends on the reading and the side alone: thousands of signals share a few hundred of them.
-  const picksOf = o.books.map(() => new Map<number, ReturnType<DayPlan['pick']>>());
+  const picksOf = o.books.map(() => new Map<number | string, ReturnType<DayPlan['pick']>>());
   // The target and the stop by the clock depend on the minute alone.
   const tgtPctsOf = o.books.map(() => new Map<number, number>()), stopPctsOf = o.books.map(() => new Map<number, number>());
   const pctAt = (memo: Map<number, number>, f: (at: number) => number, at: number) => { let v = memo.get(at); if (v === undefined) { v = f(at); memo.set(at, v); } return v; };
@@ -1121,10 +1130,13 @@ export function simulateTogether(o: {
     const sessPick = sess >= 0 ? plan.bySession!.pick[sess] ?? null : null;
     const volPick = plan.pickByVol && vol ? plan.pickByVol[vol] : null;
     const levelPick = sessPick ?? volPick;
-    const pickKey = ((near * 2 + (cp === 'P' ? 1 : 0)) * 4 + (!sessPick && volPick && vol ? 1 + VOL_LEVELS.indexOf(vol) : 0)) * 32 + (sessPick ? 1 + sess : 0);
+    // The live desk's own delta at the fill (`DayPlan.deltaAt`): the pick, and any forward past a full strike, use it.
+    const deltaNow = plan.deltaAt ? plan.deltaAt(t0) : null;
+    const pickKey0 = ((near * 2 + (cp === 'P' ? 1 : 0)) * 4 + (!sessPick && volPick && vol ? 1 + VOL_LEVELS.indexOf(vol) : 0)) * 32 + (sessPick ? 1 + sess : 0);
+    const pickKey = deltaNow === null ? pickKey0 : `${pickKey0}|${deltaNow}`;
     let picked = picks.get(pickKey);
     if (picked === undefined) {
-      picked = (levelPick ?? plan.pick)(readingAt(board, times[near]!), cp, times[near]!);
+      picked = (levelPick ?? plan.pick)(readingAt(board, times[near]!), cp, times[near]!, deltaNow);
       picks.set(pickKey, picked);
     }
     if (!picked) { skip('no-strike'); continue; }
@@ -1142,7 +1154,7 @@ export function simulateTogether(o: {
       if (onStrike(first.strike) >= cap) {
         if (desk.strikeFull === 'skip') { skip('strike-limit'); continue; }
         const out = readingAt(board, times[near]!).filter((r) => r.cp === cp && (cp === 'C' ? r.strike > first.strike : r.strike < first.strike) && onStrike(r.strike) < cap);
-        const again = out.length ? (levelPick ?? plan.pick)(out, cp, times[near]!) : null;
+        const again = out.length ? (levelPick ?? plan.pick)(out, cp, times[near]!, deltaNow) : null;
         if (!again) { skip('strike-limit'); continue; }
         picked = again;
         fwdFrom = first.strike;
@@ -2767,6 +2779,8 @@ export type LiveCheckAsk = {
   pickGuard?: (at: number, side: 'CE' | 'PE', row: BoardRow) => boolean;
   /** The strike picked replaced by another row of the same reading, or 'skip'; null keeps it (`DayPlan.relocate`). */
   relocate?: (at: number, side: 'CE' | 'PE', row: BoardRow, rows: readonly BoardRow[]) => BoardRow | 'skip' | null;
+  /** The live desk's own delta in place of the strategy's at a moment (`DayPlan.deltaAt`). */
+  deltaAt?: (at: number) => number | null;
   /** An exit tried each minute a trade is open (`DayPlan.moveExit`). */
   moveExit?: (at: number, side: 'CE' | 'PE', strike: number, entryAt: number, offer: number, entry: number) => boolean;
   /** Where the stop is worked, and how many mark readings trigger it (`DayPlan.stopMode`); the close-out cap on it. */
@@ -3030,7 +3044,7 @@ async function liveCheckNow(o: LiveCheckAsk): Promise<LiveCheck> {
       // A replay's own rules laid over each book's plan; a live check asks none of them, and its plans are as ever.
       const guarded = (plan0: DayPlan): DayPlan => {
         const plan: DayPlan = {
-          ...plan0, ...(o.moveExit ? { moveExit: o.moveExit } : {}), ...(o.pickGuard ? { pickGuard: o.pickGuard } : {}), ...(o.relocate ? { relocate: o.relocate } : {}),
+          ...plan0, ...(o.moveExit ? { moveExit: o.moveExit } : {}), ...(o.pickGuard ? { pickGuard: o.pickGuard } : {}), ...(o.relocate ? { relocate: o.relocate } : {}), ...(o.deltaAt ? { deltaAt: o.deltaAt } : {}),
           ...(o.stopMode ? { stopMode: o.stopMode } : {}), ...(o.stopConfirmN ? { stopConfirmN: o.stopConfirmN } : {}), ...(o.stopCap ? { stopCap: true } : {}), ...(o.leverage ? { leverage: o.leverage } : {}), ...(o.tgtShift ? { tgtShift: o.tgtShift } : {}),
         };
         return o.guard ? { ...plan, refuses: (sig) => plan.refuses(sig) ?? (o.guard!(sig.filledAt, sig.dir === 1 ? 'PE' : 'CE') ? 'guard' : null) } : plan;

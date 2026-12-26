@@ -341,6 +341,23 @@ test('[critical] the worker: each account-day saved under its settings and reuse
   await W.doRun((await S.takeRun(9_000))!, fake as any, () => 10_000);
   assert.deepEqual(asked, ['2026-10-03']);
   void b;
+  // A passing cause (26 Dec 2026: the 25 Dec nightly lost account 1 to a timed-out read) is tried once more; 'no book' above was not.
+  assert.equal(W.passingFailure('account 1 2026-12-25: canceling statement due to statement timeout'), true);
+  assert.equal(W.passingFailure('Connection terminated unexpectedly'), true);
+  assert.equal(W.passingFailure('no book'), false);
+  asked.length = 0;
+  let cut = 0;
+  const flaky = async (job: { account: number; day: string; value: unknown }) => {
+    if (job.day === '2026-10-04' && cut++ === 0) { asked.push(job.day); return { ok: false as const, error: 'canceling statement due to statement timeout' }; }
+    return fake(job);
+  };
+  await S.askRun('button', 'now', '2026-10-04', '2026-10-04', [1], { 1: h }, [{ account: 1, day: '2026-10-04' }], 0, 11_000);
+  const r4 = (await S.takeRun(12_000))!;
+  await W.doRun(r4, flaky as any, () => 13_000, 0);
+  assert.deepEqual(asked, ['2026-10-04', '2026-10-04'], 'tried twice');
+  const done4 = (await S.listRuns(100)).find((r) => r.id === r4.id)!;
+  assert.equal(done4.status, 'done', 'the second try saved it');
+  assert.equal((await S.replayDays('2026-10-04', '2026-10-04', 1, new Map([[1, h]]))).length, 1);
   // `then`: a setting changed after the day is read as it was before the change.
   const T = 4_000_000_000_000;
   await query(`INSERT INTO settings (key, value) VALUES ('signal_replay_knob@1', '120') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`);

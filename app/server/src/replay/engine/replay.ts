@@ -7,7 +7,8 @@ import { marketRows } from './day-cache.js';
 import { seriesRows } from './series.js';
 import { perpSamplesBetween } from '../../market/perp-samples.js';
 import { liveCheckHere, noteSkip, setStudyFlip, setStudySlMin, studySlMinStats, studyFloorOf, type AccountExtras, type BoardRow, type BtTrade } from './backtest.js';
-import type { ExitStep, MomentumGuard, Strategy } from '../../strategy/types.js';
+import { marketGuardWhy, type ExitStep, type MomentumGuard, type Strategy } from '../../strategy/types.js';
+import { trendGuardHours, trendGuardWhy } from '../../strategy/trend-guard.js';
 import { fundsRequiredPerContract } from '../../trading/margin.js';
 import { DEFAULT_LEVERAGE } from '../../trading/order-plan.js';
 import { saleLeverage, type LeverageByPrice } from '../../strategy/leverage-price.js';
@@ -204,7 +205,7 @@ export function feedsOf(index: { at: number; price: number }[], iv: { at: number
 async function readFeeds(from: string, to: string): Promise<Feeds> {
   const since = atIst(from, '00:00') - 3 * 86_400_000, until = atIst(to, '17:31');
   const [idx, iv] = await Promise.all([
-    marketRows<{ at: string; price: number }>('SELECT at, price FROM index_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until], until),
+    marketRows<{ at: string; price: number; mark: number | null }>('SELECT at, price, mark FROM index_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until], until),
     // ATM IV a minute at a time, from the options themselves: the call nearest 0.5 delta -- the kept series where every
     // day it needs is done (series.ts), else the statement itself.
     seriesRows('atm_iv_1m', since, until, true).then((kept): Promise<{ at: string | number; iv: number }[]> | { at: string | number; iv: number }[] => kept?.map((x) => ({ at: x.at, iv: x.v })) ?? marketRows<{ at: string | number; iv: number }>(`SELECT DISTINCT ON (at) at, mark_iv AS iv FROM option_snapshots_1m
@@ -226,6 +227,7 @@ async function readFeeds(from: string, to: string): Promise<Feeds> {
     spot10 = { at: sp.map((x) => Number(x.at)), px: sp.map((x) => Number(x.px)) };
   } else spot10 = { at: [], px: [] };
   perpS = { at: ps.map((x) => x.at), px: ps.map((x) => x.px) };
+  idxMark = { at: idx.map((x) => Number(x.at)), px: idx.map((x) => (x.mark === null ? NaN : Number(x.mark))) };
   // STUDY copy (1 Dec 2026, "move exit with pressure confirm"): the perp's taker flow a minute at a time, as running sums.
   if (process.env.STUDY_FLOW === '1') {
     const fl = await marketRows<{ at: string; b: number; s: number; v: number | null }>('SELECT at, buy_volume AS b, sell_volume AS s, vwap AS v FROM trade_flow_1m WHERE at > $1 AND at <= $2 ORDER BY at', [since, until], until);
@@ -289,6 +291,37 @@ export function sampledMoveHit(s: PerpSamples, at: number, lookMs: number, entry
     if (side === 'CE' ? move >= m.pct : move <= -m.pct) return true;
   }
   return false;
+}
+/** The index's mark a minute at a time (`index_1m.mark`): the live desk's stand-in for a minute the perp's tape has no average for. */
+let idxMark: PerpSamples = { at: [], px: [] };
+/**
+ * The perp as the live desk's entry guards read it (owner, 26 Dec 2026: "replay bugs fix best pratice and i want perfect
+ * calcultion"). The momentum guard, its 15-minute check and the trend guard judge the perp's last trade as the socket
+ * heard it (runner.ts `perpNow`) against the average of the minute `n` minutes before (`perpAtMinutes`: the tape's
+ * average, else the index's mark). The replay read the last FINISHED minute's average for "now" -- on 26 Dec at 08:36:02
+ * the desk read 49,577.5 against 49,977 at 07:36, down 399, over the 0.8% line (397 pts), and sold no put; the 08:35
+ * average (49,580.5) read 396 and the replay sold 18, all bought back by the move exit.
+ *
+ * "Now": the desk's own 5-second samples (perp_samples, from 22 Dec 2026) at most 15 s old, else the 10-second book's
+ * BTC at most 20 s old, else the last finished minute's average -- the fast move exit's order.
+ */
+export function perpNowAt(ms: number): number | null {
+  return sampleAt(perpS, ms, SAMPLE_NOW_MS) ?? sampleAt(spot10, ms, SPOT10_STALE_MS) ?? flowVwapAt(ms);
+}
+/** The perp for the minute that starts `minutes` before `ms`, as `perpAtMinutes` reads it: the tape's average, else the index's mark. */
+export function perpMinutesBefore(ms: number, minutes: number): number | null {
+  const minute = Math.floor((ms - minutes * 60_000) / 60_000) * 60_000;
+  const v = flowBarAt(minute);
+  if (v !== null && v > 0) return v;
+  let lo = 0, hi = idxMark.at.length - 1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; const a = idxMark.at[m]!; if (a === minute) { const x = idxMark.px[m]!; return x > 0 ? x : null; } if (a < minute) lo = m + 1; else hi = m - 1; }
+  return null;
+}
+/** The trend guard (strategy/trend-guard.ts) as the live desk reads it, on the perp: true holds the sale back. */
+export function trendGuardHolds(g: { pct: number; minutes: number; from?: string }, at: number, side: 'CE' | 'PE'): boolean {
+  const s = { on: true, pct: g.pct, minutes: g.minutes, ...(g.from ? { from: g.from } : {}) };
+  if (!trendGuardHours(s, Math.floor((((at + 19_800_000) % 86_400_000) + 86_400_000) % 86_400_000 / 60_000))) return false;
+  return trendGuardWhy(s, side, perpNowAt(at), perpMinutesBefore(at, g.minutes)) !== null;
 }
 /** STUDY copy (1 Dec 2026, "15:05 false alarm"): the perp's traded vwap for the minute at or before `ms` (within a minute), null when unknown. */
 /** STUDY (9 Dec): the perp bar stamped exactly `minute` (a finished one when it is in the past), its vwap. */
@@ -465,25 +498,23 @@ export function guardOf(g: MomentumGuard, f: Feeds): (at: number, side: 'CE' | '
   const momentum = (at: number, side: 'CE' | 'PE'): boolean => {
     if (!g.on || (g.sides === 'ce' && side === 'PE')) return false;
     if (process.env.NOLA) {
-      // STUDY (9 Dec): as live (runner.ts perpRiseNow) -- the perp now (here: its last finished minute's vwap) against its
-      // average in the minute an hour / 15 minutes before; not the index.
-      const now = flowVwapAt(at), bar = (t: number) => flowBarAt(Math.floor(t / 60_000) * 60_000);
-      const h = bar(at - 3_600_000), q = bar(at - 900_000);
-      if (now !== null && h !== null) {
-        const rise = now - h;
-        if (g.unit === 'pct' ? against(side, (rise / h) * 100, g.pct) : (side === 'PE' ? -rise >= g.pts : rise >= g.pts)) return true;
-      }
+      // As live (runner.ts `marketGuardWhy`, 26 Dec 2026): the perp now (`perpNowAt`) against the minute an hour / 15 minutes
+      // before (`perpMinutesBefore`), the line read by the live rule's own code -- points, or a per cent of the price now.
+      const now = perpNowAt(at);
+      if (now === null) return false;
+      const h = perpMinutesBefore(at, 60), q = perpMinutesBefore(at, 15);
       // STUDY (10 Dec, owner: "1h momentum block + 30m, 1h + 30m + 15m etc"): MGW = "min:pct,..." replaces the 15-minute
       // check with these windows (the 1h block stays); "none" = the 1h block alone.
       if (process.env.MGW) {
-        if (now === null || process.env.MGW === 'none') return false;
+        if (marketGuardWhy({ ...g, q15: { ...g.q15, on: false }, iv: { ...g.iv, on: false } }, side, { perp: now, hourAgo: h, quarterAgo: null, ivNow: null, ivHourAgo: null }) !== null) return true;
+        if (process.env.MGW === 'none') return false;
         for (const w of process.env.MGW.split(',')) {
-          const [mn, pc] = w.split(':').map(Number); const b = bar(at - mn! * 60_000);
+          const [mn, pc] = w.split(':').map(Number); const b = perpMinutesBefore(at, mn!);
           if (b !== null && against(side, ((now - b) / b) * 100, pc!)) { studyMgwHits[mn!] = (studyMgwHits[mn!] ?? 0) + 1; return true; }
         }
         return false;
       }
-      return g.q15.on && now !== null && q !== null && against(side, ((now - q) / q) * 100, g.q15.pct);
+      return marketGuardWhy({ ...g, iv: { ...g.iv, on: false } }, side, { perp: now, hourAgo: h, quarterAgo: q, ivNow: null, ivHourAgo: null }) !== null;
     }
     const m60 = f.move(at, 60);
     if (g.unit === 'pct') { if (against(side, m60, g.pct)) return true; }
@@ -686,8 +717,16 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
     const session = sessionFor(a, lots, f);
     const floor = s.minPremium;
     const floorAt = (at: number) => studyFloorOf(at, floor);
-    // The distance rule's delta: the strike of the same side, the same reading, nearest under the category's delta and paying the floor.
-    const relocate0 = cats ? (at: number, _side: 'CE' | 'PE', row: BoardRow, reading: readonly BoardRow[]) => {
+    /*
+     * The distance rule's delta (owner, 26 Dec 2026: "replay bugs fix best pratice and i want perfect calcultion"): handed to
+     * the pick (`deltaAt`, below), as the runner sets the strategy's delta to it before it picks -- the strike nearest the
+     * money at or under it, refused when that one pays under the floor, and the forward past a full strike picked with it
+     * too. It was laid on after the pick and the forward, as the strike nearest under the delta that paid the floor, and
+     * the pick kept where none did: on 26 Dec at 15:15 the desk's zone delta 0.08 found CE 49600 at $2.1 and sold nothing
+     * (under the $9 floor); the replay kept the weekend 0.09 pick, CE 49400 at $10 -- 56 sales, all stopped at 16:25, -₹703.
+     * The old way stays for the studies that shape it (`setStudyOnlyLower`, `setStudyCap`) only.
+     */
+    const relocate0 = cats && (studyOnlyLower || studyCap !== null) ? (at: number, _side: 'CE' | 'PE', row: BoardRow, reading: readonly BoardRow[]) => {
       const c = catAt(at); const want = c ? cats[c].delta : null;
       if (want === null || want === undefined) return null;
       if (studyOnlyLower && row.delta !== null && Math.abs(row.delta) <= want + 1e-9) return null;
@@ -1023,20 +1062,26 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
         const v = hiP > 0 && days.size >= need ? hiP : null; hc.set(b, v); return v;
       };
     }
-    const relocateLv = !lvl ? relocateDl : (at: number, side: 'CE' | 'PE', row: BoardRow, reading: readonly BoardRow[]) => {
-      const r = relocateDl ? relocateDl(at, side, row, reading) : null;
-      if (r === 'skip' || r) return r;
-      const c = cats ? catAt(at) : null; if (c && cats![c].delta !== null && cats![c].delta !== undefined) return r;
+    /*
+     * The delta the live desk sells at, in place of the strategy's own (runner.ts, `pickNow`): the BTC-level table's where it
+     * is on, then the distance rule's where it fires, which wins. Handed to the pick (`DayPlan.deltaAt`), so the strike and
+     * any forward past a full one are picked with it, and the floor refuses what the desk would refuse.
+     */
+    const distanceFires = !relocate0;
+    const deltaAt = (cats && distanceFires) || lvl ? (at: number): number | null => {
+      const c = cats ? catAt(at) : null; const want = c ? cats![c].delta : null;
+      if (distanceFires && want !== null && want !== undefined) return want;
+      // Where the distance rule fires (old way, studies) the table is not read, as live.
+      if (!lvl || (want !== null && want !== undefined)) return null;
       const own = accDeltaAt(at);
       const mm = Math.floor((((at + 19_800_000) % 86_400_000) + 86_400_000) % 86_400_000 / 60_000);
       const p = btcLevelPick(lvl, f.px(at), lvlHigh!(at), mm, own);
-      if (p.delta === null || Math.abs(p.delta - own) < 1e-9) return r;
+      if (p.delta === null) return null;
       studyLevelHits.n++;
-      const np = pickAt(reading, row.cp, p.delta, at);
-      if (!np) { noteSkip('no-strike'); return 'skip'; }
-      if (np.strike !== row.strike) studyLevelHits.moved++;
-      return np.strike !== row.strike ? np : null;
-    };
+      if (Math.abs(p.delta - own) >= 1e-9) studyLevelHits.moved++;
+      return p.delta;
+    } : undefined;
+    const relocateLv = relocateDl;
     const trades: { day: string; t: BtTrade }[] = [];
     const hits = new Map<string, number | null>();
     await liveCheckHere({
@@ -1062,7 +1107,10 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
       }],
       // STUDY copy (2 Dec 2026, "C: spike-speed"): also skip a sale while BTC has run toward it fast (`setStudySpeed`).
       // Each part leaves its word for the reason count (`noteSkip`); the worker's own block (flow / wipe-out skip) leaves its own.
-      guard: ((g0) => (at: number, side: 'CE' | 'PE') => g0(at, side) || (xBlock ? xBlock.has(Math.floor(at / 60000) + '|' + side) && noteSkip('other') : false) || (replayBlock ? replayBlock(key, at, side) : false) || (studySpeed ? studySpeed(at, side, f) && noteSkip('other') : false) || (studyNs?.trend !== undefined && (!studyNs.trendFrom || new Date(at + 19_800_000).toISOString().slice(11, 16) >= studyNs.trendFrom) && ((mv) => mv !== null && (side === 'PE' ? -mv : mv) >= studyNs!.trend! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, studyNs!.trendMin ?? 240)))
+      guard: ((g0) => (at: number, side: 'CE' | 'PE') => g0(at, side) || (xBlock ? xBlock.has(Math.floor(at / 60000) + '|' + side) && noteSkip('other') : false) || (replayBlock ? replayBlock(key, at, side) : false) || (studySpeed ? studySpeed(at, side, f) && noteSkip('other') : false) || (studyNs?.trend !== undefined && (process.env.NOLA
+        // As live (runner.ts, 26 Dec 2026): the perp now against the perp's minute `trendMin` before, by the live rule's own code.
+        ? trendGuardHolds({ pct: studyNs.trend, minutes: studyNs.trendMin ?? 240, ...(studyNs.trendFrom ? { from: studyNs.trendFrom } : {}) }, at, side) && (studyNsHits.trend++, noteSkip('trend-guard'))
+        : (!studyNs.trendFrom || new Date(at + 19_800_000).toISOString().slice(11, 16) >= studyNs.trendFrom) && ((mv) => mv !== null && (side === 'PE' ? -mv : mv) >= studyNs!.trend! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, studyNs!.trendMin ?? 240))))
         // STUDY (14 Dec 2026 research): away = skip a sale after BTC ran AWAY from its side by that much in 240 min (a call after a dump, a put after a pump); awaySide: that side only.
         || (studyNs?.away !== undefined && (!studyNs.awaySide || studyNs.awaySide === side) && ((mv) => mv !== null && (side === 'CE' ? -mv : mv) >= studyNs!.away! && (studyNsHits.trend++, noteSkip('trend-guard')))(f.move(at, 240))))(guardOf(a.guard, f)),
       pickGuard: (a.guard.bid.on || studyMaxSpread !== null || (a as any).dskip?.on) ? (_at: number, _side: 'CE' | 'PE', row: BoardRow) => {
@@ -1083,6 +1131,7 @@ export async function runReplay(ask: ReplayAsk, progress: (p: ReplayProgress) =>
         return ((a.guard.bid.on && typeof row.bidSize === 'number' && Number.isFinite(row.bidSize) && row.bidSize < a.guard.bid.min) && noteSkip('thin-bid')) || (studyMaxSpread !== null && spreadWide(row) && noteSkip('spread'));
       } : undefined,
       ...(relocateLv ? { relocate: relocateLv } : {}),
+      ...(deltaAt ? { deltaAt } : {}),
       // STUDY copy (8 Dec 2026, owner: "slow exit ... 1.2% in 90 min, strike within 1.5%, from 09:00", merged with the move exit):
       // SLOWX = {pct, minutes, nearPct, from, to?} -- a second, slow move test beside the live one; either buys back.
       ...(a.moveExit.on ? { moveExit: ((fast: (at: number, side: 'CE' | 'PE', strike: number, entryAt: number, offer: number, entry: number) => boolean) => (at: number, side: 'CE' | 'PE', strike: number, entryAt: number, offer: number, entry: number): boolean => {
