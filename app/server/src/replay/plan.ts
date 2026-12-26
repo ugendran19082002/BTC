@@ -23,8 +23,14 @@ export type { Mode };
  * have done today -- "replay with all current settings"), and `then`, with the settings live on that day.
  */
 
-/** The replay engine's version: a replay made by another is run again. The worker writes the one it is. */
-export const ENGINE = 'study-1';
+/**
+ * The replay engine's version: a replay made by another is run again. The worker writes the one it is.
+ * study-2 (26 Dec 2026, owner: "replay bugs fix best pratice and i want perfect calcultion"): the distance rule's and the
+ * BTC-level table's delta picked with, as live (a strike under the floor refused, not the strategy's own kept; a forward
+ * past a full strike at that delta); the floor on the offer an "at the offer" sale is checked at; the momentum, 15-minute
+ * and trend guards on the perp's last trade (the desk's own samples) by the live rules' own code.
+ */
+export const ENGINE = 'study-2';
 
 /**
  * Settings the replay engine does not read, left out of a replay's settings: changing one does not make a saved replay
