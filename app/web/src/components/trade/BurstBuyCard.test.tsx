@@ -181,6 +181,28 @@ describe('Burst buy', () => {
     expect(fromDraft({ ...draftOf(), legs: [{ ...leg, unit: 'peak' as const, move: '100', by: '20' }] }).setting!.legs[0]!.trail).toEqual({ move: 100, by: 20, unit: 'peak' });
   });
 
+  it('[critical] stop to entry with a third and fourth step (26 Dec 2026): boxes on the card, saved in order, kept when loaded, refused out of order', async () => {
+    const leg = { lots: '15', targetPct: '', stopPct: '60', holdMin: '', move: '40', by: '20', unit: 'entry' as const, accounts: null, move2: '60', by2: '40', move3: '100', by3: '70', move4: '', by4: '' };
+    const out = fromDraft({ ...draftOf(), legs: [leg] });
+    expect(out.why).toBeNull();
+    expect(out.setting!.legs[0]!.trail).toEqual({ move: 40, by: 20, unit: 'entry', more: [{ move: 60, by: 40 }, { move: 100, by: 70 }] });
+    expect(legWords(out.setting!.legs[0]!)).toBe('15 lots: no target, −60% stop to entry +20% from +40%, to entry +40% from +60%, to entry +70% from +100%, to the end');
+    expect(fromDraft({ ...draftOf(), legs: [{ ...leg, move4: '150', by4: '120' }] }).setting!.legs[0]!.trail!.more).toEqual([{ move: 60, by: 40 }, { move: 100, by: 70 }, { move: 150, by: 120 }]);
+    expect(fromDraft({ ...draftOf(), legs: [{ ...leg, move3: '50' }] }).why).toMatch(/third step starts higher than the second/);
+    expect(fromDraft({ ...draftOf(), legs: [{ ...leg, move2: '', by2: '' }] }).why).toMatch(/third step needs the second step first/);
+    // The live setting with three steps loads into the boxes and saves back unchanged.
+    getBurstBuy.mockResolvedValue(view({ ...OFF, on: true, legs: [{ lots: 15, targetPct: null, stopPct: 60, holdMin: null, trail: { move: 40, by: 20, unit: 'entry', more: [{ move: 60, by: 40 }, { move: 100, by: 70 }] } }] }, []));
+    render(<BurstBuyCard />);
+    expect(await screen.findByLabelText('Row 1 third step at')).toHaveValue(100);
+    expect(screen.getByLabelText('Row 1 third step lock')).toHaveValue(70);
+    expect(screen.getByLabelText('Row 1 fourth step at')).toHaveValue(null);
+    fireEvent.change(screen.getByLabelText('Row 1 fourth step at'), { target: { value: '150' } });
+    fireEvent.change(screen.getByLabelText('Row 1 fourth step lock'), { target: { value: '120' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveBurstBuy).toHaveBeenCalled());
+    expect(saveBurstBuy.mock.calls.at(-1)![0].legs[0].trail).toEqual({ move: 40, by: 20, unit: 'entry', more: [{ move: 60, by: 40 }, { move: 100, by: 70 }, { move: 150, by: 120 }] });
+  });
+
   it('[critical] the phone\'s glance: live or off, the hits now (all accounts together), the buys by account; nothing to set', async () => {
     getBurstBuy.mockResolvedValue(view({ ...OFF, on: true, mode: 'live', hits: 125, legs: [{ lots: 25, targetPct: 100, stopPct: 50, holdMin: null, trail: null }] }, [row({ account: 2 })]));
     render(<BurstBuyStatus accounts={[{ id: 2, name: 'Medium' }]} />);
