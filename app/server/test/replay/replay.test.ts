@@ -592,6 +592,43 @@ test('[critical] replay again from the start (16 Dec 2026: "replay again, not re
   assert.deepEqual(asked, []);
 });
 
+test('[critical] the entry guards read the perp as the live desk does (26 Dec 2026): the last trade heard against the minute an hour before, by the live rule\'s own line', async () => {
+  const R = await import('../../src/replay/engine/replay.js');
+  const { momentumGuardOf } = await import('../../src/strategy/types.js');
+  // 26 Dec: 07:36 averaged 49,976.9; 08:35 averaged 49,580.5; the desk heard 49,577.5 at 08:36:02 and sold no put (down 399,
+  // over 0.8% of the price now, 396.6); the finished minute's average reads down 396 -- under it.
+  const g = momentumGuardOf(JSON.stringify({ iv: { on: false, pts: 15 }, on: true, bid: { on: true, min: 500 }, pct: 0.8, pts: 250, q15: { on: true, pct: 0.4 }, unit: 'pct', sides: 'both' }));
+  const m = (hm: string) => Date.parse(`2026-12-26T${hm}:00+05:30`), t = m('08:36') + 2_000;
+  const minutes = { at: [m('07:36'), m('08:35')], px: [49_976.9, 49_580.5] };
+  const was = process.env.NOLA; process.env.NOLA = '1';
+  try {
+    const guard = R.guardOf(g, R.feedsOf([], []));
+    R.setPerpReadsForTest({ minutes, samples: { at: [t - 5_000, t], px: [49_588, 49_577.5] } });
+    assert.equal(R.perpNowAt(t), 49_577.5);
+    assert.equal(R.perpMinutesBefore(t, 60), 49_976.9);
+    assert.equal(guard(t, 'PE'), true, 'the desk\'s own sample: held back, as live');
+    assert.equal(guard(t, 'CE'), false, 'a call after a fall');
+    R.setPerpReadsForTest({ minutes });
+    assert.equal(R.perpNowAt(t), 49_580.5, 'no sample: the finished minute');
+    assert.equal(guard(t, 'PE'), false, 'down 396, under the line');
+    // The 10-second book's BTC where there is no sample, at most 20 s old; the index's mark where the minute has no average.
+    R.setPerpReadsForTest({ minutes: { at: [m('08:35')], px: [49_580.5] }, spot10: { at: [t - 2_000], px: [49_570] }, idxMark: { at: [m('07:36')], px: [49_990] } });
+    assert.equal(R.perpNowAt(t), 49_570);
+    assert.equal(R.perpNowAt(t + 25_000), 49_580.5, 'stale: the minute');
+    assert.equal(R.perpMinutesBefore(t, 60), 49_990);
+    assert.equal(R.perpMinutesBefore(t, 61), null);
+    // The trend guard on the same reads, from its own time.
+    R.setPerpReadsForTest({ minutes, samples: { at: [t], px: [49_577.5] } });
+    assert.equal(R.trendGuardHolds({ pct: 0.75, minutes: 60 }, t, 'PE'), true, 'down 0.80% over the hour');
+    assert.equal(R.trendGuardHolds({ pct: 0.85, minutes: 60 }, t, 'PE'), false);
+    assert.equal(R.trendGuardHolds({ pct: 0.75, minutes: 60, from: '09:00' }, t, 'PE'), false, 'before its time');
+    assert.equal(R.trendGuardHolds({ pct: 0.75, minutes: 60 }, t, 'CE'), false);
+  } finally {
+    if (was === undefined) delete process.env.NOLA; else process.env.NOLA = was;
+    R.setPerpReadsForTest({});
+  }
+});
+
 test('[critical] the fast move exit on the desk\'s own perp samples (22 Dec 2026): judged at each look since the last row, as the desk; null where the samples do not reach', async () => {
   const R = await import('../../src/replay/engine/replay.js');
   // 22 Dec: BTC 45,581 at 10:46:03; 45,189 at 10:56:03 (-0.86%), 45,225 at 10:56:10 (-0.78%). Line 0.8% / 10 min / 1.5% near.
