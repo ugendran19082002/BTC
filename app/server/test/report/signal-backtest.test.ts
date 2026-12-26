@@ -959,3 +959,29 @@ test('[critical] the replay engine\'s sell burst lots (21 Dec 2026): the count-t
   assert.deepEqual(strongRun({ count: 3, minutes: 10, lots: 3, until: allDay, strong: null }), [1, 1, 3, 3]);
   assert.deepEqual(strongRun({ count: 99, minutes: 2, lots: 2, until: 0, pm: { from: 0, until: allDay, count: 3, minutes: 2, lots: 3 }, strong: { count: 3, minutes: 2, lots: 4 } }), [1, 1, 3, 1], 'afternoon: no strong burst');
 });
+
+test('[critical] the replay engine picks with the live desk\'s own delta (26 Dec 2026): the strike and a forward past a full one at it; under the floor, nothing; the floor on the offer', async () => {
+  const E = await import('../../src/replay/engine/backtest.js');
+  const bars = perp([[0, 84_000], [1_439, 84_000]]);
+  // Puts 0.12 / 0.09 / 0.05 out; the offer 2 over the bid (`contract`).
+  const board = (far: number) => byTime([
+    ...contract('P', 83_600, -0.12, [[0, 30], [1_435, 30]]), ...contract('P', 83_200, -0.09, [[0, 12], [1_435, 12]]), ...contract('P', 82_800, -0.05, [[0, far], [1_435, far]]),
+  ]);
+  const st = E.strategyOfParams({ ...P, rule: 'delta', value: 0.1, minPremium: 9, targetPct: 0, stopPct: 0 } as never, null, null);
+  assert.equal(st.config.entryPrice, 'offer');
+  const run = (far: number, deltaAt: ((at: number) => number | null) | undefined, signals = [sig(30)], desk: never | null = null) =>
+    E.simulateDay({ from, to, signals, bars, board: board(far), plan: { ...E.planOfStrategy(st, { from, to }, desk), ...(deltaAt ? { deltaAt } : {}) } } as never).trades.map((t: { strike: number; entry: number }) => [t.strike, t.entry]);
+  assert.deepEqual(run(6, undefined), [[83_200, 12]], 'its own 0.10: the 0.09');
+  // The distance rule's 0.06: the 0.05 pays 6 (offered at 8), under the $9 floor -- the desk sells nothing; the old replay kept the 0.09.
+  assert.deepEqual(run(6, () => 0.06), [], 'refused, not the strategy\'s own strike');
+  // Bid 7.5, offered at 9.5: the desk's order rests at the offer and passes the floor, and fills at the bid.
+  assert.deepEqual(run(7.5, () => 0.06), [[82_800, 7.5]]);
+  assert.deepEqual(run(6, (at) => (at < from + 60 * MIN ? null : 0.06)), [[83_200, 12]], 'null: the strategy\'s own');
+  // One a strike, the next strike out at it: the second sale at minute 31 finds the 0.09 full and goes on at the live delta.
+  const desk = { max: 100, side: null, strike: 1, strikeFull: 'next' } as never;
+  const st13 = E.strategyOfParams({ ...P, rule: 'delta', value: 0.13, minPremium: 9, targetPct: 0, stopPct: 0 } as never, null, null);
+  const two = E.simulateDay({ from, to, signals: [sig(30), sig(31, { method: 'pullback' })], bars, board: board(10), plan: { ...E.planOfStrategy(st13, { from, to }, desk), deltaAt: () => 0.1 } } as never).trades.map((t: { strike: number }) => t.strike);
+  assert.deepEqual(two, [83_200, 82_800], 'picked at 0.10, then forwarded past the full 83,200 at 0.10');
+  const own = E.simulateDay({ from, to, signals: [sig(30), sig(31, { method: 'pullback' })], bars, board: board(10), plan: E.planOfStrategy(st13, { from, to }, desk) } as never).trades.map((t: { strike: number }) => t.strike);
+  assert.deepEqual(own, [83_600, 83_200], 'its own 0.13 without it');
+});
