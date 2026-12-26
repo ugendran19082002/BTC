@@ -773,7 +773,16 @@ export function planOfStrategy(s: Strategy, span: { from: number; to: number }, 
       const sel = selectLegs({ ...s, config: { ...c, ...pk, legs: cp === 'P' ? 'PE' : 'CE' } }, candidates, { spot, hoursToExpiry: (span.to - at) / 3_600_000 });
       const chosen = sel.legs[0];
       const row = chosen ? board.find((r) => r.cp === cp && r.strike === chosen.strike) : undefined;
-      if (!chosen || !row || row.bid === null || !(row.bid >= studyFloorOf(at, c.minPremiumUsd ?? MIN_PREMIUM)) || row.ask === null || !(row.ask > 0)) return null;
+      /*
+       * The premium floor on the price the desk's order check reads (trading/precheck.ts `PREMIUM_TOO_LOW`, on the order's
+       * limit; runner.ts `placeArgs`): a sale "at the offer" rests at the ask and walks to the bid, so the ask is checked --
+       * on 26 Dec at 08:40 the desk sold CE 51000 with the ask at 10.5 and filled at the 8.8 bid, under the $9 floor, where
+       * the replay, checking the bid, sold nothing (owner, 26 Dec 2026: "perfect calcultion"). A set price checks that
+       * price; a market sale (no limit), the bid it fills at. Still sold at the bid, as before.
+       */
+      if (!chosen || !row) return null;
+      const checked = c.entryPrice === 'offer' ? row.ask : c.entryPrice === 'set' ? (c.entryLimit ?? null) : row.bid;
+      if (row.bid === null || !(row.bid > 0) || checked === null || !(checked >= studyFloorOf(at, c.minPremiumUsd ?? MIN_PREMIUM)) || row.ask === null || !(row.ask > 0)) return null;
       return { row, lots: chosen.lots };
     },
     targetOf,
