@@ -19,13 +19,17 @@ import { lastPerp } from './flow.js';
  * their sizes, the mark, the delta, the board's own time for them, BTC, and whether a trade holds it.
  *
  * Nothing is fetched: the quotes are the board the desk already holds in memory (`cachedBoardQuotes`), and the held
- * contracts one small read of `trades`. ~207 contracts: ~1.8 M rows and ~360-420 MB a day with the indexes, kept
- * `QUOTES_10S_KEEP_MS` -- about 11-12 GB at its fullest, against ~160 GB free (29 Nov 2026). Its own table: the
- * replays read the minute record and are not slowed by it.
+ * contracts one small read of `trades`. ~207 contracts: ~1.8 M rows a day, kept `QUOTES_10S_KEEP_MS`. A TimescaleDB
+ * hypertable since 25 Dec 2026, compressed after 2 days: ~70 MB a compressed day, so ~6 GB at 90 days (was ~360-420 MB
+ * a day uncompressed). Its own table: the replays read the minute record and are not slowed by it.
  */
 export const QUOTES_10S_EVERY_MS = 10_000;
-/** Thirty days of it, then the oldest go: the question it answers is "what did the book do around this fill". */
-export const QUOTES_10S_KEEP_MS = 30 * 24 * 3600_000;
+/**
+ * Ninety days of it, then the oldest go (owner, 25 Dec 2026: "keep 10-second data 90 days after 28 Dec"; thirty before):
+ * "what did the book do around this fill", and the replays' 10-second days. The DB's own retention policy drops them
+ * (`pruneOlderThan` skips its DELETE while one exists); this is the same keep for the DELETE fallback and the convert tool.
+ */
+export const QUOTES_10S_KEEP_MS = 90 * 24 * 3600_000;
 /** How often the old rows are taken off: an hour is plenty, and the delete is not run on every write. */
 const PRUNE_EVERY_MS = 3600_000;
 

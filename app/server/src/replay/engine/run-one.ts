@@ -39,7 +39,7 @@ export function sessionSpan(day: string): { start: number; end: number } {
 }
 const istMinOf = (t: number) => Math.floor(((((t + 19_800_000) % DAY_MS) + DAY_MS) % DAY_MS) / 60_000);
 
-/** The 10-second book is kept 30 days, from 30 Nov 2026: a day before it, or past it, plays on the 1-minute board. */
+/** The 10-second book, from 30 Nov 2026 (kept 30 days, 90 from 28 Dec 2026): a day before it, or past it, plays on the 1-minute board. */
 async function hasTenSecond(day: string): Promise<boolean> {
   if (day < '2026-11-30') return false;
   const { start, end } = sessionSpan(day);

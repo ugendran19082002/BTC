@@ -51,10 +51,10 @@ test('the nearest expiries: those still to come, soonest first', () => {
   assert.deepEqual([...nearestExpiries([PE, NEXT, FAR, 'P-BTC-1-281126'], now)].sort(), ['291126', '301126']);
 });
 
-test('[critical] kept thirty days: older rows go on the next prune', async () => {
+test('[critical] kept ninety days (thirty before 28 Dec 2026): older rows go on the next prune', async () => {
   await query('INSERT INTO option_quotes_10s (at, symbol, bid, ask, mark) VALUES ($1, $2, 1, 2, 1.5), ($3, $2, 3, 4, 3.5)',
     [T0 - QUOTES_10S_KEEP_MS - QUOTES_10S_EVERY_MS, PE, T0 - QUOTES_10S_KEEP_MS + QUOTES_10S_EVERY_MS]);
   await captureQuotes10s(T0, deps([q(PE, 37, 39, 42)]));
   const left = await rows<{ at: string }>('SELECT at FROM option_quotes_10s ORDER BY at');
-  assert.deepEqual(left.map((x) => Number(x.at)), [T0 - QUOTES_10S_KEEP_MS + QUOTES_10S_EVERY_MS, T0], 'only the one past thirty days is gone');
+  assert.deepEqual(left.map((x) => Number(x.at)), [T0 - QUOTES_10S_KEEP_MS + QUOTES_10S_EVERY_MS, T0], 'only the one past the keep (ninety days) is gone');
 });

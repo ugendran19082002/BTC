@@ -132,7 +132,7 @@ const spanOf = (day: string) => { const end = Date.parse(`${day}T12:00:00Z`); re
 
 /**
  * The records a day's burst buys read, as the live desk reads them: the perp's minutes, and the option book -- the
- * 10-second one where the day has it (kept 30 days, from 30 Nov 2026), else the 1-minute board (`option_snapshots_1m`).
+ * 10-second one where the day has it (from 30 Nov 2026, kept 30 days, 90 from 28 Dec 2026), else the 1-minute board (`option_snapshots_1m`).
  */
 export async function replayBurstDeps(day: string, now = () => Date.now()): Promise<BurstReplayDeps & { book10s: boolean }> {
   const { start, end } = spanOf(day);

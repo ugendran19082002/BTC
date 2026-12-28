@@ -18,7 +18,7 @@ test('[critical] on a plain table the old DELETE still prunes', async () => {
   await quotes10sSchema();
   forgetTimescaleState();
   const now = 1_800_000_000_000;
-  await query(`INSERT INTO option_quotes_10s (at, symbol, bid, held) VALUES ($1, 'OLD', 1, false), ($2, 'NEW', 1, false)`, [now - 40 * TS_DAY_MS, now]);
+  await query(`INSERT INTO option_quotes_10s (at, symbol, bid, held) VALUES ($1, 'OLD', 1, false), ($2, 'NEW', 1, false)`, [now - QUOTES_10S_KEEP_MS - 10 * TS_DAY_MS, now]);   // past the keep (90 days since 28 Dec 2026)
   assert.equal(await droppedByTimescale('option_quotes_10s'), false);
   await pruneOlderThan('option_quotes_10s', now - QUOTES_10S_KEEP_MS);
   const left = (await rows<{ symbol: string }>(`SELECT symbol FROM option_quotes_10s ORDER BY symbol`)).map((r) => r.symbol);

@@ -25,7 +25,7 @@ test('days younger than the compress age stay uncompressed (the writers still ad
   assert.equal(compressNowDay(end - TS_DAY_MS - 1, end - 1, NOW, KEEP), true);
 });
 
-test('a short keep (30 days, the 10-second table): the middle days are compressed, both ends are not', () => {
+test('a short keep (30 days, the 10-second table before 28 Dec 2026): the middle days are compressed, both ends are not', () => {
   const keep = 30 * TS_DAY_MS;
   const days = Array.from({ length: 30 }, (_, i) => NOW - keep + i * TS_DAY_MS).filter((a) => compressNowDay(a, a + TS_DAY_MS, NOW, keep));
   assert.equal(days.length, 26);
