@@ -106,6 +106,28 @@ describe('the calendar', () => {
     expect(within(screen.getByLabelText('totals')).getByText('Days').nextSibling).toHaveTextContent('3');
   });
 
+  it('[critical] the Profit and loss card\'s Delta P&L tab totals Delta\'s days; the calendar keeps its own tab', async () => {
+    getDeltaDays.mockResolvedValue(deltaReport([
+      { day: '2026-09-12', realisedUsd: -9, chargesUsd: 1, netUsd: -10, trades: 4, cumulativeUsd: -10 },
+    ]));
+    render(<ReportPanel />);
+    const totals = within(await screen.findByLabelText('totals'));
+    expect(totals.getByText('Net').nextSibling).toHaveTextContent('−₹612');
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Profit and loss source' })).getByRole('tab', { name: 'Delta P&L' }));
+    await waitFor(() => expect(totals.getByText('Net').nextSibling).toHaveTextContent('−₹850'));
+    expect(totals.getByText('Days').nextSibling).toHaveTextContent('1');
+    expect(totals.getByText('Charges').nextSibling).toHaveTextContent('−₹85');
+    expect(screen.getByText('4 fills · 0 of 1 days up')).toBeInTheDocument();
+    // The calendar is still the desk's.
+    expect(screen.getByRole('gridcell', { name: /2026-09-11: \+₹1,148/ })).toHaveClass('up');
+  });
+
+  it('has no Performance Stats card', async () => {
+    render(<ReportPanel />);
+    await screen.findByLabelText('totals');
+    expect(screen.queryByText('Performance Stats')).toBeNull();
+  });
+
   it('tapping a day asks for that day\'s line', async () => {
     render(<ReportPanel />);
     fireEvent.click(await screen.findByRole('gridcell', { name: /2026-09-12/ }));

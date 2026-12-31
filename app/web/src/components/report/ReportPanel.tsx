@@ -12,7 +12,6 @@ import { PnlCalendar } from '@/components/report/PnlCalendar';
 import { CumulativeChart } from '@/components/report/CumulativeChart';
 import { MtmChart } from '@/components/report/MtmChart';
 import { PnlKpiCards } from '@/components/report/PnlKpiCards';
-import { PerformanceStats } from '@/components/report/PerformanceStats';
 import { WinLossAnalysis } from '@/components/report/WinLossAnalysis';
 import { DailyPnlChart } from '@/components/report/DailyPnlChart';
 import { PnlCurveChart } from '@/components/report/PnlCurveChart';
@@ -26,7 +25,6 @@ import './pnl-dashboard.css';
  *
  * Professional Institutional P&L Dashboard:
  *   - Top KPI Strip: Total P&L, Realized, Unrealized, Today's, Week, Month, Max Drawdown
- *   - Performance Stats: 12 key trading metrics & expectancy
  *   - Win / Loss: Donut analysis with Count vs P&L views
  *   - Daily P&L: Interactive gradient bars with net badge & period picker
  *   - P&L Curve: Multi-series equity curves with crosshair & tooltip
@@ -54,6 +52,11 @@ export function ReportPanel() {
   const rows = days.data?.days ?? [];
   // The calendar's own Desk P&L / Delta P&L tabs, as on the Daily P&L card (owner, 31 Dec 2026: "desk tab, delta tab
   // venum ui already vachu iruka athu maari"): Delta's wallet record of the same days, or the desk's trades as before.
+  // The same two tabs on the Profit and loss card (owner, 31 Dec 2026: "inikum tab venum"): its cards and totals of
+  // Delta's wallet record, or of the desk's trades as before. Open P&L and today stay the desk's live figures.
+  const [ovSource, setOvSource] = useSynced<'desk' | 'delta'>('report:overview-source', 'desk');
+  const ovDelta = ovSource === 'delta';
+  const ovRows = ovDelta ? (deltaDays.data?.days ?? []) : rows;
   const [calSource, setCalSource] = useSynced<'desk' | 'delta'>('report:calendar-source', 'desk');
   const calDelta = calSource === 'delta';
   const calRows = calDelta ? (deltaDays.data?.days ?? []) : rows;
@@ -75,12 +78,13 @@ export function ReportPanel() {
   };
 
   const totals = useMemo(() => {
-    const net = rows.reduce((n, r) => n + netOf(r, includeCharges), 0);
-    const wins = rows.filter((r) => netOf(r, includeCharges) > 0).length;
-    const best = rows.reduce<typeof rows[number] | null>((a, r) => (a === null || netOf(r, includeCharges) > netOf(a, includeCharges) ? r : a), null);
-    const worst = rows.reduce<typeof rows[number] | null>((a, r) => (a === null || netOf(r, includeCharges) < netOf(a, includeCharges) ? r : a), null);
-    return { net, wins, best, worst };
-  }, [rows, includeCharges]);
+    const net = ovRows.reduce((n, r) => n + netOf(r, includeCharges), 0);
+    const wins = ovRows.filter((r) => netOf(r, includeCharges) > 0).length;
+    const best = ovRows.reduce<typeof ovRows[number] | null>((a, r) => (a === null || netOf(r, includeCharges) > netOf(a, includeCharges) ? r : a), null);
+    const worst = ovRows.reduce<typeof ovRows[number] | null>((a, r) => (a === null || netOf(r, includeCharges) < netOf(a, includeCharges) ? r : a), null);
+    const charges = ovDelta ? (deltaDays.data?.totals.chargesUsd ?? 0) : (days.data?.totals.chargesUsd ?? 0);
+    return { net, wins, best, worst, charges };
+  }, [ovRows, ovDelta, includeCharges, deltaDays.data, days.data]);
 
   const tone = (n: number | null | undefined) => n == null || n === 0 ? undefined : n > 0 ? 'up' : 'down';
 
@@ -89,6 +93,7 @@ export function ReportPanel() {
       {/* 1. Primary Controls & Top KPI Cards */}
       <CollapsibleCard id="pnl-overview" title="Profit and loss" right={
             <div className="flex items-center gap-2">
+              <SourceTabs label="Profit and loss source" value={ovSource} onChange={setOvSource} />
               <span className="pnl-live-badge" title="Dynamic live stream from Delta Exchange">
                 <span className="pnl-live-dot" /> Live
               </span>
@@ -149,22 +154,31 @@ export function ReportPanel() {
           </div>
         )}
 
+        {ovDelta && (
+          <p className="m-0 mt-2 text-[11.5px] text-muted-foreground" aria-label="Profit and loss Delta source note">
+            {deltaDays.data
+              ? "From Delta's own wallet record (fills, fees, funding), not the desk's trades. Today shows after tonight's read; open P&L and today's figure are the desk's live ones."
+              : 'Reading Delta’s record…'}
+          </p>
+        )}
+
         {/* Top 7 KPI Cards Strip */}
         <div className="mt-3">
           <PnlKpiCards
-            rows={rows}
+            rows={ovRows}
             totalsNetUsd={totals.net}
             includeCharges={includeCharges}
             status={tradeStatus.data}
-            orders={orders}
+            orders={ovDelta ? undefined : orders}
+            source={ovSource}
           />
         </div>
 
         {/* Summary Totals Bar (Preserved for accessibility & unit test contracts) */}
         <div className="report-totals" aria-label="totals">
           <Total label={includeCharges ? 'Net' : 'Gross'} value={signedInr(usdToInr(totals.net))} sub={signedUsd(totals.net)} tone={tone(totals.net)} big />
-          <Total label="Charges" value={`−${inr(usdToInr(days.data?.totals.chargesUsd ?? 0))}`} sub={`${signedUsd(-(days.data?.totals.chargesUsd ?? 0))}`} />
-          <Total label="Days" value={String(rows.length)} sub={`${totals.wins} up · ${rows.length - totals.wins} down`} />
+          <Total label="Charges" value={`−${inr(usdToInr(totals.charges))}`} sub={`${signedUsd(-totals.charges)}`} />
+          <Total label="Days" value={String(ovRows.length)} sub={`${totals.wins} up · ${ovRows.length - totals.wins} down`} />
           <Total label="Best day" value={totals.best ? signedInr(usdToInr(netOf(totals.best, includeCharges))) : '—'} sub={totals.best?.day} tone="up" />
           <Total label="Worst day" value={totals.worst ? signedInr(usdToInr(netOf(totals.worst, includeCharges))) : '—'} sub={totals.worst?.day} tone="down" />
         </div>
@@ -175,10 +189,7 @@ export function ReportPanel() {
         <DailyPnlChart rows={rows} includeCharges={includeCharges} delta={deltaDays.data ?? null} />
       </div>
 
-      {/* 3. Performance stats, the width of the page too. */}
-      <div className="pnl-chart-full">
-        <PerformanceStats rows={rows} orders={orders} />
-      </div>
+      {/* 3. Performance stats removed (owner, 31 Dec 2026: "deva ila"). */}
 
       {/* 4. The P&L curve beside the win / loss split. */}
       <div className="pnl-charts-row">
@@ -188,13 +199,7 @@ export function ReportPanel() {
 
       {/* 4. Calendar & Cumulative Progress Card */}
       <CollapsibleCard id="pnl-calendar" title="Trading Calendar & Running Progress" right={
-            <div role="tablist" aria-label="Calendar P&L source" className={segGroup('sm', 'seg-tabs w-fit')}>
-              {([['desk', 'Desk P&L'], ['delta', 'Delta P&L']] as const).map(([id, label]) => (
-                <button key={id} type="button" role="tab" aria-selected={calSource === id} onClick={() => setCalSource(id)} className={segItem(calSource === id)}>
-                  {label}
-                </button>
-              ))}
-            </div>
+            <SourceTabs label="Calendar P&L source" value={calSource} onChange={setCalSource} />
           }>
         {calDelta && (
           <p className="m-0 mb-2 text-[11.5px] text-muted-foreground" aria-label="Calendar Delta source note">
@@ -237,6 +242,19 @@ export function ReportPanel() {
           written down once a minute while something is on. Kept for ninety days.
         </p>
       </CollapsibleCard>
+    </div>
+  );
+}
+
+/** Desk P&L / Delta P&L, as on the Daily P&L card. */
+function SourceTabs({ label, value, onChange }: { label: string; value: 'desk' | 'delta'; onChange: (v: 'desk' | 'delta') => void }) {
+  return (
+    <div role="tablist" aria-label={label} className={segGroup('sm', 'seg-tabs w-fit')}>
+      {([['desk', 'Desk P&L'], ['delta', 'Delta P&L']] as const).map(([id, text]) => (
+        <button key={id} type="button" role="tab" aria-selected={value === id} onClick={() => onChange(id)} className={segItem(value === id)}>
+          {text}
+        </button>
+      ))}
     </div>
   );
 }

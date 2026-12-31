@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { PnlKpiCards } from '@/components/report/PnlKpiCards';
-import { PerformanceStats } from '@/components/report/PerformanceStats';
 import { WinLossAnalysis } from '@/components/report/WinLossAnalysis';
 import { DailyPnlChart } from '@/components/report/DailyPnlChart';
 import { PnlCurveChart } from '@/components/report/PnlCurveChart';
@@ -49,27 +48,12 @@ describe('PnlKpiCards', () => {
   });
 });
 
-describe('PerformanceStats', () => {
-  it('renders the 12 performance stat tiles and dropdown', () => {
-    render(<PerformanceStats rows={mockRows} />);
-
-    expect(screen.getByText('Performance Stats')).toBeInTheDocument();
-    expect(screen.getByText('Total trades')).toBeInTheDocument();
-    expect(screen.getByText('Win rate')).toBeInTheDocument();
-    expect(screen.getByText('Avg R')).toBeInTheDocument();
-    expect(screen.getByText('Expectancy')).toBeInTheDocument();
-    expect(screen.getByText('Largest win')).toBeInTheDocument();
-    expect(screen.getByText('Largest loss')).toBeInTheDocument();
-    expect(screen.getByText('Avg holding')).toBeInTheDocument();
-    expect(screen.getByText('Max consecutive wins')).toBeInTheDocument();
-    expect(screen.getByText('Max consecutive losses')).toBeInTheDocument();
-    expect(screen.getByText('Sharpe')).toBeInTheDocument();
-    expect(screen.getByText('Calmar')).toBeInTheDocument();
-    expect(screen.getByText('Profit factor')).toBeInTheDocument();
-
-    const select = screen.getByLabelText('Filter trades');
-    fireEvent.change(select, { target: { value: 'Strategy Trades' } });
-    expect(select).toHaveValue('Strategy Trades');
+describe('PnlKpiCards on Delta\'s days', () => {
+  it('counts fills and days up, not a trade win rate', () => {
+    render(<PnlKpiCards rows={mockRows} totalsNetUsd={0} includeCharges={true} source="delta" />);
+    const up = mockRows.filter((r) => r.netUsd > 0).length;
+    expect(screen.getByText(`${mockRows.reduce((n, r) => n + r.trades, 0)} fills · ${up} of ${mockRows.length} days up`)).toBeInTheDocument();
+    expect(screen.queryByText(/Win rate/)).toBeNull();
   });
 });
 
@@ -128,7 +112,6 @@ describe('Dynamic Clean Zero States (No Dummy Data)', () => {
     render(
       <>
         <PnlKpiCards rows={[]} totalsNetUsd={0} includeCharges={true} />
-        <PerformanceStats rows={[]} />
         <WinLossAnalysis rows={[]} />
         <DailyPnlChart rows={[]} />
         <PnlCurveChart rows={[]} />
@@ -146,18 +129,6 @@ describe('Dynamic Clean Zero States (No Dummy Data)', () => {
 
     // Win loss donut empty state
     expect(screen.getByText('No trades')).toBeInTheDocument();
-  });
-
-  it('isolates category filters in PerformanceStats without falling back to all rows', () => {
-    render(<PerformanceStats rows={mockRows} orders={[]} />);
-
-    const select = screen.getByLabelText('Filter trades');
-    fireEvent.change(select, { target: { value: 'Strategy Trades' } });
-
-    // When Strategy Trades has 0 orders, it strictly shows 0 total trades
-    expect(screen.getByText('Performance Stats')).toBeInTheDocument();
-    const values = screen.getAllByText('0');
-    expect(values.length).toBeGreaterThan(0);
   });
 });
 

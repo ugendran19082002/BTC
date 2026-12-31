@@ -10,9 +10,11 @@ export interface PnlKpiCardsProps {
   includeCharges: boolean;
   status?: TradeStatus | null;
   orders?: OrderRecord[];
+  /** Delta's wallet days (31 Dec 2026): the count is of fills and the rate of days up, not of trades. */
+  source?: 'desk' | 'delta';
 }
 
-export function PnlKpiCards({ rows, totalsNetUsd, includeCharges, status, orders }: PnlKpiCardsProps) {
+export function PnlKpiCards({ rows, totalsNetUsd, includeCharges, status, orders, source = 'desk' }: PnlKpiCardsProps) {
   const todayStr = todayIst();
 
   // 1. Total P&L (Strict dynamic: historical net + open unrealized MTM)
@@ -158,7 +160,9 @@ export function PnlKpiCards({ rows, totalsNetUsd, includeCharges, status, orders
           <span className={`pnl-kpi-val ${realizedTone}`}>{realizedInrDisplay}</span>
         </div>
         <div className="pnl-kpi-foot">
-          <span>{totalTradesCount} trades · Win rate {winRatePct}%</span>
+          {source === 'delta'
+            ? <span>{totalTradesCount} fills · {rows.filter((r) => r.netUsd > 0).length} of {rows.length} days up</span>
+            : <span>{totalTradesCount} trades · Win rate {winRatePct}%</span>}
         </div>
       </div>
 
