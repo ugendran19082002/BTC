@@ -16,6 +16,7 @@ import { PerformanceStats } from '@/components/report/PerformanceStats';
 import { WinLossAnalysis } from '@/components/report/WinLossAnalysis';
 import { DailyPnlChart } from '@/components/report/DailyPnlChart';
 import { PnlCurveChart } from '@/components/report/PnlCurveChart';
+import { segGroup, segItem } from '@/components/ui/segment';
 import { daysAgoIst, netOf, todayIst } from '@/lib/report';
 import { inr, signedInr, signedUsd, usdToInr } from '@/lib/format';
 import './pnl-dashboard.css';
@@ -51,6 +52,11 @@ export function ReportPanel() {
   const history = usePoll(() => getOrderHistory({ from, to }).catch(() => null), 60_000, { enabled: validRange, deps: [from, to] });
 
   const rows = days.data?.days ?? [];
+  // The calendar's own Desk P&L / Delta P&L tabs, as on the Daily P&L card (owner, 31 Dec 2026: "desk tab, delta tab
+  // venum ui already vachu iruka athu maari"): Delta's wallet record of the same days, or the desk's trades as before.
+  const [calSource, setCalSource] = useSynced<'desk' | 'delta'>('report:calendar-source', 'desk');
+  const calDelta = calSource === 'delta';
+  const calRows = calDelta ? (deltaDays.data?.days ?? []) : rows;
   const orders = history.data?.trades ?? [];
 
   const handleRefresh = async () => {
@@ -181,10 +187,25 @@ export function ReportPanel() {
       </div>
 
       {/* 4. Calendar & Cumulative Progress Card */}
-      <CollapsibleCard id="pnl-calendar" title="Trading Calendar & Running Progress">
+      <CollapsibleCard id="pnl-calendar" title="Trading Calendar & Running Progress" right={
+            <div role="tablist" aria-label="Calendar P&L source" className={segGroup('sm', 'seg-tabs w-fit')}>
+              {([['desk', 'Desk P&L'], ['delta', 'Delta P&L']] as const).map(([id, label]) => (
+                <button key={id} type="button" role="tab" aria-selected={calSource === id} onClick={() => setCalSource(id)} className={segItem(calSource === id)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          }>
+        {calDelta && (
+          <p className="m-0 mb-2 text-[11.5px] text-muted-foreground" aria-label="Calendar Delta source note">
+            {deltaDays.data
+              ? "From Delta's own wallet record (fills, fees, funding), not the desk's trades. Today shows after tonight's read."
+              : 'Reading Delta’s record…'}
+          </p>
+        )}
         <div className="report-grid">
           <div className="report-cal-wrap">
-            <PnlCalendar rows={rows} from={from} to={to} includeCharges={includeCharges} selected={day} onSelect={setDay} />
+            <PnlCalendar rows={calRows} from={from} to={to} includeCharges={includeCharges} selected={day} onSelect={setDay} />
             <div className="pnl-key">
               <span><i className="pnl-day down l2" /> loss</span>
               <span><i className="pnl-day flat" /> flat</span>
@@ -194,7 +215,7 @@ export function ReportPanel() {
           </div>
           <div className="report-line-wrap">
             <div className="report-sub">Running total</div>
-            <CumulativeChart rows={rows} includeCharges={includeCharges} />
+            <CumulativeChart rows={calRows} includeCharges={includeCharges} />
           </div>
         </div>
       </CollapsibleCard>

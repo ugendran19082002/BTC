@@ -1,16 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ReportPanel } from '@/components/report/ReportPanel';
-import type { DaysReport, MtmReport } from '@/types/report';
+import type { DayRow, DaysReport, MtmReport } from '@/types/report';
 // The same helpers the panel uses: the suite runs on whatever today is.
 import { daysAgoIst, todayIst } from '@/lib/report';
 
 const getDays = vi.fn();
 const getMtm = vi.fn();
+const getDeltaDays = vi.fn();
+const deltaReport = (days: DayRow[] = []) => ({ mode: 'live', from: '', to: '', source: 'delta', syncedAt: null, partial: [], days, totals: { realisedUsd: 0, chargesUsd: 0, netUsd: 0, trades: 0 } });
 vi.mock('@/api/report', () => ({
   getDays: (...a: unknown[]) => getDays(...a),
   getMtm: (...a: unknown[]) => getMtm(...a),
-  getDeltaDays: () => Promise.resolve({ mode: 'live', from: '', to: '', source: 'delta', syncedAt: null, partial: [], days: [], totals: { realisedUsd: 0, chargesUsd: 0, netUsd: 0, trades: 0 } }),
+  getDeltaDays: (...a: unknown[]) => getDeltaDays(...a),
   daysCsvUrl: (from: string, to: string) => `/api/report/days.csv?from=${from}&to=${to}`,
 }));
 
@@ -53,6 +55,7 @@ beforeEach(() => {
   try { localStorage.clear(); } catch { /* no storage */ }
   getDays.mockResolvedValue(days());
   getMtm.mockResolvedValue(mtm());
+  getDeltaDays.mockResolvedValue(deltaReport());
 });
 afterEach(() => { vi.useRealTimers(); });
 
@@ -83,6 +86,24 @@ describe('the calendar', () => {
     expect(screen.getByRole('gridcell', { name: /2026-09-14: \+₹25\.50/ })).toHaveClass('up');
     const totals = within(screen.getByLabelText('totals'));
     expect(totals.getByText('Gross').nextSibling).toHaveTextContent('−₹485');
+  });
+
+  it('[critical] the Delta P&L tab draws Delta\'s own days on the calendar, and Desk P&L brings the desk\'s back', async () => {
+    getDeltaDays.mockResolvedValue(deltaReport([
+      { day: '2026-09-12', realisedUsd: -9, chargesUsd: 1, netUsd: -10, trades: 4, cumulativeUsd: -10 },
+    ]));
+    render(<ReportPanel />);
+    await screen.findByRole('gridcell', { name: /2026-09-12: −₹1,734/ });
+    const tabs = within(screen.getByRole('tablist', { name: 'Calendar P&L source' }));
+    expect(tabs.getByRole('tab', { name: 'Desk P&L' })).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(tabs.getByRole('tab', { name: 'Delta P&L' }));
+    expect(await screen.findByRole('gridcell', { name: /2026-09-12: −₹850/ })).toHaveClass('down');
+    expect(screen.getByRole('gridcell', { name: /2026-09-11: no trades/ })).toHaveClass('none');
+    expect(screen.getByLabelText('Calendar Delta source note')).toHaveTextContent("Delta's own wallet record");
+    fireEvent.click(tabs.getByRole('tab', { name: 'Desk P&L' }));
+    expect(await screen.findByRole('gridcell', { name: /2026-09-11: \+₹1,148/ })).toHaveClass('up');
+    // The page's totals stay the desk's: the tab is the calendar's own.
+    expect(within(screen.getByLabelText('totals')).getByText('Days').nextSibling).toHaveTextContent('3');
   });
 
   it('tapping a day asks for that day\'s line', async () => {
