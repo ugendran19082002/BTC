@@ -82,9 +82,9 @@ export function ReportPanel() {
     const wins = ovRows.filter((r) => netOf(r, includeCharges) > 0).length;
     const best = ovRows.reduce<typeof ovRows[number] | null>((a, r) => (a === null || netOf(r, includeCharges) > netOf(a, includeCharges) ? r : a), null);
     const worst = ovRows.reduce<typeof ovRows[number] | null>((a, r) => (a === null || netOf(r, includeCharges) < netOf(a, includeCharges) ? r : a), null);
-    const charges = ovDelta ? (deltaDays.data?.totals.chargesUsd ?? 0) : (days.data?.totals.chargesUsd ?? 0);
+    const charges = ovDelta ? ovRows.reduce((n, r) => n + Math.max(0, r.chargesUsd), 0) : (days.data?.totals.chargesUsd ?? 0);
     return { net, wins, best, worst, charges };
-  }, [ovRows, ovDelta, includeCharges, deltaDays.data, days.data]);
+  }, [ovRows, ovDelta, includeCharges, days.data]);
 
   const tone = (n: number | null | undefined) => n == null || n === 0 ? undefined : n > 0 ? 'up' : 'down';
 
