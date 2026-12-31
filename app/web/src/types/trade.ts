@@ -190,6 +190,8 @@ export type ProductSpec = {
   lotSize: number;
   contractValue: number;
   state: 'live' | 'expired' | 'halted' | 'unknown';
+  /** Delta's own words for a contract it does not trade (server `ProductSpec.venueStatus`, 31 Dec 2026). */
+  venueStatus?: string;
 };
 
 export type PrecheckFailure = { code: string; message: string };

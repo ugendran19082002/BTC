@@ -265,6 +265,11 @@ export function precheck(input: PrecheckInput): PrecheckResult {
     }
     if (product.state === 'expired' || product.expiryTs * 1000 <= input.now) {
       add('EXPIRED', 'Contract has expired.');
+    } else if (product.state === 'halted') {
+      // Said in plain words (31 Dec 2026, owner: "mention Delta Exchange stopped"): Delta itself has trading on this
+      // contract stopped -- a new strike not yet open, or paused in a fast move. "Contract is halted" kept for the readers.
+      const said = product.venueStatus ? ` (Delta: ${product.venueStatus})` : '';
+      add('NOT_TRADABLE', `Delta Exchange stopped trading on this contract${said} -- Contract is halted.`);
     } else if (product.state !== 'live') {
       add('NOT_TRADABLE', `Contract is ${product.state}.`);
     }

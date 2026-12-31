@@ -10,7 +10,7 @@
  */
 export const SIGNAL_REASONS = [
   'sl-min', 'sl-max', 'tgt-min', 'tgt-max', 'score-min', 'own-max', 'desk-max', 'side-max', 'strike-max', 'side-off', 'no-entry', 'late', 'over',
-  'premium', 'spread', 'no-strike', 'margin', 'loss-limit', 'no-board', 'delta', 'stale-quote', 'momentum', 'iv-spike', 'thin-bid', 'distance-skip', 'flow-skip', 'trend-guard', 'wipe-skip', 'other',
+  'premium', 'spread', 'no-strike', 'margin', 'loss-limit', 'no-board', 'halted', 'delta', 'stale-quote', 'momentum', 'iv-spike', 'thin-bid', 'distance-skip', 'flow-skip', 'trend-guard', 'wipe-skip', 'other',
 ] as const;
 export type SignalReason = (typeof SIGNAL_REASONS)[number];
 
@@ -38,6 +38,9 @@ const KINDS: [SignalReason, RegExp][] = [
   ['margin', /margin (needed|required)|needs \$|not enough (margin|funds)|insufficient/i],
   ['no-strike', /no strike|nothing out of the money|rule failed|no wall within|nothing to sell|no [\d.]+ strike listed|not listed with a price|has no offer/i],
   ['no-board', /no live option board|not the daily contract/i],
+  // Delta itself has trading on the contract stopped (31 Dec 2026, owner: "others 52 ??" -- 13 a desk that morning, new
+  // strikes 53000 / 53200 CE): its own tab, "Delta Exchange stopped", no longer Other. The older sentence said only the second part.
+  ['halted', /Delta Exchange stopped|^Contract is halted\b/],
   ['delta', /Delta refused|could not set .*leverage|Delta (did not|gave no) /i],
   // Both were Other until 2 Nov 2026 (owner: "refused others varuthu yen"): 367 and 56 of that day's 423.
   ['stale-quote', /^Last quote is [\d.]+s old/],

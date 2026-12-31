@@ -125,6 +125,11 @@ export type ProductSpec = {
   /** BTC per contract, for margin and P&L. */
   contractValue: number;
   state: 'live' | 'expired' | 'halted' | 'unknown';
+  /**
+   * Delta's own words for a contract it does not trade (31 Dec 2026): its `trading_status`, or its `state` when that is
+   * not live -- so a refusal can say what Delta said ("Delta Exchange stopped ... (Delta: disrupted_post_only)").
+   */
+  venueStatus?: string;
 };
 
 export type Quote = {

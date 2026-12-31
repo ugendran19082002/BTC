@@ -1361,9 +1361,13 @@ test('37 an expired contract takes no new entry', async () => {
 });
 
 test('37b a halted contract takes no new entry either', async () => {
-  const r = rig({ products: [ceProduct({ state: 'halted' })] });
+  const r = rig({ products: [ceProduct({ state: 'halted', venueStatus: 'disrupted_post_only' })] });
   const res = await r.engine.open(planFor(ceProduct()));
   assert.ok(!res.ok && failureCodes(res.precheck).includes('NOT_TRADABLE'));
+  // In plain words (31 Dec 2026): Delta Exchange stopped it, and what Delta said.
+  const pre = !res.ok ? res.precheck : { ok: true as const };
+  const said = pre.ok ? '' : pre.failures.map((f) => f.message).join(' ');
+  assert.match(said, /^Delta Exchange stopped trading on this contract \(Delta: disrupted_post_only\) -- Contract is halted\.$/);
 });
 
 // ------------------------------------------------------- 38 & 39 & 40 safety

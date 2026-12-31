@@ -149,6 +149,42 @@ test('an order Delta refuses on purpose is still rejected', async () => {
   );
 });
 
+/**
+ * 31 Dec 2026: 53200 and 53000 CE, new strikes, were read before Delta opened them and refused as halted -- and a
+ * product was read once a session, so they would have stayed refused until a restart. One Delta trades is still read
+ * once; one it does not is asked again after `NOT_LIVE_RECHECK_MS`, and says what Delta said.
+ */
+test('[critical] a contract Delta has not opened is read again after 30 s; one it trades is read once', async () => {
+  const { NOT_LIVE_RECHECK_MS } = await import('../../src/trading/exchange/delta.js');
+  const product = (trading_status: string) => ({ status: 200, body: { success: true, result: {
+    id: 7, symbol: 'C-BTC-53200-311226', contract_type: 'call_options', strike_price: '53200', settlement_time: '2026-12-31T12:00:00Z',
+    tick_size: '0.1', contract_value: '0.001', state: 'live', trading_status,
+  } } });
+  const seen = answers(product('disrupted_post_only'), product('operational'));
+  const ex = new DeltaExchange(creds);
+  const realNow = Date.now;
+  let now = 1_798_680_000_000;
+  Date.now = () => now;
+  try {
+    const first = await ex.getProduct('C-BTC-53200-311226');
+    assert.equal(first?.state, 'halted');
+    assert.equal(first?.venueStatus, 'disrupted_post_only', 'Delta\'s own words kept');
+    now += NOT_LIVE_RECHECK_MS - 1;
+    assert.equal((await ex.getProduct('C-BTC-53200-311226'))?.state, 'halted', 'inside 30 s: the read kept');
+    assert.equal(seen.length, 1);
+    now += 2;
+    const opened = await ex.getProduct('C-BTC-53200-311226');
+    assert.equal(opened?.state, 'live', 'past 30 s: asked again, and Delta has opened it');
+    assert.equal(opened?.venueStatus, undefined);
+    assert.equal(seen.length, 2);
+    now += 3_600_000;
+    assert.equal((await ex.getProduct('C-BTC-53200-311226'))?.state, 'live');
+    assert.equal(seen.length, 2, 'a live contract is read once a session, as ever');
+  } finally {
+    Date.now = realNow;
+  }
+});
+
 test('a reply that is a list of products is not cached as one product', async () => {
   answers({ status: 200, body: { success: true, result: [{ symbol: 'C-BTC-79800-110926' }] } });
   assert.equal(await new DeltaExchange(creds).getProduct('C-BTC-79800-110926'), null);

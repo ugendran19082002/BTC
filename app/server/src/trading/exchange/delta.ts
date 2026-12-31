@@ -372,8 +372,13 @@ const sharedQuotes = new Map<string, { at: number; key: string; q: Promise<Quote
 /** For the tests: the shared quotes forgotten, as at start. */
 export const clearSharedQuotes = (): void => { sharedQuotes.clear(); };
 
+/** How long a contract Delta does not trade is believed so before it is read again (31 Dec 2026). */
+export const NOT_LIVE_RECHECK_MS = 30_000;
+
 export class DeltaExchange implements ExchangePort {
   private products = new Map<string, ProductSpec>();
+  /** When each contract kept as not traded (halted, unknown) was read: asked again after `NOT_LIVE_RECHECK_MS`. */
+  private notLiveAt = new Map<string, number>();
   /** The whole book, read in flight or just answered, by client id; `at` is when it settled (in flight: never stale). Null: it could not be read. */
   private book: { at: number; shareMs: number; rows: Promise<ReadonlyMap<string, ExchangeOrder> | null> } | null = null;
   /** Orders this desk edited or cancelled since that read began: what the book says of them is out of date. */
@@ -937,7 +942,12 @@ export class DeltaExchange implements ExchangePort {
     return { balance: num(usd?.balance ?? null) ?? available, available };
   }
 
-  /** Product metadata does not change during a session, so it is fetched once. */
+  /**
+   * Product metadata does not change during a session, so it is fetched once -- a contract Delta trades. One it does not
+   * (halted, unknown) is kept only `NOT_LIVE_RECHECK_MS` and then asked again (31 Dec 2026): 53200 and 53000 CE, listed
+   * 06:45 and 06:55, read before Delta opened them, were refused as halted 07:05-07:10 and would have stayed refused all
+   * session -- every desk keeps its own read -- until the 07:33 restart.
+   */
   async getProduct(symbol: string): Promise<ProductSpec | null> {
     // No symbol is not a lookup. `/v2/products/` with nothing after it is Delta's
     // whole product list -- 3.7 MB, 1,136 products -- and the status poll asked
@@ -946,7 +956,8 @@ export class DeltaExchange implements ExchangePort {
     // "refused (http_200)" row in the error log.
     if (!symbol) return null;
     const cached = this.products.get(symbol);
-    if (cached) return cached;
+    const notLiveAt = this.notLiveAt.get(symbol);
+    if (cached && (notLiveAt === undefined || Date.now() - notLiveAt < NOT_LIVE_RECHECK_MS)) return cached;
     const p = await this.call<DeltaProduct>({
       method: 'GET', path: `/v2/products/${encodeURIComponent(symbol)}`,
     }).catch(() => null);
@@ -969,6 +980,12 @@ export class DeltaExchange implements ExchangePort {
         : p.state === 'live' ? 'halted'
         : 'unknown',
     };
+    if (spec.state === 'halted' || spec.state === 'unknown') {
+      spec.venueStatus = p.state === 'live' ? (p.trading_status || 'not operational') : (p.state || 'no state');
+      this.notLiveAt.set(symbol, Date.now());
+    } else {
+      this.notLiveAt.delete(symbol);
+    }
     this.products.set(symbol, spec);
     return spec;
   }

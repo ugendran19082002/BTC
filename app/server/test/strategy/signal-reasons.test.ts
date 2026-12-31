@@ -34,6 +34,9 @@ const cases: [string, string, string[]][] = [
   ['refused', 'sell PE 81400 x1 @ 13 · perp filled 81645 · perp SL 81791 · TGT 81578 -- refused: Worst case $40 exceeds the $-2 left in today\'s loss budget.', ['loss-limit']],
   ['refused', 'sell CE 82400 x1 @ 13 (delta 0.1) · perp filled 81645 · perp SL skipped · TGT skipped -- refused: Delta refused the request (max_orders_count_exceeded).', ['delta']],
   ['refused', 'sell PE 81400 x1 @ 13 -- refused: could not set 10x leverage: Delta refused the request (market_disrupted_cancel_only_mode).', ['delta']],
+  // Delta itself has the contract stopped (31 Dec 2026): Other until then -- the old sentence and the new one.
+  ['refused', 'sell CE 53200 x1 @ 77 (delta 0.10) · 100x by its price · perp filled 51064 · perp SL skipped · TGT skipped -- refused: Contract is halted.', ['halted']],
+  ['refused', 'sell CE 53200 x1 @ 77 (delta 0.10) · perp filled 51064 -- refused: Delta Exchange stopped trading on this contract (Delta: disrupted_post_only) -- Contract is halted.', ['halted']],
   ['refused', 'PE: no strike out of the money with a delta at or under 0.1 · high volatility (ATM IV): Δ ≤ 0.08', ['no-strike']],
   ['refused', 'refused: PE 81400 has no offer to buy at', ['no-strike']],
   // Other until 2 Nov 2026: the quote's age, and the momentum guard -- each as the desk wrote it that day.
