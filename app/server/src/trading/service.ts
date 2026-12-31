@@ -664,7 +664,13 @@ export class TradingService {
    */
   async saleLeverageFor(symbol: string, price: number | null, open?: readonly TradeRecord[]): Promise<ReturnType<typeof saleLeverage>> {
     const held = (open ?? await this.openTrades()).filter((t) => t.plan.symbol === symbol).map((t) => ({ origin: t.plan.origin, leverage: t.plan.leverage }));
-    return saleLeverage(this.leveragePriceSetting, price, held);
+    const at = saleLeverage(this.leveragePriceSetting, price, held);
+    /*
+     * "Each sale at its own price" moves the contract up, and that re-places the stops of the sales already on it at Delta
+     * (31 Dec 2026): with the login's quota near its line, the sale keeps the contract's, as before.
+     */
+    if (at.why === 'follow' && this.quotaUsedPct() >= QUOTA_LADDER.stop) return { leverage: at.from ?? at.leverage, why: 'held' };
+    return at;
   }
 
   /** This account's afternoon flow skip as kept (strategy/flow-skip.ts, 11 Dec 2026); on until it is switched off. */
@@ -1329,7 +1335,8 @@ export class TradingService {
   async warmEntry(symbol: string, price: number | null = null): Promise<boolean> {
     // At the leverage the sale would go at (17 Dec 2026): a contract already sold on is never set to another.
     const at = await this.saleLeverageFor(symbol, price).catch(() => null);
-    return at === null ? false : this.engine.warm(symbol, at.leverage);
+    // Never the contract moved up ahead of its sale (31 Dec 2026): the old sales' stops are brought inside at the order, not here.
+    return at === null ? false : this.engine.warm(symbol, at.why === 'follow' ? (at.from ?? at.leverage) : at.leverage);
   }
 
   /** Whether that order would be taken, without sending it. */

@@ -255,6 +255,8 @@ export type PlaceInput = {
   lots: number;
   /** 1 to 200. Sets the margin, and how close the close-out sits. */
   leverage?: number;
+  /** The contract is moved up to `leverage` for this sale (leverage by price, "each sale at its own price", 31 Dec 2026). */
+  leverageFollow?: boolean;
   /**
    * Seconds over which to walk the price from the offer to the bid.
    * Zero leaves the order where it was put, to fill or not.
@@ -318,6 +320,7 @@ export function orderPlan(input: PlaceInput, tradeId: string): TradePlan {
     optionSide: input.optionSide,
     lots: input.lots,
     leverage: clampLeverage(input.leverage ?? DEFAULT_LEVERAGE),
+    ...(input.leverageFollow === true ? { leverageFollow: true } : {}),
     entry: price === undefined
       ? { type: 'market', timeoutMs: 0, marketFallback: false, chase: null }
       : {

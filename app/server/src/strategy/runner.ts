@@ -1117,6 +1117,7 @@ export class StrategyRunner {
         symbol: `${chosen.cp}-BTC-${chosen.strike}-${snap.expiry}`,
         optionSide: leg, strike: chosen.strike, expiryTs: snap.expiryTs,
         lots: chosen.lots, ask: chosen.ask, spot: snap.spot, cancelAfterMs: SIGNAL_ENTRY_MS, leverage: lev.leverage,
+        ...(lev.why === 'follow' ? { leverageFollow: true } : {}),
       }),
       // The signal's own levels, on the perp: the trade's real exits. The premium stop stays at Delta as the backstop.
       // A level the strategy skips (18 Oct 2026) goes as none: the engine and the fast watch then judge only the other.
@@ -1413,10 +1414,14 @@ async function svcPlace(
     cancelAfterMs: number;
     /** The leverage it goes out at (`saleLeverageFor`); absent, worked out here. */
     leverage?: number;
+    /** The contract moves up to `leverage` for this sale ("each sale at its own price", 31 Dec 2026). */
+    leverageFollow?: boolean;
   },
 ): Promise<string> {
   const svc = tradingService();
-  const res = await svc.place(placeArgs(s, { ...o, leverage: o.leverage ?? (await svc.saleLeverageFor(o.symbol, o.ask)).leverage }));
+  // Worked out here, a sale never moves the contract up: that is the signal path's, with its flag.
+  const at = o.leverage === undefined ? await svc.saleLeverageFor(o.symbol, o.ask) : null;
+  const res = await svc.place(placeArgs(s, { ...o, leverage: o.leverage ?? (at!.why === 'follow' ? (at!.from ?? at!.leverage) : at!.leverage) }));
   if (!res.ok) throw new Error(res.precheck ? failureText(res.precheck) : 'refused');
   return `${o.optionSide} ${o.strike} x${o.lots}`;
 }

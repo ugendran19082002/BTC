@@ -15,8 +15,14 @@
  * ₹9,489 less loss; with what the wallets can hold and the burst trades counted, ₹37,205 behind 200x for all.
  */
 export type LeverageRow = { from: number; leverage: number };
-/** `rows`: a price at or over `from` sells at `leverage`, the dearest row first; under them all, `below`. */
-export type LeverageByPrice = { on: boolean; rows: LeverageRow[]; below: number };
+/**
+ * `rows`: a price at or over `from` sells at `leverage`, the dearest row first; under them all, `below`.
+ * `follow` (31 Dec 2026, owner: "sale price edukum pothu ena leverage atha edukunum ... kamiya leverage eduka kudathu",
+ * Option 1): a sale whose price asks a higher leverage than the contract is held at goes at its own, and the contract
+ * follows it -- the stops of the sales already open on it are first brought inside the nearer close-out
+ * (trading/engine.ts `followContractLeverage`). Off (absent), a held contract keeps its leverage, as before.
+ */
+export type LeverageByPrice = { on: boolean; rows: LeverageRow[]; below: number; follow?: boolean };
 export const LEVERAGE_PRICE_KEY = 'signal_leverage_by_price';
 export const LEVERAGE_PRICE_DEFAULT: LeverageByPrice = {
   on: false,
@@ -36,6 +42,7 @@ export function leveragePriceProblems(x: unknown): string[] {
   const v = x as Partial<LeverageByPrice>;
   const bad: string[] = [];
   if (typeof v.on !== 'boolean') bad.push('The switch is on or off.');
+  if (v.follow !== undefined && typeof v.follow !== 'boolean') bad.push('"Each sale at its own price" is on or off.');
   if (!lever(v.below)) bad.push(`The leverage for cheaper options is a whole number, 1 to ${LEVERAGE_MOST}.`);
   if (!Array.isArray(v.rows) || v.rows.length < 1 || v.rows.length > LEVERAGE_ROWS_MAX) { bad.push(`Give 1 to ${LEVERAGE_ROWS_MAX} price rows.`); return bad; }
   v.rows.forEach((r, i) => {
@@ -47,7 +54,7 @@ export function leveragePriceProblems(x: unknown): string[] {
 }
 /** As kept: its own fields only, the dearest row first. */
 export const keptLeveragePrice = (v: LeverageByPrice): LeverageByPrice =>
-  ({ on: v.on, rows: v.rows.map((r) => ({ from: r.from, leverage: r.leverage })).sort((a, b) => b.from - a.from), below: v.below });
+  ({ on: v.on, rows: v.rows.map((r) => ({ from: r.from, leverage: r.leverage })).sort((a, b) => b.from - a.from), below: v.below, ...(v.follow === true ? { follow: true } : {}) });
 /** A kept setting, read: anything that will not read is off, with the owner's rows. */
 export function parseLeveragePrice(raw: string | null | undefined): LeverageByPrice {
   if (!raw) return LEVERAGE_PRICE_DEFAULT;
@@ -72,13 +79,25 @@ export type HeldOnContract = { origin?: string | undefined; leverage: number };
  * The leverage a sale goes out at: the contract's, where the account already has a sale on it; else by its price with the
  * rule on; else the desk's 200x. Off, only the strategies' own sales are followed (those made while it was on) -- a ticket
  * at another leverage changes nothing, as before the rule.
+ *
+ * With `follow` on (31 Dec 2026): a held contract whose leverage is under the one this sale's price asks goes at the
+ * sale's own -- `why` 'follow', `from` the contract's -- and the engine moves the contract to it. Never lower: a dearer sale
+ * on a contract held higher keeps the contract's, as raising its margin is not what the owner asked.
  */
-export function saleLeverage(s: LeverageByPrice, price: number | null, held: readonly HeldOnContract[]): { leverage: number; why: 'desk' | 'price' | 'held' } {
+export function saleLeverage(s: LeverageByPrice, price: number | null, held: readonly HeldOnContract[]): { leverage: number; why: 'desk' | 'price' | 'held' | 'follow'; from?: number } {
   const on = held.filter((h) => h.origin !== 'burst' && h.origin !== 'burst-sell' && (s.on || h.origin === 'strategy'));
-  if (on.length) return { leverage: Math.min(...on.map((h) => h.leverage)), why: 'held' };
+  if (on.length) {
+    const kept = Math.min(...on.map((h) => h.leverage));
+    if (s.on && s.follow === true && price !== null && price > 0) {
+      const own = leverageAtPrice(s, price);
+      if (own > kept) return { leverage: own, why: 'follow', from: kept };
+    }
+    return { leverage: kept, why: 'held' };
+  }
   return s.on ? { leverage: leverageAtPrice(s, price), why: 'price' } : { leverage: LEVERAGE_MOST, why: 'desk' };
 }
 
 /** For the signal's line: nothing at the desk's own 200x. */
-export const saleLeverageWords = (x: { leverage: number; why: string }): string =>
-  (x.leverage === LEVERAGE_MOST ? '' : ` · ${x.leverage}x ${x.why === 'held' ? '(the contract\'s: already sold on it)' : 'by its price'}`);
+export const saleLeverageWords = (x: { leverage: number; why: string; from?: number }): string =>
+  (x.leverage === LEVERAGE_MOST && x.why !== 'follow' ? '' : ` · ${x.leverage}x ${x.why === 'held' ? '(the contract\'s: already sold on it)'
+    : x.why === 'follow' ? `by its price (the contract moved up from ${x.from}x)` : 'by its price'}`);

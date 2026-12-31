@@ -1,7 +1,7 @@
 import type {
   AddWorking, ExchangeOrder, OptionSide, OrderRole, PlaceOrderRequest, ProductSpec, Quote, TradeEvent, TradeState,
 } from './types.js';
-import { CHASE_STEPS, DEFAULT_LEVERAGE, exitPriceProblem, protectionFor, type ExitAsk } from './order-plan.js';
+import { CHASE_STEPS, DEFAULT_LEVERAGE, exitPriceProblem, protectionFor, stopRoomInside, type ExitAsk } from './order-plan.js';
 import type { Candle } from '../market/delta.js';
 import { applyEvent, initialTrade, isDone, protectionSize } from './machine.js';
 import {
@@ -222,6 +222,11 @@ export type TradePlan = {
    * can move before the exchange closes the position out.
    */
   leverage: number;
+  /**
+   * The contract goes up to `leverage` for this sale (31 Dec 2026, leverage by price with "each sale at its own price"):
+   * the sales already open on it have their stops brought inside the nearer close-out first (`followContractLeverage`).
+   */
+  leverageFollow?: boolean;
   /** Buy-back price that books the win. `null` means no target. */
   takeProfitPrice: number | null;
   /** Buy-back trigger that caps the loss. `null` means no stop -- and the
@@ -902,6 +907,23 @@ function closeOutOf(rec: TradeRecord): number | null {
   const room = liquidationRoom({ spot, premium: entry, leverage: clampLeverage(rec.plan.leverage) });
   return room === null ? null : entry + room;
 }
+/**
+ * A protected sale as it would stand at a higher leverage on its contract (31 Dec 2026, `followContractLeverage`): its
+ * stop held inside the nearer close-out -- the room the runner gives a new sale at that leverage (`stopRoomInside`) --
+ * and its backstop with it. Null where it cannot be: not protected, no ask to re-read, BTC at entry unknown, or a stop
+ * pinned past that room.
+ */
+export function followedAt(rec: TradeRecord, leverage: number): TradeRecord | null {
+  const ask = rec.plan.exitAsk, avg = rec.state.entryAvgPrice;
+  const spot = rec.state.perpEntry ?? rec.plan.underlying?.entry ?? null;
+  if (rec.state.phase !== 'protected' || !(rec.state.position < 0) || !ask || avg === null || !(avg > 0) || spot === null || !(spot > 0)) return null;
+  const most = stopRoomInside(liquidationRoom({ spot, premium: 0, leverage: clampLeverage(leverage) }));
+  if (most === undefined) return null;
+  const moved = anchorExits({ ...rec, plan: { ...rec.plan, leverage: clampLeverage(leverage), exitAsk: { ...ask, stopMaxPoints: Math.min(most, ask.stopMaxPoints ?? Number.POSITIVE_INFINITY) } } });
+  const sl = moved.plan.stopPrice;
+  return sl === null || moved.plan.exitProblem || sl - avg > most + 1e-6 ? null : moved;
+}
+
 const PROTECT_RETRY_MAX_MS = 60_000;
 /** After Delta's named rate-limit wait, this much more before protection is tried again (`quotaSafe`): its clock and ours differ a little. */
 export const RATE_RETRY_MARGIN_MS = 250;
@@ -1156,8 +1178,10 @@ export class TradeEngine {
     const asked = clampLeverage(plan.leverage);
     const strategy = plan.origin === 'strategy';
     if (strategy && asked === DEFAULT_LEVERAGE) return null;
+    // A sale the contract follows up (31 Dec 2026, `followContractLeverage`) clashes only with a sale held higher: never lowered.
+    const follow = strategy && plan.leverageFollow === true;
     const held = (await this.d.store.open()).find((t) => t.plan.symbol === plan.symbol && t.plan.origin === 'strategy' && t.state.tradeId !== plan.tradeId && !isDone(t.state)
-      && (strategy ? clampLeverage(t.plan.leverage) !== asked : clampLeverage(t.plan.leverage) < asked));
+      && (follow ? clampLeverage(t.plan.leverage) > asked : strategy ? clampLeverage(t.plan.leverage) !== asked : clampLeverage(t.plan.leverage) < asked));
     return held ? `This contract is already sold at ${clampLeverage(held.plan.leverage)}x on this account: a sale at ${asked}x would change that position's leverage.` : null;
   }
 
@@ -1475,7 +1499,18 @@ export class TradeEngine {
     let leverageRemembered = false;
     // A bought option is paid for in full: there is no leverage to set for it.
     if (product && plan.action !== 'buy') {
+      /*
+       * "Each sale at its own price" (31 Dec 2026): the contract goes up to this sale's leverage only once every sale
+       * already on it holds its stop inside the nearer close-out; where any cannot, this one goes at the contract's.
+       */
       try {
+        // A failure here refuses the sale, as a leverage Delta will not set does: it never goes up unfollowed.
+        if (plan.leverageFollow) {
+          const kept = await this.followContractLeverage(plan);
+          const { leverageFollow: _followed, ...rest } = plan;
+          plan = kept === null ? plan : { ...rest, leverage: kept };
+          rec = { ...rec, plan };
+        }
         const asked = clampLeverage(plan.leverage);
         leverageRemembered = await this.ensureLeverage(product.productId, asked).catch(async (e: unknown) => {
           const lower = await this.lowerLeverageFor(plan, e);
@@ -1862,6 +1897,47 @@ export class TradeEngine {
         detail: `The contract's average entry is under this sale's, and Delta closes out on the average · stop ${was} → ${to}`,
       })).state;
     });
+  }
+
+  /**
+   * The contract moved up to a new sale's leverage (31 Dec 2026, leverage by price "each sale at its own price", Option 1).
+   * Delta keeps one leverage a contract and an account, so a sale at a higher one moves every sale already on it: their
+   * close-out comes nearer. All or none: each other open sale on the contract must be protected and hold its stop inside
+   * the close-out at the new leverage (`followedAt`); then each is moved -- leverage, stop, the order at Delta -- under its
+   * own lock, before the leverage is set. Null: followed, the sale goes at its own. A number: the contract's leverage, which
+   * the sale goes at instead, as before the rule. Never lower: a sale held higher keeps the contract where it is.
+   */
+  private async followContractLeverage(plan: TradePlan): Promise<number | null> {
+    const to = clampLeverage(plan.leverage);
+    const others = (await this.d.store.open()).filter((t) => t.plan.symbol === plan.symbol && t.state.tradeId !== plan.tradeId && !isDone(t.state)
+      && t.plan.action !== 'buy' && clampLeverage(t.plan.leverage) !== to);
+    if (!others.length) return null;
+    const levs = others.map((t) => clampLeverage(t.plan.leverage));
+    const kept = Math.min(...levs);
+    if (levs.some((l) => l > to) || others.some((t) => followedAt(t, to) === null)) return kept;
+    for (const t of others) {
+      if (!(await this.withTrade(t.state.tradeId, () => this.followLeverageOn(t.state.tradeId, to)))) return kept;
+    }
+    return null;
+  }
+
+  /** One sale moved to the contract's new leverage, under its lock: false where it no longer holds inside (it is left as it was). */
+  private async followLeverageOn(tradeId: string, to: number): Promise<boolean> {
+    const rec = await this.d.store.get(tradeId);
+    if (!rec) return false;
+    if (isDone(rec.state)) return true;
+    const moved = followedAt(rec, to);
+    if (!moved) return false;
+    const was = rec.plan.stopPrice, sl = moved.plan.stopPrice;
+    await this.d.store.save(moved);
+    const replace = sl !== was || backstopOf(moved) !== backstopOf(rec);
+    const done = replace ? await this.quickStep(moved) ?? await this.protect(moved) : moved;
+    await this.commit(done, {
+      t: 'exit_step', kind: 'moved', at: this.now(), title: `Contract moved to ${to}x`,
+      detail: `A new sale on this contract went at its own price's leverage, so this sale's close-out is nearer · ${clampLeverage(rec.plan.leverage)}x → ${to}x`
+        + (sl !== was ? ` · stop ${was} → ${sl}` : ''),
+    });
+    return true;
   }
 
   /** Take a working entry off the book and end the trade. */
