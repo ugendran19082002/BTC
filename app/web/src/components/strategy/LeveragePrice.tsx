@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
  * already sold on keeps the leverage it has: Delta holds one a contract.
  */
 type Row = { from: string; leverage: string };
-type Draft = { on: boolean; rows: Row[]; below: string; follow: boolean };
+type Draft = { on: boolean; rows: Row[]; below: string; follow?: boolean };
 export const LEVERAGE_ROWS_MAX = 10;
 const toDraft = (s: LeveragePriceSetting): Draft => ({ on: s.on, rows: s.rows.map((r) => ({ from: String(r.from), leverage: String(r.leverage) })), below: String(s.below), follow: s.follow === true });
 const n = (x: string) => (x.trim() === '' ? NaN : Number(x));
@@ -116,7 +116,7 @@ export function LeveragePriceEditor({ data, error, refresh, several = false, acc
         </div>
       </div>
       <Switch
-        label="Each sale at its own price" checked={draft.follow} onCheckedChange={(follow) => set({ follow })} className="py-0"
+        label="Each sale at its own price" checked={draft.follow === true} onCheckedChange={(follow) => set({ follow })} className="py-0"
         description={draft.follow
           ? 'On: a sale whose price asks a higher leverage than its contract is held at goes at its own, and the contract follows. The stops of the sales already on it are first pulled inside the nearer close-out; where one cannot be, the sale keeps the contract\'s.'
           : 'Off: a contract already sold on keeps its leverage, as before.'}
