@@ -181,6 +181,11 @@ test('[critical] follow at the exchange: the old sale\'s stop held inside the ne
   assert.ok(after1.plan.stopPrice! - after1.state.entryAvgPrice! <= most175 + 1e-6, `held inside: ${after1.plan.stopPrice}`);
   assert.ok(after1.events.some((e) => e.t === 'exit_step' && /Contract moved to 175x/.test((e as { title?: string }).title ?? '')));
   assert.equal((await r.store.get('t-2'))!.plan.leverage, 175);
+  // And at Delta: t-1's stop order rests at its new stop, not the old 150.
+  const slId = after1.state.protection.stopLoss;
+  const resting = (await r.ex.getOpenOrders()).find((o) => o.clientOrderId === slId);
+  assert.ok(resting, 'the stop is on the book');
+  assert.ok(resting!.stopPrice! <= after1.state.entryAvgPrice! + most175 + 0.1, `at Delta: ${resting!.stopPrice}`);
 
   // Not followed: the sale on it is not protected yet (still entering) -- the new one goes at the contract's 75x.
   const q = rig({ stopAt: 'exchange', quotes: [quote(CE, 60, 61, { mark: 60.5 })] });
