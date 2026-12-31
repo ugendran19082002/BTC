@@ -376,7 +376,8 @@ export type TrendGuardReading = { at: number; perp: number | null; before: numbe
 export const getTrendGuard = () => json<{ setting: TrendGuardSetting; reading?: TrendGuardReading }>(withAccount('/api/desk/trend-guard'));
 export const saveTrendGuard = (setting: TrendGuardSetting) => post<{ ok: true; setting: TrendGuardSetting }>(withAccount('/api/desk/trend-guard'), setting);
 /** The leverage by option price (17 Dec 2026, server strategy/leverage-price.ts; off by default): a price at or over a row's `from` sells at its leverage; cheaper, at `below`. */
-export type LeveragePriceSetting = { on: boolean; rows: { from: number; leverage: number }[]; below: number };
+/** `follow` (31 Dec 2026, Option 1): a sale whose price asks a higher leverage than its held contract goes at its own; the contract follows. */
+export type LeveragePriceSetting = { on: boolean; rows: { from: number; leverage: number }[]; below: number; follow?: boolean };
 export type LeveragePriceView = {
   setting: LeveragePriceSetting; usdInr: number;
   reading: { at: number; spot: number | null; freeUsd: number | null; held: { leverage: number; trades: number }[] };

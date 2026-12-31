@@ -68,6 +68,7 @@ export const levelLines = (s: BtcLevelDeltaSetting): Line[] => [
 export const leverageLines = (s: LeveragePriceSetting): Line[] => [
   ...[...s.rows].sort((a, b) => b.from - a.from).map((r): Line => [`Price $${r.from} or more`, `${r.leverage}×`]),
   ['Cheaper', `${s.below}×`],
+  ['Each sale at its own price', s.follow ? 'On: the contract follows up' : 'Off'],
 ];
 
 /** What each rule reads this minute and what it does with it, as the desktop's cards say it. */

@@ -13,9 +13,9 @@ import { cn } from '@/lib/utils';
  * already sold on keeps the leverage it has: Delta holds one a contract.
  */
 type Row = { from: string; leverage: string };
-type Draft = { on: boolean; rows: Row[]; below: string };
+type Draft = { on: boolean; rows: Row[]; below: string; follow: boolean };
 export const LEVERAGE_ROWS_MAX = 10;
-const toDraft = (s: LeveragePriceSetting): Draft => ({ on: s.on, rows: s.rows.map((r) => ({ from: String(r.from), leverage: String(r.leverage) })), below: String(s.below) });
+const toDraft = (s: LeveragePriceSetting): Draft => ({ on: s.on, rows: s.rows.map((r) => ({ from: String(r.from), leverage: String(r.leverage) })), below: String(s.below), follow: s.follow === true });
 const n = (x: string) => (x.trim() === '' ? NaN : Number(x));
 const lever = (x: number) => Number.isInteger(x) && x >= 1 && x <= 200;
 
@@ -28,7 +28,7 @@ export function fromLeverageDraft(d: Draft): { setting: LeveragePriceSetting | n
   }
   if (new Set(rows.map((r) => r.from)).size < rows.length) return { setting: null, why: 'Two rows start at the same price.' };
   if (!lever(n(d.below))) return { setting: null, why: 'The leverage for cheaper options is a whole number, 1 to 200.' };
-  return { setting: { on: d.on, rows: rows.sort((a, b) => b.from - a.from), below: n(d.below) }, why: null };
+  return { setting: { on: d.on, rows: rows.sort((a, b) => b.from - a.from), below: n(d.below), ...(d.follow ? { follow: true } : {}) }, why: null };
 }
 
 /** The margin a lot locks, dollars, and the most a stop may sit over the price sold at: the server's own figures (margin.ts, order-plan.ts). */
@@ -115,6 +115,12 @@ export function LeveragePriceEditor({ data, error, refresh, several = false, acc
           {worth(draft.below)}<span />
         </div>
       </div>
+      <Switch
+        label="Each sale at its own price" checked={draft.follow} onCheckedChange={(follow) => set({ follow })} className="py-0"
+        description={draft.follow
+          ? 'On: a sale whose price asks a higher leverage than its contract is held at goes at its own, and the contract follows. The stops of the sales already on it are first pulled inside the nearer close-out; where one cannot be, the sale keeps the contract\'s.'
+          : 'Off: a contract already sold on keeps its leverage, as before.'}
+      />
       <button type="button" disabled={busy || draft.rows.length >= LEVERAGE_ROWS_MAX} onClick={() => set({ rows: [...draft.rows, { from: '', leverage: '' }] })}
               className="m-0 h-9 cursor-pointer justify-self-start rounded-md border border-dashed border-border bg-transparent px-3 font-[inherit] text-[12.5px] text-foreground disabled:opacity-50">+ Add row</button>
       <p className="m-0 text-[12px] leading-snug text-muted-foreground">
