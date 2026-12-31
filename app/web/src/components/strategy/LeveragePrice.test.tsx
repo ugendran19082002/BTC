@@ -41,6 +41,19 @@ describe('Leverage by option price', () => {
     await waitFor(() => expect(saveLeveragePrice).toHaveBeenCalledWith({ ...OFF, on: true }));
   });
 
+  it('[critical] "each sale at its own price": off by default, switched on and sent as follow; read back on', async () => {
+    render(<LeveragePriceCard />);
+    const sw = await screen.findByRole('switch', { name: /^Each sale at its own price/ });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByText(/a contract already sold on keeps its leverage, as before/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: /^Leverage by option price/ }));
+    fireEvent.click(sw);
+    expect(screen.getByText(/the contract follows/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(saveLeveragePrice).toHaveBeenCalledWith({ ...OFF, on: true, follow: true }));
+    expect(fromLeverageDraft({ on: true, rows: [{ from: '50', leverage: '100' }], below: '200', follow: false }).setting).toEqual({ on: true, rows: [{ from: 50, leverage: 100 }], below: 200 });
+  });
+
   it('a row added, changed and taken off; a figure that will not read is said and not sent', async () => {
     render(<LeveragePriceCard />);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add row' }));

@@ -75,8 +75,8 @@ describe('the settings on the phone', () => {
 
   it('the leverage: an account\'s rows, the dearest first; on all accounts, each one on or off', async () => {
     const { unmount } = render(<LeverageView />);
-    expect((await screen.findAllByRole('term')).map((x) => x.textContent)).toEqual(['Price $130 or more', 'Price $50 or more', 'Cheaper']);
-    expect(screen.getAllByRole('definition').map((x) => x.textContent)).toEqual(['50×', '100×', '200×']);
+    expect((await screen.findAllByRole('term')).map((x) => x.textContent)).toEqual(['Price $130 or more', 'Price $50 or more', 'Cheaper', 'Each sale at its own price']);
+    expect(screen.getAllByRole('definition').map((x) => x.textContent)).toEqual(['50×', '100×', '200×', 'Off']);
     nothingToPress();
     unmount();
     Object.assign(phone, { shown: 'all', accountParam: null });
